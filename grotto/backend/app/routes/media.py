@@ -65,6 +65,7 @@ def _to_media_result_response(item: MediaResult) -> MediaResultResponse:
         title=item.title,
         monitored=item.monitored,
         external_id=item.external_id,
+        tmdb_id=item.tmdb_id,
         year=item.year,
         overview=item.overview,
         poster_url=item.poster_url,

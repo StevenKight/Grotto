@@ -72,6 +72,10 @@ class MediaResult:
     title: str
     monitored: bool
     external_id: int  # tvdbId for TV, tmdbId for movies
+    # The TMDB id, which is how the rest of Grotto keys a title. For a movie
+    # it's the same as external_id; for a series it's whatever Sonarr knows,
+    # which is None on Sonarr versions that don't track one.
+    tmdb_id: int | None
     year: int | None
     overview: str | None
     poster_url: str | None
@@ -332,6 +336,7 @@ class MediaClient:
             title=item.title,
             monitored=item.monitored,
             external_id=item.tvdb_id,
+            tmdb_id=item.raw.get("tmdbId") or None,
             year=item.year,
             overview=item.overview,
             poster_url=item.poster_url,
@@ -353,6 +358,7 @@ class MediaClient:
             title=item.title,
             monitored=item.monitored,
             external_id=item.tmdb_id,
+            tmdb_id=item.tmdb_id,
             year=item.year,
             overview=item.overview,
             poster_url=item.poster_url,

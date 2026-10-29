@@ -56,6 +56,7 @@ from app.db.database import Base, get_db  # noqa: E402
 from app.db.models import ROLE_ADMIN, User  # noqa: E402
 from app.main import app  # noqa: E402
 from app.services.rate_limit import ALL_LIMITERS  # noqa: E402
+from app.services.tmdb import detail_cache  # noqa: E402
 
 SONARR_URL = "http://sonarr.test:8989/api/v3"
 RADARR_URL = "http://radarr.test:7878/api/v3"
@@ -229,6 +230,7 @@ def fake_sonarr(mock_requests):
     def _fake_sonarr(
         library: list[dict] | None = None,
         queue: list[dict] | None = None,
+        episodes: list[dict] | None = None,
         delete_status: int = 200,
     ):
         library = SONARR_LIBRARY if library is None else library
@@ -241,6 +243,12 @@ def fake_sonarr(mock_requests):
             responses_lib.GET,
             f"{SONARR_URL}/queue",
             json={"records": queue},
+            status=200,
+        )
+        mock_requests.add(
+            responses_lib.GET,
+            f"{SONARR_URL}/episode",
+            json=episodes or [],
             status=200,
         )
         for item in library:
@@ -293,14 +301,26 @@ def fake_tmdb():
     """
     Strict ``respx`` mock for TMDB.
 
-    TMDB has no service behind it yet (that lands with the metadata slice),
-    so this exists to pin the contract now: every httpx call is intercepted,
-    and an unmocked one fails the test.
+    Every httpx call is intercepted, and an unmocked one fails the test, so
+    nothing here can reach the real TMDB.
 
-        fake_tmdb.get(f"{TMDB_URL}/movie/603").respond(json={...})
+        fake_tmdb.get(path="/movie/603").respond(json=tmdb_movie())
     """
     with respx.mock(base_url=TMDB_URL, assert_all_called=False) as mock:
         yield mock
+
+
+@pytest.fixture(autouse=True)
+def clear_tmdb_cache():
+    """
+    Empty the TMDB response cache around every test.
+
+    The cache is process-global and lives for 24 h, so without this one
+    test's canned payload would answer the next test's request.
+    """
+    detail_cache.clear()
+    yield
+    detail_cache.clear()
 
 
 # ---------------------------------------------------------------------------
@@ -311,6 +331,9 @@ SONARR_LIBRARY = [
     {
         "id": 12,
         "tvdbId": 81189,
+        # Recent Sonarr versions track a TMDB id alongside the TVDB one,
+        # which is the only id the title endpoints accept.
+        "tmdbId": 1396,
         "title": "Breaking Bad",
         "year": 2008,
         "monitored": True,
@@ -338,5 +361,183 @@ RADARR_LIBRARY = [
         "genres": ["Action", "Science Fiction"],
         "ratings": {"tmdb": {"value": 8.2}},
         "images": [{"coverType": "poster", "remoteUrl": "https://img.test/matrix.jpg"}],
+        "movieFile": {
+            "quality": {"quality": {"name": "Bluray-1080p"}},
+            "mediaInfo": {
+                "audioLanguages": "English / Spanish",
+                "subtitles": "English / French",
+            },
+        },
     }
 ]
+
+
+# ---------------------------------------------------------------------------
+# Canned TMDB payloads
+#
+# Trimmed to the fields Grotto reads, but shaped exactly as TMDB returns
+# them, including the parts that differ between the movie and TV endpoints
+# (title vs name, release_dates vs content_ratings).
+# ---------------------------------------------------------------------------
+
+
+def tmdb_movie(**overrides) -> dict:
+    """A movie detail payload with credits, videos, ratings, and ids."""
+    payload = {
+        "id": 603,
+        "title": "The Matrix",
+        "release_date": "1999-03-30",
+        "overview": "A hacker learns the truth about his reality.",
+        "tagline": "Welcome to the real world.",
+        "runtime": 136,
+        "vote_average": 8.2,
+        "original_language": "en",
+        "poster_path": "/matrix-poster.jpg",
+        "backdrop_path": "/matrix-backdrop.jpg",
+        "genres": [{"id": 28, "name": "Action"}, {"id": 878, "name": "Science Fiction"}],
+        "credits": {
+            "cast": [
+                {"name": "Keanu Reeves", "character": "Neo", "profile_path": "/keanu.jpg"},
+                {"name": "Carrie-Anne Moss", "character": "Trinity", "profile_path": None},
+            ],
+            "crew": [
+                {"name": "Lana Wachowski", "job": "Director"},
+                {"name": "Lilly Wachowski", "job": "Director"},
+                {"name": "Joel Silver", "job": "Producer"},
+            ],
+        },
+        "videos": {
+            "results": [
+                {"site": "YouTube", "type": "Teaser", "key": "teaser-key", "official": True},
+                {"site": "YouTube", "type": "Trailer", "key": "trailer-key", "official": True},
+                {"site": "Vimeo", "type": "Trailer", "key": "vimeo-key", "official": True},
+            ]
+        },
+        "release_dates": {
+            "results": [
+                {"iso_3166_1": "GB", "release_dates": [{"certification": "15"}]},
+                {"iso_3166_1": "US", "release_dates": [{"certification": "R"}]},
+            ]
+        },
+        "external_ids": {"imdb_id": "tt0133093"},
+        "recommendations": {"results": []},
+    }
+    payload.update(overrides)
+    return payload
+
+
+def tmdb_show(**overrides) -> dict:
+    """A TV detail payload. Note TMDB's `name` and `episode_run_time`."""
+    payload = {
+        "id": 1396,
+        "name": "Breaking Bad",
+        "first_air_date": "2008-01-20",
+        "overview": "A high school chemistry teacher turns to crime.",
+        "episode_run_time": [47],
+        "vote_average": 8.9,
+        "original_language": "en",
+        "poster_path": "/bb-poster.jpg",
+        "backdrop_path": "/bb-backdrop.jpg",
+        "genres": [{"id": 18, "name": "Drama"}, {"id": 80, "name": "Crime"}],
+        "created_by": [{"name": "Vince Gilligan"}],
+        "seasons": [
+            {"season_number": 0, "name": "Specials", "episode_count": 5},
+            {
+                "season_number": 1,
+                "name": "Season 1",
+                "episode_count": 7,
+                "air_date": "2008-01-20",
+                "poster_path": "/bb-s1.jpg",
+            },
+            {
+                "season_number": 2,
+                "name": "Season 2",
+                "episode_count": 13,
+                "air_date": "2009-03-08",
+            },
+        ],
+        "credits": {"cast": [{"name": "Bryan Cranston", "character": "Walter White"}], "crew": []},
+        "videos": {"results": [{"site": "YouTube", "type": "Trailer", "key": "bb-trailer", "official": True}]},
+        "content_ratings": {
+            "results": [
+                {"iso_3166_1": "GB", "rating": "18"},
+                {"iso_3166_1": "US", "rating": "TV-MA"},
+            ]
+        },
+        "external_ids": {"tvdb_id": 81189, "imdb_id": "tt0903747"},
+        "recommendations": {"results": []},
+    }
+    payload.update(overrides)
+    return payload
+
+
+def tmdb_season(season_number: int = 1, episodes: list[dict] | None = None, **overrides) -> dict:
+    """A season payload with TMDB's half of each episode row."""
+    payload = {
+        "id": 3572,
+        "season_number": season_number,
+        "name": f"Season {season_number}",
+        "overview": "The first season.",
+        "episodes": episodes
+        if episodes is not None
+        else [
+            {
+                "episode_number": 1,
+                "name": "Pilot",
+                "overview": "Walter cooks.",
+                "air_date": "2008-01-20",
+                "runtime": 58,
+                "still_path": "/s1e1.jpg",
+            },
+            {
+                "episode_number": 2,
+                "name": "Cat's in the Bag...",
+                "overview": "Cleaning up.",
+                "air_date": "2008-01-27",
+                "runtime": 48,
+                "still_path": "/s1e2.jpg",
+            },
+        ],
+    }
+    payload.update(overrides)
+    return payload
+
+
+def sonarr_episode(
+    number: int,
+    season: int = 1,
+    has_file: bool = True,
+    episode_id: int | None = None,
+    air_date: str = "2008-01-20",
+    monitored: bool = True,
+    with_file_info: bool = False,
+) -> dict:
+    """One raw Sonarr episode record."""
+    record: dict = {
+        "id": episode_id if episode_id is not None else 1000 + number,
+        "seriesId": 12,
+        "seasonNumber": season,
+        "episodeNumber": number,
+        "airDate": air_date,
+        "hasFile": has_file,
+        "monitored": monitored,
+    }
+    if with_file_info and has_file:
+        record["episodeFile"] = {
+            "quality": {"quality": {"name": "WEBDL-1080p"}},
+            "mediaInfo": {"audioLanguages": "English", "subtitles": "English / Spanish"},
+        }
+    return record
+
+
+def sonarr_queue_entry(episode_id: int, size: float = 1000.0, left: float = 400.0) -> dict:
+    """A Sonarr queue record for one episode. 1000/400 left is 60%."""
+    return {
+        "id": episode_id * 10,
+        "seriesId": 12,
+        "episodeId": episode_id,
+        "status": "downloading",
+        "size": size,
+        "sizeleft": left,
+        "title": f"Episode {episode_id}",
+    }

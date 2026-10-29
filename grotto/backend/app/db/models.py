@@ -4,8 +4,9 @@ models.py
 SQLAlchemy database models for user authentication and account management.
 
 Defines the User model with password hashing, email verification, and password
-reset functionality using bcrypt for secure password storage, plus the
-RefreshToken model backing rotating refresh tokens.
+reset functionality using bcrypt for secure password storage, the RefreshToken
+model backing rotating refresh tokens, and the title cache: Title (TMDB
+metadata), TitleAvailability (where a title stands on the server), and Episode.
 
 Example:
     from app.db.models import User
@@ -26,11 +27,23 @@ Example:
     await db.commit()
 """
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 from passlib.context import CryptContext
-from sqlalchemy import Boolean, Column, DateTime, ForeignKey, Integer, String
+from sqlalchemy import (
+    Boolean,
+    Column,
+    Date,
+    DateTime,
+    Float,
+    ForeignKey,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+)
 from sqlalchemy.sql import func
+from sqlalchemy.types import JSON
 
 from app.utils.security import generate_token, hash_token, tokens_match
 
@@ -41,6 +54,23 @@ pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 # Roles the API enforces. "admin" may remove titles and delete files.
 ROLE_ADMIN = "admin"
 ROLE_USER = "user"
+
+# The kinds of title Grotto knows about. Anime is a show (or movie) that met
+# the anime rule in services/tmdb.py; it is a separate kind because it gets
+# its own browse surface and its own Sonarr root folder.
+KIND_MOVIE = "movie"
+KIND_SHOW = "show"
+KIND_ANIME = "anime"
+
+# Which backend owns a title's availability.
+SOURCE_SONARR = "sonarr"
+SOURCE_RADARR = "radarr"
+
+# Which TMDB namespace an id belongs to. TMDB numbers movies and TV
+# separately, so an id only identifies a title together with one of these.
+# This is not the same thing as `kind`: anime can be either namespace.
+NAMESPACE_MOVIE = "movie"
+NAMESPACE_TV = "tv"
 
 
 def utcnow() -> datetime:
@@ -225,3 +255,188 @@ class RefreshToken(Base):
         """Mark the token as revoked so it can never be redeemed again."""
         if self.revoked_at is None:
             self.revoked_at = utcnow()
+
+
+class Title(Base):
+    """
+    Grotto's cached copy of a TMDB title.
+
+    Every screen keys off ``tmdb_id``. TMDB is the only metadata source, so
+    this table holds whatever the UI needs on a card without a round trip:
+    art, genres, rating, certification. The full detail payload (cast, videos,
+    recommendations) is not stored; it comes from the TMDB service's own cache.
+
+    ``tmdb_id`` is only unique within a namespace - TMDB numbers movies and TV
+    separately - so the natural key is (tmdb_id, tmdb_namespace). ``kind`` is
+    derived metadata rather than part of the key, because anime lives in
+    whichever namespace it was made in.
+
+    Attributes:
+        id: Primary key.
+        tmdb_id: The TMDB id, unique per namespace rather than globally.
+        tmdb_namespace: "movie" or "tv" - which TMDB endpoint the id is for.
+        kind: One of "movie", "show", "anime". What the UI files it under.
+        tvdb_id: TheTVDB id from TMDB's external_ids. Shows need it to reach
+            Sonarr; a show without one can't be requested.
+        imdb_id: IMDb id from external_ids, for outbound links.
+        title: Display title.
+        year: Release or first-air year.
+        poster_path: TMDB poster path, e.g. "/abc.jpg". Not a full URL: the
+            client builds those against the TMDB CDN at the size it needs.
+        backdrop_path: TMDB backdrop path, same form.
+        genres: Genre names, in TMDB's order.
+        tmdb_rating: TMDB's 0-10 vote average.
+        certification: Age rating for the configured region, e.g. "R", "TV-14".
+        runtime: Minutes. Episode runtime for shows.
+        overview: TMDB synopsis.
+        tmdb_fetched_at: When the metadata above was last refreshed.
+    """
+
+    __tablename__ = "titles"
+    __table_args__ = (
+        UniqueConstraint("tmdb_id", "tmdb_namespace", name="uq_titles_tmdb_id_namespace"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    tmdb_id = Column(Integer, nullable=False, index=True)
+    tmdb_namespace = Column(String, nullable=False)
+    kind = Column(String, nullable=False)
+    tvdb_id = Column(Integer, nullable=True, index=True)
+    imdb_id = Column(String, nullable=True)
+    title = Column(String, nullable=False)
+    year = Column(Integer, nullable=True)
+    poster_path = Column(String, nullable=True)
+    backdrop_path = Column(String, nullable=True)
+    genres = Column(JSON, nullable=False, default=list)
+    tmdb_rating = Column(Float, nullable=True)
+    certification = Column(String, nullable=True)
+    runtime = Column(Integer, nullable=True)
+    overview = Column(Text, nullable=True)
+    tmdb_fetched_at = Column(DateTime, nullable=True)
+
+    @property
+    def is_series(self) -> bool:
+        """True when this title lives in Sonarr rather than Radarr."""
+        return self.kind in (KIND_SHOW, KIND_ANIME)
+
+
+class TitleAvailability(Base):
+    """
+    The latest snapshot of where a title stands on the server.
+
+    One row per title. Written through whenever something reads a title and
+    finds the snapshot stale, so ``synced_at`` is both the cache timestamp and
+    the freshness check.
+
+    ``available_at`` is the one field that can't be recomputed after the fact:
+    it records the moment a title went from not-ready to ready, which is what
+    "Arrived yesterday" and the arrival notifications read. It is only ever
+    stamped on that transition, never backfilled.
+
+    Attributes:
+        id: Primary key.
+        title_id: The title this describes.
+        source: "sonarr" or "radarr", or None when the title is in neither.
+        source_id: The Sonarr series id or Radarr movie id.
+        status: One of the AvailabilityStatus values.
+        episodes_have: Episodes with a file. None for movies.
+        episodes_total: Episodes Sonarr knows about. None for movies.
+        progress_pct: Download progress 0-100 while status is "downloading".
+        quality: Quality of the file on disk, e.g. "Bluray-1080p".
+        audio_languages: Audio languages in the file, as Sonarr/Radarr's
+            mediaInfo reports them.
+        subtitle_languages: Subtitle languages embedded in the file.
+        monitored: Whether Sonarr/Radarr is watching for this title.
+        available_at: When the title first became ready.
+        synced_at: When this snapshot was taken.
+
+    The two language columns are what the detail page's "On your server" and
+    "Subtitles" lines read. They come from Sonarr/Radarr's mediaInfo, which is
+    free with the availability call. The streaming slice replaces them with
+    ffprobe's answer in ``media_files``, which also knows about external
+    Bazarr subtitles that Sonarr/Radarr can't see.
+    """
+
+    __tablename__ = "title_availability"
+
+    id = Column(Integer, primary_key=True, index=True)
+    title_id = Column(
+        Integer,
+        ForeignKey("titles.id", ondelete="CASCADE"),
+        nullable=False,
+        unique=True,
+        index=True,
+    )
+    source = Column(String, nullable=True)
+    source_id = Column(Integer, nullable=True)
+    status = Column(String, nullable=False)
+    episodes_have = Column(Integer, nullable=True)
+    episodes_total = Column(Integer, nullable=True)
+    progress_pct = Column(Integer, nullable=True)
+    quality = Column(String, nullable=True)
+    audio_languages = Column(JSON, nullable=False, default=list)
+    subtitle_languages = Column(JSON, nullable=False, default=list)
+    monitored = Column(Boolean, nullable=False, default=False)
+    available_at = Column(DateTime, nullable=True)
+    synced_at = Column(DateTime, nullable=False, default=func.now())
+
+    def is_fresh(self, ttl_seconds: int) -> bool:
+        """True when this snapshot is recent enough to serve without re-reading."""
+        if self.synced_at is None:
+            return False
+        return (utcnow() - self.synced_at).total_seconds() < ttl_seconds
+
+
+class Episode(Base):
+    """
+    One episode of a show, as Sonarr and TMDB together describe it.
+
+    Sonarr owns whether the file exists and what's downloading; TMDB owns the
+    name, synopsis, still, and air date. Rows are upserted by
+    (title_id, season, number) whenever a season is read.
+
+    Attributes:
+        id: Primary key.
+        title_id: The show this belongs to.
+        season: Season number. Season 0 is specials.
+        number: Episode number within the season.
+        name: Episode title from TMDB.
+        overview: Episode synopsis from TMDB.
+        air_date: First air date from TMDB.
+        runtime: Minutes.
+        still_path: TMDB still path, e.g. "/abc.jpg".
+        sonarr_episode_id: Sonarr's episode id, used to key the download queue.
+        has_file: Whether Sonarr reports a file on disk.
+        status: One of the AvailabilityStatus values, for this episode alone.
+        progress_pct: Download progress 0-100 while this episode is downloading.
+        synced_at: When this row was last written.
+    """
+
+    __tablename__ = "episodes"
+    __table_args__ = (
+        UniqueConstraint("title_id", "season", "number", name="uq_episodes_title_season_number"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    title_id = Column(
+        Integer, ForeignKey("titles.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    season = Column(Integer, nullable=False)
+    number = Column(Integer, nullable=False)
+    name = Column(String, nullable=True)
+    overview = Column(Text, nullable=True)
+    air_date = Column(Date, nullable=True)
+    runtime = Column(Integer, nullable=True)
+    still_path = Column(String, nullable=True)
+    sonarr_episode_id = Column(Integer, nullable=True, index=True)
+    has_file = Column(Boolean, nullable=False, default=False)
+    status = Column(String, nullable=False)
+    progress_pct = Column(Integer, nullable=True)
+    synced_at = Column(DateTime, nullable=False, default=func.now())
+
+    @property
+    def has_aired(self) -> bool:
+        """True when the air date is in the past, or unknown."""
+        if self.air_date is None:
+            return True
+        return self.air_date <= date.today()

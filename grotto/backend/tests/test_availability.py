@@ -1,0 +1,337 @@
+"""
+test_availability.py
+
+The status rules, which are the riskiest logic in the backend: every badge,
+filter, chip, and button in the UI is driven by the single value they
+produce, so a wrong answer here is wrong everywhere at once.
+
+These tests work on raw Sonarr/Radarr records rather than through the API, so
+each rule can be pinned on its own and in the order the plan sets out.
+"""
+
+from datetime import date, timedelta
+
+import pytest
+
+from app.db.models import utcnow
+from app.services.availability import (
+    AvailabilityStatus,
+    EpisodeStatus,
+    download_percent,
+    first_ready_at,
+    resolve_movie,
+    resolve_series,
+)
+from app.services.radarr import RadarrClient
+from app.services.sonarr import SonarrClient
+from tests.conftest import sonarr_episode, sonarr_queue_entry
+
+YESTERDAY = (date.today() - timedelta(days=1)).isoformat()
+NEXT_WEEK = (date.today() + timedelta(days=7)).isoformat()
+
+
+def movie_result(**overrides):
+    """A Radarr library record, through the client's own parser."""
+    raw = {
+        "id": 7,
+        "tmdbId": 603,
+        "title": "The Matrix",
+        "year": 1999,
+        "monitored": True,
+        "hasFile": True,
+        "genres": [],
+        "ratings": {},
+        "movieFile": {
+            "quality": {"quality": {"name": "Bluray-1080p"}},
+            "mediaInfo": {"audioLanguages": "English / Spanish", "subtitles": "English"},
+        },
+    }
+    raw.update(overrides)
+    return RadarrClient._to_movie_result(raw, None)
+
+
+def series_result(**overrides):
+    """A Sonarr library record, through the client's own parser."""
+    raw = {
+        "id": 12,
+        "tvdbId": 81189,
+        "title": "Breaking Bad",
+        "year": 2008,
+        "monitored": True,
+        "genres": [],
+        "ratings": {},
+        "statistics": {"episodeFileCount": 2, "episodeCount": 2},
+    }
+    raw.update(overrides)
+    return SonarrClient._to_series_result(raw, None)
+
+
+def download_status(size: float = 1000.0, left: float = 400.0):
+    return RadarrClient._to_download_status({"status": "downloading", "size": size, "sizeleft": left})
+
+
+# ---------------------------------------------------------------------------
+# Movies
+# ---------------------------------------------------------------------------
+
+
+class TestMovieRules:
+    def test_not_in_radarr_is_missing(self):
+        """A movie Radarr has never heard of can still be requested."""
+        snapshot = resolve_movie(None)
+        assert snapshot.status is AvailabilityStatus.MISSING
+        assert snapshot.source is None
+
+    def test_has_file_is_ready(self):
+        snapshot = resolve_movie(movie_result())
+        assert snapshot.status is AvailabilityStatus.READY
+        assert snapshot.source == "radarr"
+        assert snapshot.source_id == 7
+        assert snapshot.quality == "Bluray-1080p"
+
+    def test_ready_carries_media_languages(self):
+        """The detail page's "1080p · English" line comes from mediaInfo."""
+        snapshot = resolve_movie(movie_result())
+        assert snapshot.audio_languages == ["English", "Spanish"]
+        assert snapshot.subtitle_languages == ["English"]
+
+    def test_queue_entry_beats_has_file(self):
+        """
+        An upgrade downloading over an existing file reads as downloading.
+
+        The rules are ordered, and downloading sits above ready: a user
+        watching the progress bar cares more than one being told it's there.
+        """
+        movie = movie_result()
+        movie.download_status = download_status(size=1000, left=250)
+        snapshot = resolve_movie(movie)
+        assert snapshot.status is AvailabilityStatus.DOWNLOADING
+        assert snapshot.progress_pct == 75
+
+    def test_monitored_without_file_is_searching(self):
+        snapshot = resolve_movie(movie_result(hasFile=False, monitored=True, movieFile=None))
+        assert snapshot.status is AvailabilityStatus.SEARCHING
+
+    def test_unmonitored_without_file_is_missing(self):
+        """In Radarr but nobody is looking for it: not on the server."""
+        snapshot = resolve_movie(movie_result(hasFile=False, monitored=False, movieFile=None))
+        assert snapshot.status is AvailabilityStatus.MISSING
+
+    def test_pending_request_outranks_the_file_checks(self):
+        snapshot = resolve_movie(movie_result(), has_pending_request=True)
+        assert snapshot.status is AvailabilityStatus.REQUESTED
+
+
+# ---------------------------------------------------------------------------
+# Shows
+# ---------------------------------------------------------------------------
+
+
+class TestSeriesRules:
+    def test_no_tvdb_id_is_unavailable(self):
+        """
+        Sonarr is reached by TVDB id, so a show TMDB has no TVDB id for
+        cannot be requested at all. This is the "Can't be requested yet"
+        state, and it has to outrank plain missing or the UI offers a button
+        that would fail.
+        """
+        snapshot = resolve_series(None, tvdb_id=None)
+        assert snapshot.status is AvailabilityStatus.UNAVAILABLE
+
+    def test_not_in_sonarr_with_tvdb_id_is_missing(self):
+        snapshot = resolve_series(None, tvdb_id=81189)
+        assert snapshot.status is AvailabilityStatus.MISSING
+
+    def test_every_episode_present_is_ready(self):
+        episodes = [sonarr_episode(1), sonarr_episode(2)]
+        snapshot = resolve_series(series_result(), episodes, {}, tvdb_id=81189)
+        assert snapshot.status is AvailabilityStatus.READY
+        assert (snapshot.episodes_have, snapshot.episodes_total) == (2, 2)
+
+    def test_some_episodes_present_is_partial(self):
+        """The "3 / 8 eps" badge: some files, nothing downloading."""
+        series = series_result(statistics={"episodeFileCount": 3, "episodeCount": 8})
+        episodes = [sonarr_episode(n, has_file=n <= 3) for n in range(1, 9)]
+        snapshot = resolve_series(series, episodes, {}, tvdb_id=81189)
+        assert snapshot.status is AvailabilityStatus.PARTIAL
+        assert (snapshot.episodes_have, snapshot.episodes_total) == (3, 8)
+
+    def test_downloading_reports_the_furthest_along_episode(self):
+        series = series_result(statistics={"episodeFileCount": 1, "episodeCount": 3})
+        episodes = [
+            sonarr_episode(1, has_file=True),
+            sonarr_episode(2, has_file=False, episode_id=1002),
+            sonarr_episode(3, has_file=False, episode_id=1003),
+        ]
+        queue = SonarrClient._to_download_status
+        snapshot = resolve_series(
+            series,
+            episodes,
+            {
+                1002: queue(sonarr_queue_entry(1002, size=1000, left=800)),  # 20%
+                1003: queue(sonarr_queue_entry(1003, size=1000, left=100)),  # 90%
+            },
+            tvdb_id=81189,
+        )
+        assert snapshot.status is AvailabilityStatus.DOWNLOADING
+        assert snapshot.progress_pct == 90
+
+    def test_each_downloading_episode_keeps_its_own_progress(self):
+        """
+        Two episodes downloading at once must not collapse into one.
+
+        The queue used to be keyed by series id, so a second entry overwrote
+        the first and the detail page showed one episode's percentage against
+        another's row.
+        """
+        series = series_result(statistics={"episodeFileCount": 0, "episodeCount": 2})
+        episodes = [
+            sonarr_episode(1, has_file=False, episode_id=1001),
+            sonarr_episode(2, has_file=False, episode_id=1002),
+        ]
+        queue = SonarrClient._to_download_status
+        snapshot = resolve_series(
+            series,
+            episodes,
+            {
+                1001: queue(sonarr_queue_entry(1001, size=1000, left=750)),  # 25%
+                1002: queue(sonarr_queue_entry(1002, size=1000, left=350)),  # 65%
+            },
+            tvdb_id=81189,
+        )
+        by_number = {e.number: e for e in snapshot.episodes}
+        assert by_number[1].status is EpisodeStatus.DOWNLOADING
+        assert by_number[1].progress_pct == 25
+        assert by_number[2].progress_pct == 65
+
+    def test_monitored_with_nothing_on_disk_is_searching(self):
+        series = series_result(statistics={"episodeFileCount": 0, "episodeCount": 2})
+        episodes = [sonarr_episode(1, has_file=False), sonarr_episode(2, has_file=False)]
+        snapshot = resolve_series(series, episodes, {}, tvdb_id=81189)
+        assert snapshot.status is AvailabilityStatus.SEARCHING
+
+    def test_unmonitored_with_nothing_on_disk_is_missing(self):
+        series = series_result(
+            monitored=False, statistics={"episodeFileCount": 0, "episodeCount": 2}
+        )
+        episodes = [sonarr_episode(1, has_file=False), sonarr_episode(2, has_file=False)]
+        snapshot = resolve_series(series, episodes, {}, tvdb_id=81189)
+        assert snapshot.status is AvailabilityStatus.MISSING
+
+    def test_unaired_episode_is_upcoming_not_missing(self):
+        """
+        An episode that hasn't aired gets "Notify me", not "Request".
+        Counting it as missing would also drag a current show down to
+        partial forever.
+        """
+        series = series_result(statistics=None)
+        episodes = [
+            sonarr_episode(1, has_file=True, air_date=YESTERDAY),
+            sonarr_episode(2, has_file=False, air_date=NEXT_WEEK),
+        ]
+        snapshot = resolve_series(series, episodes, {}, tvdb_id=81189)
+        by_number = {e.number: e for e in snapshot.episodes}
+        assert by_number[2].status is EpisodeStatus.UPCOMING
+        assert snapshot.status is AvailabilityStatus.READY
+        assert (snapshot.episodes_have, snapshot.episodes_total) == (1, 1)
+
+    def test_sonarr_statistics_win_over_counting_episodes(self):
+        """
+        Sonarr's counts already exclude specials and unaired episodes, which
+        is what "3 / 8" means to someone reading a card.
+        """
+        series = series_result(statistics={"episodeFileCount": 3, "episodeCount": 8})
+        episodes = [sonarr_episode(n, has_file=n <= 3) for n in range(1, 21)]
+        snapshot = resolve_series(series, episodes, {}, tvdb_id=81189)
+        assert (snapshot.episodes_have, snapshot.episodes_total) == (3, 8)
+
+    def test_episodes_come_back_in_season_order(self):
+        series = series_result(statistics=None)
+        episodes = [
+            sonarr_episode(2, season=2, episode_id=2002),
+            sonarr_episode(1, season=2, episode_id=2001),
+            sonarr_episode(3, season=1, episode_id=1003),
+        ]
+        snapshot = resolve_series(series, episodes, {}, tvdb_id=81189)
+        assert [(e.season, e.number) for e in snapshot.episodes] == [(1, 3), (2, 1), (2, 2)]
+
+    def test_series_level_queue_entry_counts_as_downloading(self):
+        """
+        Cards are built from the library read alone, with no per-episode
+        call. The series' own queue entry is all there is to go on, and it
+        still has to read as downloading.
+        """
+        series = SonarrClient._to_series_result(
+            {
+                "id": 12,
+                "tvdbId": 81189,
+                "title": "Breaking Bad",
+                "monitored": True,
+                "genres": [],
+                "ratings": {},
+                "statistics": {"episodeFileCount": 0, "episodeCount": 2},
+            },
+            download_status(size=1000, left=500),
+        )
+        snapshot = resolve_series(series, [], {}, tvdb_id=81189)
+        assert snapshot.status is AvailabilityStatus.DOWNLOADING
+        assert snapshot.progress_pct == 50
+
+
+# ---------------------------------------------------------------------------
+# Progress and arrival
+# ---------------------------------------------------------------------------
+
+
+class TestDownloadPercent:
+    @pytest.mark.parametrize(
+        "size,left,expected",
+        [
+            (1000, 0, 100),
+            (1000, 1000, 0),
+            (1000, 250, 75),
+            (0, None, 0),  # Grabbed, no size reported yet.
+            (1000, None, 0),
+            (1000, 1200, 0),  # Nonsense from the client; clamped, not negative.
+        ],
+    )
+    def test_percentages(self, size, left, expected):
+        assert download_percent(download_status(size=size, left=left)) == expected
+
+    def test_no_queue_entry_has_no_percentage(self):
+        assert download_percent(None) is None
+
+
+class TestArrivalDate:
+    def test_stamped_when_a_title_first_becomes_ready(self):
+        now = utcnow()
+        snapshot = resolve_movie(movie_result())
+        assert first_ready_at("searching", snapshot, None, now) == now
+
+    def test_not_stamped_for_a_title_that_was_already_there(self):
+        """
+        Grotto only claims an arrival it actually saw. A title that was ready
+        the first time we looked has no arrival date, rather than one that
+        says it turned up the day the server was set up.
+        """
+        snapshot = resolve_movie(movie_result())
+        assert first_ready_at("ready", snapshot, None, utcnow()) is None
+
+    def test_not_stamped_on_the_very_first_look(self):
+        """
+        No previous status at all means Grotto has never seen this title, so
+        it has no evidence of an arrival either. Stamping here would date
+        the whole existing library to the day Grotto was installed and put
+        all of it at the top of "recently arrived".
+        """
+        snapshot = resolve_movie(movie_result())
+        assert first_ready_at(None, snapshot, None, utcnow()) is None
+
+    def test_never_overwritten(self):
+        original = utcnow() - timedelta(days=3)
+        snapshot = resolve_movie(movie_result())
+        assert first_ready_at("ready", snapshot, original, utcnow()) == original
+
+    def test_cleared_titles_keep_no_date(self):
+        snapshot = resolve_movie(None)
+        assert first_ready_at("missing", snapshot, None, utcnow()) is None

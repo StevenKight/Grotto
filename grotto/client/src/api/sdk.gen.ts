@@ -2,7 +2,7 @@
 
 import type { Client, Options as Options2, TDataShape } from './client';
 import { client } from './client.gen';
-import type { AddMediaApiMediaAddPostData, AddMediaApiMediaAddPostErrors, AddMediaApiMediaAddPostResponses, GetLibraryItemApiMediaLibraryMediaTypeIdGetData, GetLibraryItemApiMediaLibraryMediaTypeIdGetErrors, GetLibraryItemApiMediaLibraryMediaTypeIdGetResponses, HealthCheckApiHealthGetData, HealthCheckApiHealthGetResponses, ListLibraryApiMediaLibraryGetData, ListLibraryApiMediaLibraryGetResponses, LoginApiAuthLoginPostData, LoginApiAuthLoginPostErrors, LoginApiAuthLoginPostResponses, LogoutApiAuthLogoutPostData, LogoutApiAuthLogoutPostResponses, ReadUsersMeApiAuthMeGetData, ReadUsersMeApiAuthMeGetResponses, RefreshApiAuthRefreshPostData, RefreshApiAuthRefreshPostResponses, RegisterApiAuthRegisterPostData, RegisterApiAuthRegisterPostErrors, RegisterApiAuthRegisterPostResponses, RemoveMediaApiMediaRemovePostData, RemoveMediaApiMediaRemovePostErrors, RemoveMediaApiMediaRemovePostResponses, RequestPasswordResetApiAuthRequestPasswordResetPostData, RequestPasswordResetApiAuthRequestPasswordResetPostErrors, RequestPasswordResetApiAuthRequestPasswordResetPostResponses, ResetPasswordApiAuthResetPasswordPostData, ResetPasswordApiAuthResetPasswordPostErrors, ResetPasswordApiAuthResetPasswordPostResponses, SearchMediaApiMediaSearchGetData, SearchMediaApiMediaSearchGetErrors, SearchMediaApiMediaSearchGetResponses } from './types.gen';
+import type { AddMediaApiMediaAddPostData, AddMediaApiMediaAddPostErrors, AddMediaApiMediaAddPostResponses, GetLibraryItemApiMediaLibraryMediaTypeIdGetData, GetLibraryItemApiMediaLibraryMediaTypeIdGetErrors, GetLibraryItemApiMediaLibraryMediaTypeIdGetResponses, GetTitleApiTitlesTmdbIdGetData, GetTitleApiTitlesTmdbIdGetErrors, GetTitleApiTitlesTmdbIdGetResponses, GetTitleSeasonApiTitlesTmdbIdSeasonsSeasonNumberGetData, GetTitleSeasonApiTitlesTmdbIdSeasonsSeasonNumberGetErrors, GetTitleSeasonApiTitlesTmdbIdSeasonsSeasonNumberGetResponses, HealthCheckApiHealthGetData, HealthCheckApiHealthGetResponses, ListLibraryApiMediaLibraryGetData, ListLibraryApiMediaLibraryGetResponses, LoginApiAuthLoginPostData, LoginApiAuthLoginPostErrors, LoginApiAuthLoginPostResponses, LogoutApiAuthLogoutPostData, LogoutApiAuthLogoutPostResponses, ReadUsersMeApiAuthMeGetData, ReadUsersMeApiAuthMeGetResponses, RefreshApiAuthRefreshPostData, RefreshApiAuthRefreshPostResponses, RegisterApiAuthRegisterPostData, RegisterApiAuthRegisterPostErrors, RegisterApiAuthRegisterPostResponses, RemoveMediaApiMediaRemovePostData, RemoveMediaApiMediaRemovePostErrors, RemoveMediaApiMediaRemovePostResponses, RequestPasswordResetApiAuthRequestPasswordResetPostData, RequestPasswordResetApiAuthRequestPasswordResetPostErrors, RequestPasswordResetApiAuthRequestPasswordResetPostResponses, ResetPasswordApiAuthResetPasswordPostData, ResetPasswordApiAuthResetPasswordPostErrors, ResetPasswordApiAuthResetPasswordPostResponses, SearchMediaApiMediaSearchGetData, SearchMediaApiMediaSearchGetErrors, SearchMediaApiMediaSearchGetResponses } from './types.gen';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -308,4 +308,38 @@ export const removeMediaApiMediaRemovePost = <ThrowOnError extends boolean = fal
         'Content-Type': 'application/json',
         ...options.headers
     }
+});
+
+/**
+ * Get Title
+ *
+ * Return everything the detail page shows for one title.
+ *
+ * Metadata comes from TMDB; availability comes from Sonarr or Radarr and is
+ * cached, so opening the same title twice in quick succession doesn't read
+ * them twice.
+ *
+ * Raises:
+ * HTTPException: 404 if TMDB has no such title, 502 if TMDB can't be
+ * reached.
+ */
+export const getTitleApiTitlesTmdbIdGet = <ThrowOnError extends boolean = false>(options: Options<GetTitleApiTitlesTmdbIdGetData, ThrowOnError>) => (options.client ?? client).get<GetTitleApiTitlesTmdbIdGetResponses, GetTitleApiTitlesTmdbIdGetErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/titles/{tmdb_id}',
+    ...options
+});
+
+/**
+ * Get Title Season
+ *
+ * Return one season's episodes, with each episode's state on this server.
+ *
+ * Raises:
+ * HTTPException: 404 if TMDB has no such title or season, or the title
+ * is a movie; 502 if TMDB can't be reached.
+ */
+export const getTitleSeasonApiTitlesTmdbIdSeasonsSeasonNumberGet = <ThrowOnError extends boolean = false>(options: Options<GetTitleSeasonApiTitlesTmdbIdSeasonsSeasonNumberGetData, ThrowOnError>) => (options.client ?? client).get<GetTitleSeasonApiTitlesTmdbIdSeasonsSeasonNumberGetResponses, GetTitleSeasonApiTitlesTmdbIdSeasonsSeasonNumberGetErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/titles/{tmdb_id}/seasons/{season_number}',
+    ...options
 });

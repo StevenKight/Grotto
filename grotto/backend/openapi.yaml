@@ -1,8 +1,7 @@
 openapi: 3.1.0
 info:
   title: Grotto
-  description: A general application for joining the features of Sonarr and Radarr
-    into a single unified platform.
+  description: A front end for a self-hosted Sonarr, Radarr, and Bazarr stack.
   version: 1.0.0
 paths:
   /api/auth/register:
@@ -365,6 +364,94 @@ paths:
                 $ref: '#/components/schemas/HTTPValidationError'
       security:
       - OAuth2PasswordBearer: []
+  /api/titles/{tmdb_id}:
+    get:
+      tags:
+      - titles
+      summary: Get Title
+      description: "Return everything the detail page shows for one title.\n\nMetadata\
+        \ comes from TMDB; availability comes from Sonarr or Radarr and is\ncached,\
+        \ so opening the same title twice in quick succession doesn't read\nthem twice.\n\
+        \nRaises:\n    HTTPException: 404 if TMDB has no such title, 502 if TMDB can't\
+        \ be\n        reached."
+      operationId: get_title_api_titles__tmdb_id__get
+      security:
+      - OAuth2PasswordBearer: []
+      parameters:
+      - name: tmdb_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          title: Tmdb Id
+      - name: kind
+        in: query
+        required: true
+        schema:
+          $ref: '#/components/schemas/TitleKind'
+          description: 'Which TMDB namespace the id belongs to. Required: TMDB numbers
+            movies and TV separately, so an id alone is ambiguous.'
+        description: 'Which TMDB namespace the id belongs to. Required: TMDB numbers
+          movies and TV separately, so an id alone is ambiguous.'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TitleDetail'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/titles/{tmdb_id}/seasons/{season_number}:
+    get:
+      tags:
+      - titles
+      summary: Get Title Season
+      description: "Return one season's episodes, with each episode's state on this\
+        \ server.\n\nRaises:\n    HTTPException: 404 if TMDB has no such title or\
+        \ season, or the title\n        is a movie; 502 if TMDB can't be reached."
+      operationId: get_title_season_api_titles__tmdb_id__seasons__season_number__get
+      security:
+      - OAuth2PasswordBearer: []
+      parameters:
+      - name: tmdb_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          title: Tmdb Id
+      - name: season_number
+        in: path
+        required: true
+        schema:
+          type: integer
+          title: Season Number
+      - name: kind
+        in: query
+        required: true
+        schema:
+          $ref: '#/components/schemas/TitleKind'
+          description: 'Which TMDB namespace the id belongs to. Required: TMDB numbers
+            movies and TV separately, so an id alone is ambiguous.'
+        description: 'Which TMDB namespace the id belongs to. Required: TMDB numbers
+          movies and TV separately, so an id alone is ambiguous.'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SeasonDetail'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
 components:
   schemas:
     AddMediaRequest:
@@ -401,6 +488,95 @@ components:
       - term
       - external_id
       title: AddMediaRequest
+    Availability:
+      properties:
+        status:
+          $ref: '#/components/schemas/AvailabilityStatus'
+        episodes_have:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Episodes Have
+        episodes_total:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Episodes Total
+        progress_pct:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Progress Pct
+        quality:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Quality
+        available_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Available At
+          description: When the title first became watchable on this server.
+      type: object
+      required:
+      - status
+      title: Availability
+      description: Where a title stands on the server, as every badge and chip reads
+        it.
+    AvailabilityStatus:
+      type: string
+      enum:
+      - ready
+      - partial
+      - downloading
+      - requested
+      - searching
+      - missing
+      - unavailable
+      title: AvailabilityStatus
+      description: "The one availability vocabulary, shared by every surface in the\
+        \ app.\n\nValues:\n    READY: Everything is on the server.\n    PARTIAL: Some\
+        \ episodes are on the server.\n    DOWNLOADING: A download is in progress.\n\
+        \    REQUESTED: Someone asked for it and it hasn't been sent on yet.\n   \
+        \ SEARCHING: Monitored, with nothing found to grab yet.\n    MISSING: Not\
+        \ on the server, but it could be requested.\n    UNAVAILABLE: Not on the server\
+        \ and it can't be requested."
+    CastMember:
+      properties:
+        name:
+          type: string
+          title: Name
+        character:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Character
+        profile_path:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Profile Path
+      type: object
+      required:
+      - name
+      title: CastMember
+      description: One performer, in TMDB's billing order.
+    CrewCredit:
+      properties:
+        name:
+          type: string
+          title: Name
+        job:
+          type: string
+          title: Job
+      type: object
+      required:
+      - name
+      - job
+      title: CrewCredit
+      description: A named crew credit, e.g. job "Director".
     DownloadStatusResponse:
       properties:
         status:
@@ -474,6 +650,72 @@ components:
       - indexer
       - error_message
       title: DownloadStatusResponse
+    EpisodeDetail:
+      properties:
+        season:
+          type: integer
+          title: Season
+        number:
+          type: integer
+          title: Number
+        name:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Name
+        overview:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Overview
+        air_date:
+          anyOf:
+          - type: string
+            format: date
+          - type: 'null'
+          title: Air Date
+        runtime:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Runtime
+        still_path:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Still Path
+        status:
+          $ref: '#/components/schemas/EpisodeStatus'
+        progress_pct:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Progress Pct
+      type: object
+      required:
+      - season
+      - number
+      - status
+      title: EpisodeDetail
+      description: One episode row in the detail page's season list.
+    EpisodeStatus:
+      type: string
+      enum:
+      - ready
+      - downloading
+      - missing
+      - upcoming
+      title: EpisodeStatus
+      description: 'Where a single episode stands.
+
+
+        Narrower than AvailabilityStatus on purpose: an episode is never
+
+        "partial", and it can be waiting to air, which a title never is. The
+
+        watched / in-progress states the design also shows on an episode row come
+
+        from the viewer''s own progress, which the streaming slice adds.'
     HTTPValidationError:
       properties:
         detail:
@@ -513,6 +755,11 @@ components:
         external_id:
           type: integer
           title: External Id
+        tmdb_id:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Tmdb Id
         year:
           anyOf:
           - type: integer
@@ -569,6 +816,7 @@ components:
       - title
       - monitored
       - external_id
+      - tmdb_id
       - year
       - overview
       - poster_url
@@ -714,6 +962,281 @@ components:
       - media_type
       - id
       title: RemoveMediaRequest
+    SeasonDetail:
+      properties:
+        season_number:
+          type: integer
+          title: Season Number
+        name:
+          type: string
+          title: Name
+        overview:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Overview
+        episodes_have:
+          type: integer
+          title: Episodes Have
+        episodes_total:
+          type: integer
+          title: Episodes Total
+        episodes:
+          items:
+            $ref: '#/components/schemas/EpisodeDetail'
+          type: array
+          title: Episodes
+      type: object
+      required:
+      - season_number
+      - name
+      - episodes_have
+      - episodes_total
+      - episodes
+      title: SeasonDetail
+      description: A season with its episodes, for the detail page's season picker.
+    SeasonSummary:
+      properties:
+        season_number:
+          type: integer
+          title: Season Number
+        name:
+          type: string
+          title: Name
+        episode_count:
+          type: integer
+          title: Episode Count
+        air_date:
+          anyOf:
+          - type: string
+            format: date
+          - type: 'null'
+          title: Air Date
+        poster_path:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Poster Path
+      type: object
+      required:
+      - season_number
+      - name
+      - episode_count
+      title: SeasonSummary
+      description: One season as the picker lists it, without its episodes.
+    TitleCard:
+      properties:
+        tmdb_id:
+          type: integer
+          title: Tmdb Id
+        kind:
+          $ref: '#/components/schemas/TitleKind'
+        title:
+          type: string
+          title: Title
+        year:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Year
+        poster_path:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Poster Path
+        backdrop_path:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Backdrop Path
+        genres:
+          items:
+            type: string
+          type: array
+          title: Genres
+        rating:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Rating
+          description: TMDB vote average, 0-10.
+        availability:
+          $ref: '#/components/schemas/Availability'
+        in_my_list:
+          type: boolean
+          title: In My List
+          default: false
+        my_rating:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: My Rating
+      type: object
+      required:
+      - tmdb_id
+      - kind
+      - title
+      - genres
+      - availability
+      title: TitleCard
+      description: 'The shared card shape returned by every list endpoint.
+
+
+        `in_my_list` and `my_rating` describe the signed-in user. They are always
+
+        false/null until the requests-and-my-list slice fills them in; they are
+
+        declared here so that slice adds data rather than reshaping the contract
+
+        every list endpoint and the client''s card component already use.'
+    TitleDetail:
+      properties:
+        tmdb_id:
+          type: integer
+          title: Tmdb Id
+        kind:
+          $ref: '#/components/schemas/TitleKind'
+        title:
+          type: string
+          title: Title
+        year:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Year
+        poster_path:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Poster Path
+        backdrop_path:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Backdrop Path
+        genres:
+          items:
+            type: string
+          type: array
+          title: Genres
+        rating:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Rating
+          description: TMDB vote average, 0-10.
+        availability:
+          $ref: '#/components/schemas/Availability'
+        in_my_list:
+          type: boolean
+          title: In My List
+          default: false
+        my_rating:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: My Rating
+        tvdb_id:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Tvdb Id
+        imdb_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Imdb Id
+        overview:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Overview
+        certification:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Certification
+        runtime:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Runtime
+        tagline:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Tagline
+        cast:
+          items:
+            $ref: '#/components/schemas/CastMember'
+          type: array
+          title: Cast
+        crew:
+          items:
+            $ref: '#/components/schemas/CrewCredit'
+          type: array
+          title: Crew
+        trailer_key:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Trailer Key
+          description: YouTube key, embedded via youtube-nocookie.
+        audio_languages:
+          items:
+            type: string
+          type: array
+          title: Audio Languages
+        subtitle_languages:
+          items:
+            type: string
+          type: array
+          title: Subtitle Languages
+        seasons:
+          items:
+            $ref: '#/components/schemas/SeasonSummary'
+          type: array
+          title: Seasons
+        similar:
+          items:
+            $ref: '#/components/schemas/TitleCard'
+          type: array
+          title: Similar
+      type: object
+      required:
+      - tmdb_id
+      - kind
+      - title
+      - genres
+      - availability
+      - cast
+      - crew
+      - audio_languages
+      - subtitle_languages
+      - seasons
+      - similar
+      title: TitleDetail
+      description: 'Everything the detail page shows.
+
+
+        A superset of TitleCard, so the card the user clicked and the page they
+
+        land on can never disagree about the title''s availability.'
+    TitleKind:
+      type: string
+      enum:
+      - movie
+      - show
+      - anime
+      title: TitleKind
+      description: 'What the UI files a title under.
+
+
+        These are the three category pages. Anime is separate from shows because
+
+        it has its own page, its own Sonarr root folder, and its own dub/sub
+
+        filter.'
     Token:
       properties:
         access_token:

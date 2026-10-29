@@ -122,3 +122,48 @@ async def test_admin_remove_of_unknown_id_is_not_found(
     )
 
     assert response.status_code == 404
+
+
+class TestLibraryIdentifiers:
+    """
+    /media/library has to say how to reach a title elsewhere in Grotto.
+
+    external_id is whichever id the backend is keyed by - TVDB for a series,
+    TMDB for a movie - which is not the id the title endpoints take. Handing
+    out only that one invites a TVDB id being passed where a TMDB id belongs,
+    which resolves to a completely different title rather than failing.
+    """
+
+    async def test_series_carries_its_tmdb_id_separately(
+        self, client, user_headers, fake_sonarr, fake_radarr
+    ):
+        fake_sonarr()
+        fake_radarr(library=[])
+
+        response = await client.get("/api/media/library", headers=user_headers)
+        assert response.status_code == 200, response.text
+
+        series = next(i for i in response.json() if i["media_type"] == "series")
+        assert series["external_id"] == 81189  # TVDB, what Sonarr is keyed by
+        assert series["tmdb_id"] == 1396  # what /titles/{id} takes
+
+    async def test_movie_reports_the_same_id_in_both(
+        self, client, user_headers, fake_sonarr, fake_radarr
+    ):
+        fake_sonarr(library=[])
+        fake_radarr()
+
+        response = await client.get("/api/media/library", headers=user_headers)
+        movie = next(i for i in response.json() if i["media_type"] == "movie")
+        assert movie["external_id"] == movie["tmdb_id"] == 603
+
+    async def test_a_series_without_a_tmdb_id_reports_none(
+        self, client, user_headers, fake_sonarr, fake_radarr
+    ):
+        """Older Sonarr versions don't track one, and None is the honest answer."""
+        fake_sonarr(library=[{**SONARR_LIBRARY[0], "tmdbId": 0}])
+        fake_radarr(library=[])
+
+        response = await client.get("/api/media/library", headers=user_headers)
+        series = next(i for i in response.json() if i["media_type"] == "series")
+        assert series["tmdb_id"] is None

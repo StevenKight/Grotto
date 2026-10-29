@@ -81,6 +81,19 @@ class Settings(BaseSettings):
 
     # TMDB Settings
     TMDB_API_KEY: str = ""
+    TMDB_BASE_URL: str = "https://api.themoviedb.org/3"
+    TMDB_IMAGE_BASE_URL: str = "https://image.tmdb.org/t/p"
+    TMDB_LANGUAGE: str = "en-US"
+    # Which country's age rating to show. TMDB returns every region's.
+    TMDB_REGION: str = "US"
+    # How long a cached TMDB detail response stays usable. The plan's 24 h.
+    TMDB_DETAIL_TTL_SECONDS: int = 86400
+
+    # Availability cache
+    # A title_availability row older than this is re-read from Sonarr/Radarr
+    # the next time someone opens the title. There is no background sweep yet:
+    # availability is written through on demand.
+    AVAILABILITY_TTL_SECONDS: int = 60
 
     # Media and streaming
     MEDIA_ROOT: str = "/media"

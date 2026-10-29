@@ -187,6 +187,42 @@ class SonarrClient:
                 statuses[series_id] = self._to_download_status(item)
         return statuses
 
+    def download_status_by_episode_id(
+        self, series_ids: list[int] | None = None
+    ) -> dict[int, DownloadStatus]:
+        """
+        Queue entries keyed by episode id rather than series id.
+
+        A series downloading three episodes has three queue entries, all with
+        the same seriesId. Keying by series collapses them to whichever one
+        came last, which is why the detail page and the player need this one:
+        "Downloading 41%" belongs to an episode, not to a show.
+        """
+        statuses: dict[int, DownloadStatus] = {}
+        for item in self.get_queue(series_ids=series_ids):
+            episode_id = item.get("episodeId")
+            if episode_id is not None:
+                statuses[episode_id] = self._to_download_status(item)
+        return statuses
+
+    def get_episodes(self, series_id: int, include_episode_file: bool = True) -> list[dict[str, Any]]:
+        """
+        Every episode Sonarr knows about for a series.
+
+        Args:
+            series_id: The Sonarr series id.
+            include_episode_file: Ask Sonarr to inline each episode's file
+                record, which carries the quality and the media info the
+                detail page shows as "1080p · English 5.1".
+
+        Returns:
+            Raw Sonarr episode records, in Sonarr's order.
+        """
+        params: dict[str, Any] = {"seriesId": series_id}
+        if include_episode_file:
+            params["includeEpisodeFile"] = "true"
+        return self._request("GET", "/episode", params=params) or []
+
     def get_series_by_id(self, series_id: int) -> SeriesResult:
         """Return a single library series by its Sonarr id, including its current download status."""
         data = self._request("GET", f"/series/{series_id}")

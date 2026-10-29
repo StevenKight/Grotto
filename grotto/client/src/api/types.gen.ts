@@ -36,6 +36,89 @@ export type AddMediaRequest = {
 };
 
 /**
+ * Availability
+ *
+ * Where a title stands on the server, as every badge and chip reads it.
+ */
+export type Availability = {
+    status: AvailabilityStatus;
+    /**
+     * Episodes Have
+     */
+    episodes_have?: number | null;
+    /**
+     * Episodes Total
+     */
+    episodes_total?: number | null;
+    /**
+     * Progress Pct
+     */
+    progress_pct?: number | null;
+    /**
+     * Quality
+     */
+    quality?: string | null;
+    /**
+     * Available At
+     *
+     * When the title first became watchable on this server.
+     */
+    available_at?: string | null;
+};
+
+/**
+ * AvailabilityStatus
+ *
+ * The one availability vocabulary, shared by every surface in the app.
+ *
+ * Values:
+ * READY: Everything is on the server.
+ * PARTIAL: Some episodes are on the server.
+ * DOWNLOADING: A download is in progress.
+ * REQUESTED: Someone asked for it and it hasn't been sent on yet.
+ * SEARCHING: Monitored, with nothing found to grab yet.
+ * MISSING: Not on the server, but it could be requested.
+ * UNAVAILABLE: Not on the server and it can't be requested.
+ */
+export type AvailabilityStatus = 'ready' | 'partial' | 'downloading' | 'requested' | 'searching' | 'missing' | 'unavailable';
+
+/**
+ * CastMember
+ *
+ * One performer, in TMDB's billing order.
+ */
+export type CastMember = {
+    /**
+     * Name
+     */
+    name: string;
+    /**
+     * Character
+     */
+    character?: string | null;
+    /**
+     * Profile Path
+     */
+    profile_path?: string | null;
+};
+
+/**
+ * CrewCredit
+ *
+ * A named crew credit, e.g. job "Director".
+ */
+export type CrewCredit = {
+    /**
+     * Name
+     */
+    name: string;
+    /**
+     * Job
+     */
+    job: string;
+};
+
+/**
  * DownloadStatusResponse
  */
 export type DownloadStatusResponse = {
@@ -90,6 +173,59 @@ export type DownloadStatusResponse = {
 };
 
 /**
+ * EpisodeDetail
+ *
+ * One episode row in the detail page's season list.
+ */
+export type EpisodeDetail = {
+    /**
+     * Season
+     */
+    season: number;
+    /**
+     * Number
+     */
+    number: number;
+    /**
+     * Name
+     */
+    name?: string | null;
+    /**
+     * Overview
+     */
+    overview?: string | null;
+    /**
+     * Air Date
+     */
+    air_date?: string | null;
+    /**
+     * Runtime
+     */
+    runtime?: number | null;
+    /**
+     * Still Path
+     */
+    still_path?: string | null;
+    status: EpisodeStatus;
+    /**
+     * Progress Pct
+     */
+    progress_pct?: number | null;
+};
+
+/**
+ * EpisodeStatus
+ *
+ * Where a single episode stands.
+ *
+ * Narrower than AvailabilityStatus on purpose: an episode is never
+ * "partial", and it can be waiting to air, which a title never is. The
+ * watched / in-progress states the design also shows on an episode row come
+ * from the viewer's own progress, which the streaming slice adds.
+ */
+export type EpisodeStatus = 'ready' | 'downloading' | 'missing' | 'upcoming';
+
+/**
  * HTTPValidationError
  */
 export type HttpValidationError = {
@@ -134,6 +270,10 @@ export type MediaResultResponse = {
      * External Id
      */
     external_id: number;
+    /**
+     * Tmdb Id
+     */
+    tmdb_id: number | null;
     /**
      * Year
      */
@@ -289,6 +429,235 @@ export type RemoveMediaRequest = {
      */
     add_exclusion?: boolean;
 };
+
+/**
+ * SeasonDetail
+ *
+ * A season with its episodes, for the detail page's season picker.
+ */
+export type SeasonDetail = {
+    /**
+     * Season Number
+     */
+    season_number: number;
+    /**
+     * Name
+     */
+    name: string;
+    /**
+     * Overview
+     */
+    overview?: string | null;
+    /**
+     * Episodes Have
+     */
+    episodes_have: number;
+    /**
+     * Episodes Total
+     */
+    episodes_total: number;
+    /**
+     * Episodes
+     */
+    episodes: Array<EpisodeDetail>;
+};
+
+/**
+ * SeasonSummary
+ *
+ * One season as the picker lists it, without its episodes.
+ */
+export type SeasonSummary = {
+    /**
+     * Season Number
+     */
+    season_number: number;
+    /**
+     * Name
+     */
+    name: string;
+    /**
+     * Episode Count
+     */
+    episode_count: number;
+    /**
+     * Air Date
+     */
+    air_date?: string | null;
+    /**
+     * Poster Path
+     */
+    poster_path?: string | null;
+};
+
+/**
+ * TitleCard
+ *
+ * The shared card shape returned by every list endpoint.
+ *
+ * `in_my_list` and `my_rating` describe the signed-in user. They are always
+ * false/null until the requests-and-my-list slice fills them in; they are
+ * declared here so that slice adds data rather than reshaping the contract
+ * every list endpoint and the client's card component already use.
+ */
+export type TitleCard = {
+    /**
+     * Tmdb Id
+     */
+    tmdb_id: number;
+    kind: TitleKind;
+    /**
+     * Title
+     */
+    title: string;
+    /**
+     * Year
+     */
+    year?: number | null;
+    /**
+     * Poster Path
+     */
+    poster_path?: string | null;
+    /**
+     * Backdrop Path
+     */
+    backdrop_path?: string | null;
+    /**
+     * Genres
+     */
+    genres: Array<string>;
+    /**
+     * Rating
+     *
+     * TMDB vote average, 0-10.
+     */
+    rating?: number | null;
+    availability: Availability;
+    /**
+     * In My List
+     */
+    in_my_list?: boolean;
+    /**
+     * My Rating
+     */
+    my_rating?: number | null;
+};
+
+/**
+ * TitleDetail
+ *
+ * Everything the detail page shows.
+ *
+ * A superset of TitleCard, so the card the user clicked and the page they
+ * land on can never disagree about the title's availability.
+ */
+export type TitleDetail = {
+    /**
+     * Tmdb Id
+     */
+    tmdb_id: number;
+    kind: TitleKind;
+    /**
+     * Title
+     */
+    title: string;
+    /**
+     * Year
+     */
+    year?: number | null;
+    /**
+     * Poster Path
+     */
+    poster_path?: string | null;
+    /**
+     * Backdrop Path
+     */
+    backdrop_path?: string | null;
+    /**
+     * Genres
+     */
+    genres: Array<string>;
+    /**
+     * Rating
+     *
+     * TMDB vote average, 0-10.
+     */
+    rating?: number | null;
+    availability: Availability;
+    /**
+     * In My List
+     */
+    in_my_list?: boolean;
+    /**
+     * My Rating
+     */
+    my_rating?: number | null;
+    /**
+     * Tvdb Id
+     */
+    tvdb_id?: number | null;
+    /**
+     * Imdb Id
+     */
+    imdb_id?: string | null;
+    /**
+     * Overview
+     */
+    overview?: string | null;
+    /**
+     * Certification
+     */
+    certification?: string | null;
+    /**
+     * Runtime
+     */
+    runtime?: number | null;
+    /**
+     * Tagline
+     */
+    tagline?: string | null;
+    /**
+     * Cast
+     */
+    cast: Array<CastMember>;
+    /**
+     * Crew
+     */
+    crew: Array<CrewCredit>;
+    /**
+     * Trailer Key
+     *
+     * YouTube key, embedded via youtube-nocookie.
+     */
+    trailer_key?: string | null;
+    /**
+     * Audio Languages
+     */
+    audio_languages: Array<string>;
+    /**
+     * Subtitle Languages
+     */
+    subtitle_languages: Array<string>;
+    /**
+     * Seasons
+     */
+    seasons: Array<SeasonSummary>;
+    /**
+     * Similar
+     */
+    similar: Array<TitleCard>;
+};
+
+/**
+ * TitleKind
+ *
+ * What the UI files a title under.
+ *
+ * These are the three category pages. Anime is separate from shows because
+ * it has its own page, its own Sonarr root folder, and its own dub/sub
+ * filter.
+ */
+export type TitleKind = 'movie' | 'show' | 'anime';
 
 /**
  * Token
@@ -678,3 +1047,77 @@ export type RemoveMediaApiMediaRemovePostResponses = {
      */
     200: unknown;
 };
+
+export type GetTitleApiTitlesTmdbIdGetData = {
+    body?: never;
+    path: {
+        /**
+         * Tmdb Id
+         */
+        tmdb_id: number;
+    };
+    query: {
+        /**
+         * Which TMDB namespace the id belongs to. Required: TMDB numbers movies and TV separately, so an id alone is ambiguous.
+         */
+        kind: TitleKind;
+    };
+    url: '/api/titles/{tmdb_id}';
+};
+
+export type GetTitleApiTitlesTmdbIdGetErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type GetTitleApiTitlesTmdbIdGetError = GetTitleApiTitlesTmdbIdGetErrors[keyof GetTitleApiTitlesTmdbIdGetErrors];
+
+export type GetTitleApiTitlesTmdbIdGetResponses = {
+    /**
+     * Successful Response
+     */
+    200: TitleDetail;
+};
+
+export type GetTitleApiTitlesTmdbIdGetResponse = GetTitleApiTitlesTmdbIdGetResponses[keyof GetTitleApiTitlesTmdbIdGetResponses];
+
+export type GetTitleSeasonApiTitlesTmdbIdSeasonsSeasonNumberGetData = {
+    body?: never;
+    path: {
+        /**
+         * Tmdb Id
+         */
+        tmdb_id: number;
+        /**
+         * Season Number
+         */
+        season_number: number;
+    };
+    query: {
+        /**
+         * Which TMDB namespace the id belongs to. Required: TMDB numbers movies and TV separately, so an id alone is ambiguous.
+         */
+        kind: TitleKind;
+    };
+    url: '/api/titles/{tmdb_id}/seasons/{season_number}';
+};
+
+export type GetTitleSeasonApiTitlesTmdbIdSeasonsSeasonNumberGetErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type GetTitleSeasonApiTitlesTmdbIdSeasonsSeasonNumberGetError = GetTitleSeasonApiTitlesTmdbIdSeasonsSeasonNumberGetErrors[keyof GetTitleSeasonApiTitlesTmdbIdSeasonsSeasonNumberGetErrors];
+
+export type GetTitleSeasonApiTitlesTmdbIdSeasonsSeasonNumberGetResponses = {
+    /**
+     * Successful Response
+     */
+    200: SeasonDetail;
+};
+
+export type GetTitleSeasonApiTitlesTmdbIdSeasonsSeasonNumberGetResponse = GetTitleSeasonApiTitlesTmdbIdSeasonsSeasonNumberGetResponses[keyof GetTitleSeasonApiTitlesTmdbIdSeasonsSeasonNumberGetResponses];
