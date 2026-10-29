@@ -1,194 +1,117 @@
 @import 'tailwindcss';
 
-/* Media-hub theme tokens (Header/Dashboard/ContentGrid) - ported from the
-   Grotto design reference. Auth pages keep using the --text/--bg/--accent
-   tokens below and are unaffected since the variable names don't overlap. */
-@theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --color-card: var(--card);
-  --color-card-foreground: var(--card-foreground);
-  --color-primary: var(--primary);
-  --color-primary-foreground: var(--primary-foreground);
-  --color-secondary: var(--secondary);
-  --color-secondary-foreground: var(--secondary-foreground);
-  --color-muted: var(--muted);
-  --color-muted-foreground: var(--muted-foreground);
-  --color-accent: var(--accent-color);
-  --color-accent-foreground: var(--accent-foreground);
-  --color-destructive: var(--destructive);
-  --color-border-media: var(--border-media);
-  --color-input: var(--input);
-  --color-ring: var(--ring);
+/* ---------------------------------------------------------------------------
+   Theme — "Cave water"
+   The single source of truth for Grotto's look, ported from the :root block
+   of design/home.html. Every colour in the app comes from here.
+   --------------------------------------------------------------------------- */
+@theme {
+  /* Surfaces, darkest to lightest */
+  --color-bg: #141416;
+  --color-surface: #1e1f23;
+  --color-card: #2a2b30;
+  --color-line: #2f3036;
+
+  /* Text, strongest to faintest */
+  --color-fg: #f2f2f3;
+  --color-fg-2: #c4c5c9;
+  --color-muted: #a3a4a9;
+  --color-faint: #7d7e84;
+
+  --color-accent: #1fb5a5;
+  --color-accent-hover: #2cc9b8;
+  --color-on-accent: #0e2b28;
+
+  /* Availability states. Every badge, chip, and filter reads these. */
+  --color-st-ready: #1fb5a5;
+  --color-st-downloading: #8fa8e8;
+  --color-st-requested: #d9bb7e;
+  --color-st-missing: #6b6c73;
+
+  --color-focus: #f2f2f3;
+
+  --color-danger: #e8705f;
+
+  --font-sans: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --font-display: 'Outfit', 'Inter', system-ui, sans-serif;
+
+  --radius-card: 6px;
+
+  --default-font-family: var(--font-sans);
+
+  /* The prototype switches to the mobile shell at max-width: 760px. This
+     breakpoint is one pixel up so `max-nav:` covers exactly that range. */
+  --breakpoint-nav: 761px;
 }
 
+/* Layout rhythm. These stay plain custom properties because they're fluid
+   values the shell reads directly rather than utility scales. */
 :root {
-  --background: #0a0e27;
-  --foreground: #ffffff;
-  --card: #131829;
-  --card-foreground: #ffffff;
-  --primary: #10b981;
-  --primary-foreground: #000000;
-  --secondary: #1f2937;
-  --secondary-foreground: #ffffff;
-  --muted: #374151;
-  --muted-foreground: #9ca3af;
-  --accent-color: #8b5cf6;
-  --accent-foreground: #ffffff;
-  --destructive: #ef4444;
-  --border-media: #1f2937;
-  --input: #1f2937;
-  --ring: #10b981;
+  --gutter: clamp(16px, 4vw, 56px);
+  --nav-h: 64px;
+  --tabbar-h: 64px;
 }
 
-.scrollbar-hide {
-  -ms-overflow-style: none;
-  scrollbar-width: none;
+@media (max-width: 760px) {
+  :root {
+    --nav-h: 56px;
+  }
 }
-.scrollbar-hide::-webkit-scrollbar {
-  display: none;
+
+@layer base {
+  html {
+    color-scheme: dark;
+  }
+
+  body {
+    margin: 0;
+    background: var(--color-bg);
+    color: var(--color-fg);
+    font: 15px/1.45 var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    overflow-x: hidden;
+  }
+
+  /* The mobile tab bar is fixed to the bottom, so keep content clear of it. */
+  @media (max-width: 760px) {
+    body {
+      padding-bottom: var(--tabbar-h);
+    }
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-focus);
+    outline-offset: 2px;
+  }
+}
+
+/* The page gutter, so the nav, rows, and footer all line up. */
+@utility gutter-x {
+  padding-inline: var(--gutter);
 }
 
 @keyframes shake-x {
-  0%, 100% { transform: translateX(0); }
-  25% { transform: translateX(-4px); }
-  75% { transform: translateX(4px); }
+  0%,
+  100% {
+    transform: translateX(0);
+  }
+  25% {
+    transform: translateX(-4px);
+  }
+  75% {
+    transform: translateX(4px);
+  }
 }
 
 @utility animate-shake {
   animation: shake-x 0.3s ease;
 }
 
-:root {
-  --text: #6b6375;
-  --text-h: #08060d;
-  --bg: #fff;
-  --border: #e5e4e7;
-  --code-bg: #f4f3ec;
-  --accent: #aa3bff;
-  --accent-bg: rgba(170, 59, 255, 0.1);
-  --accent-border: rgba(170, 59, 255, 0.5);
-  --social-bg: rgba(244, 243, 236, 0.5);
-  --shadow:
-    rgba(0, 0, 0, 0.1) 0 10px 15px -3px, rgba(0, 0, 0, 0.05) 0 4px 6px -2px;
-
-  --color-background-primary: #ffffff;
-  --color-background-secondary: #f8f8f6;
-  --color-text-primary: #08060d;
-  --color-text-secondary: #4a4655;
-  --color-text-tertiary: #9896a0;
-  --color-border-primary: #c9c8cb;
-  --color-border-secondary: #e5e4e7;
-  --color-border-tertiary: #f0eff2;
-
-  --sans: 'DM Sans', system-ui, 'Segoe UI', Roboto, sans-serif;
-  --heading: system-ui, 'Segoe UI', Roboto, sans-serif;
-  --mono: ui-monospace, Consolas, monospace;
-
-  font: 18px/145% var(--sans);
-  letter-spacing: 0.18px;
-  color-scheme: light dark;
-  color: var(--text);
-  background: var(--bg);
-  font-synthesis: none;
-  text-rendering: optimizeLegibility;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
-
-  @media (max-width: 1024px) {
-    font-size: 16px;
-  }
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --text: #9ca3af;
-    --text-h: #f3f4f6;
-    --bg: #16171d;
-    --border: #2e303a;
-    --code-bg: #1f2028;
-    --accent: #c084fc;
-    --accent-bg: rgba(192, 132, 252, 0.15);
-    --accent-border: rgba(192, 132, 252, 0.5);
-    --social-bg: rgba(47, 48, 58, 0.5);
-    --shadow:
-      rgba(0, 0, 0, 0.4) 0 10px 15px -3px, rgba(0, 0, 0, 0.25) 0 4px 6px -2px;
-
-    --color-background-primary: #16171d;
-    --color-background-secondary: #1f2028;
-    --color-text-primary: #f3f4f6;
-    --color-text-secondary: #9ca3af;
-    --color-text-tertiary: #6b7280;
-    --color-border-primary: #3a3c47;
-    --color-border-secondary: #2e303a;
-    --color-border-tertiary: #252730;
-  }
-
-  #social .button-icon {
-    filter: invert(1) brightness(2);
-  }
-}
-
-#root {
-  margin: 0 auto;
-  text-align: center;
-  border-inline: 1px solid var(--border);
-  min-height: 100svh;
-  display: flex;
-  flex-direction: column;
-  box-sizing: border-box;
-}
-
-body {
-  margin: 0;
-}
-
-@layer base {
-  h1,
-  h2 {
-    font-family: var(--heading);
-    font-weight: 500;
-    color: var(--text-h);
-  }
-
-  h1 {
-    font-size: 56px;
-    letter-spacing: -1.68px;
-    margin: 32px 0;
-
-    @media (max-width: 1024px) {
-      font-size: 36px;
-      margin: 20px 0;
-    }
-  }
-
-  h2 {
-    font-size: 24px;
-    line-height: 118%;
-    letter-spacing: -0.24px;
-    margin: 0 0 8px;
-
-    @media (max-width: 1024px) {
-      font-size: 20px;
-    }
-  }
-
-  p {
-    margin: 0;
-  }
-
-  code,
-  .counter {
-    font-family: var(--mono);
-    display: inline-flex;
-    border-radius: 4px;
-    color: var(--text-h);
-  }
-
-  code {
-    font-size: 15px;
-    line-height: 135%;
-    padding: 4px 8px;
-    background: var(--code-bg);
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
   }
 }

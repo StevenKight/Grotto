@@ -1,54 +1,236 @@
 """
 auth.py
 
-Authentication service for JWT token generation and management.
+Authentication service for access tokens, refresh tokens, and the cookie they
+travel in.
 
-Provides utilities for creating and managing JSON Web Tokens (JWT) for user authentication.
-Uses HS256 algorithm with configurable expiration times from application settings.
+Two kinds of token are issued:
+
+- **Access tokens** are short-lived JWTs (15 minutes by default) sent in the
+  ``Authorization`` header. They carry the user's email in ``sub`` and their
+  role in ``role``.
+- **Refresh tokens** are opaque random strings that live for 30 days in an
+  httpOnly cookie and are stored only as a hash. They rotate on every use, so
+  a redeemed token is immediately revoked and replaced. Presenting a token
+  that was already revoked means the cookie leaked, and every refresh token
+  for that user is revoked in response.
 
 Example:
-    from app.services.auth import create_access_token
+    from app.services.auth import create_access_token, issue_refresh_token
 
-    # Create a token for a user
-    token_data = {"sub": "user@example.com"}
-    access_token = create_access_token(data=token_data)
-
-    # Token includes expiration timestamp automatically
-    # Use in response: {"access_token": access_token, "token_type": "bearer"}
+    access_token = create_access_token(user)
+    refresh_token = await issue_refresh_token(db, user)
+    set_refresh_cookie(response, refresh_token)
 """
 
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 
+from fastapi import Response
 from jose import jwt
+from sqlalchemy import select, update
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
+from app.db.models import RefreshToken, User, utcnow
+from app.utils.logger import setup_logger
+from app.utils.security import generate_token, hash_token
 
 settings = get_settings()
+logger = setup_logger(__name__)
 
 
-def create_access_token(data: dict) -> str:
+class RefreshTokenError(Exception):
+    """Raised when a refresh token is missing, unknown, expired, or reused."""
+
+
+# ---------------------------------------------------------------------------
+# Access tokens
+# ---------------------------------------------------------------------------
+
+
+def create_access_token(user: User) -> str:
     """
-    Create a JWT access token with automatic expiration.
+    Create a short-lived JWT access token for a user.
 
-    Generates a JSON Web Token encoded with the provided data and an expiration
-    timestamp. The token lifetime is configured via ACCESS_TOKEN_EXPIRE_MINUTES
-    in application settings.
+    The token lifetime comes from ACCESS_TOKEN_EXPIRE_MINUTES. Claims are
+    ``sub`` (the user's email), ``role``, and ``exp``.
 
     Args:
-        data: Dictionary containing claims to encode in the token.
-              Typically includes {"sub": user_email} for user identification.
+        user: The authenticated user the token is for.
 
     Returns:
-        Encoded JWT token as a string.
+        Encoded JWT access token as a string.
 
     Example:
-        >>> token = create_access_token({"sub": "user@example.com"})
+        >>> token = create_access_token(user)
         >>> # Returns: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
     """
-    to_encode = data.copy()
-    expire = datetime.utcnow() + timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
-    to_encode.update({"exp": expire})
-    encoded_jwt = jwt.encode(
-        to_encode, settings.SECRET_KEY, algorithm=settings.ALGORITHM
+    expire = datetime.now(UTC) + timedelta(
+        minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES
     )
-    return encoded_jwt
+    to_encode = {"sub": user.email, "role": user.role, "exp": expire}
+    return jwt.encode(to_encode, settings.SECRET_KEY, algorithm=settings.ALGORITHM)
+
+
+# ---------------------------------------------------------------------------
+# Refresh tokens
+# ---------------------------------------------------------------------------
+
+
+async def issue_refresh_token(db: AsyncSession, user: User) -> str:
+    """
+    Issue a new refresh token for a user and store its hash.
+
+    Args:
+        db: Database session. The caller commits.
+        user: The user the token belongs to.
+
+    Returns:
+        The plain text refresh token, which is the only copy. Put it in the
+        refresh cookie and discard it.
+    """
+    token = generate_token()
+    db.add(
+        RefreshToken(
+            user_id=user.id,
+            token_hash=hash_token(token),
+            expires_at=utcnow() + timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS),
+        )
+    )
+    return token
+
+
+async def rotate_refresh_token(db: AsyncSession, token: str | None) -> tuple[User, str]:
+    """
+    Redeem a refresh token and issue its replacement.
+
+    The presented token is revoked and a fresh one is issued in the same
+    transaction. A token that is unknown, expired, or already revoked is
+    rejected; in the already-revoked case every refresh token for that user is
+    revoked too, since a revoked token in the wild means the cookie leaked.
+
+    Args:
+        db: Database session. The caller commits.
+        token: The plain text refresh token from the cookie, if any.
+
+    Returns:
+        A tuple of the owning user and the new plain text refresh token.
+
+    Raises:
+        RefreshTokenError: If the token is missing, unknown, expired, reused,
+            or belongs to an inactive user.
+    """
+    if not token:
+        raise RefreshTokenError("No refresh token provided")
+
+    result = await db.execute(
+        select(RefreshToken).filter(RefreshToken.token_hash == hash_token(token))
+    )
+    stored = result.scalar_one_or_none()
+    if stored is None:
+        raise RefreshTokenError("Unknown refresh token")
+
+    if stored.revoked_at is not None:
+        # The token was already redeemed. Treat the whole family as burned.
+        logger.warning(
+            f"Reused refresh token for user {stored.user_id}; revoking all tokens"
+        )
+        await revoke_user_refresh_tokens(db, stored.user_id)
+        await db.commit()
+        raise RefreshTokenError("Refresh token has already been used")
+
+    if not stored.is_active:
+        raise RefreshTokenError("Refresh token has expired")
+
+    result = await db.execute(select(User).filter(User.id == stored.user_id))
+    user = result.scalar_one_or_none()
+    if user is None or not user.is_active:
+        raise RefreshTokenError("Refresh token owner is not available")
+
+    stored.revoke()
+    new_token = await issue_refresh_token(db, user)
+    return user, new_token
+
+
+async def revoke_refresh_token(db: AsyncSession, token: str | None) -> None:
+    """
+    Revoke a single refresh token, if it exists and is still live.
+
+    Used on logout. A token that is missing or unknown is ignored, so logging
+    out twice is harmless.
+
+    Args:
+        db: Database session. The caller commits.
+        token: The plain text refresh token from the cookie, if any.
+    """
+    if not token:
+        return
+
+    result = await db.execute(
+        select(RefreshToken).filter(RefreshToken.token_hash == hash_token(token))
+    )
+    stored = result.scalar_one_or_none()
+    if stored is not None:
+        stored.revoke()
+
+
+async def revoke_user_refresh_tokens(db: AsyncSession, user_id: int) -> None:
+    """
+    Revoke every live refresh token belonging to a user.
+
+    Args:
+        db: Database session. The caller commits.
+        user_id: The user whose tokens should be revoked.
+    """
+    await db.execute(
+        update(RefreshToken)
+        .where(RefreshToken.user_id == user_id, RefreshToken.revoked_at.is_(None))
+        .values(revoked_at=utcnow())
+    )
+
+
+# ---------------------------------------------------------------------------
+# Refresh cookie
+# ---------------------------------------------------------------------------
+
+
+def set_refresh_cookie(response: Response, token: str) -> None:
+    """
+    Write the refresh token to its httpOnly cookie.
+
+    The cookie is scoped to the auth routes, so it is never sent with ordinary
+    API calls. Secure, SameSite, and domain come from config: the default
+    deployment serves the client and the API on one origin, where SameSite=Lax
+    is enough.
+
+    Args:
+        response: The response to set the cookie on.
+        token: The plain text refresh token.
+    """
+    response.set_cookie(
+        key=settings.REFRESH_COOKIE_NAME,
+        value=token,
+        max_age=settings.REFRESH_TOKEN_EXPIRE_DAYS * 24 * 60 * 60,
+        httponly=True,
+        secure=settings.REFRESH_COOKIE_SECURE,
+        samesite=settings.REFRESH_COOKIE_SAMESITE,
+        domain=settings.REFRESH_COOKIE_DOMAIN,
+        path=settings.REFRESH_COOKIE_PATH,
+    )
+
+
+def clear_refresh_cookie(response: Response) -> None:
+    """
+    Delete the refresh cookie.
+
+    Args:
+        response: The response to clear the cookie on.
+    """
+    response.delete_cookie(
+        key=settings.REFRESH_COOKIE_NAME,
+        httponly=True,
+        secure=settings.REFRESH_COOKIE_SECURE,
+        samesite=settings.REFRESH_COOKIE_SAMESITE,
+        domain=settings.REFRESH_COOKIE_DOMAIN,
+        path=settings.REFRESH_COOKIE_PATH,
+    )

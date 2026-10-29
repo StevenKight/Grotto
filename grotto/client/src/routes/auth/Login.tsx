@@ -1,12 +1,18 @@
 import { useState } from 'react'
-import { Link, useNavigate } from 'react-router'
+import { Link, useLocation, useNavigate } from 'react-router'
 import { Eye, EyeOff, Mail, Lock, ArrowRight } from 'lucide-react'
 import { useAuth } from '@/context/AuthContext'
 import { cn } from '@/lib/utils'
+import GrottoLogo from '@/components/GrottoLogo'
 
 export default function Login() {
   const { login } = useAuth()
   const navigate = useNavigate()
+  const location = useLocation()
+
+  // AppLayout records where an unauthenticated visitor was headed.
+  const from =
+    (location.state as { from?: { pathname?: string } } | null)?.from?.pathname ?? '/'
 
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -50,7 +56,7 @@ export default function Login() {
     setLoading(true)
     try {
       await login(email, password)
-      navigate('/', { replace: true })
+      navigate(from, { replace: true })
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Login failed')
     } finally {
@@ -59,28 +65,22 @@ export default function Login() {
   }
 
   return (
-    <div className="min-h-screen bg-background text-foreground flex items-center justify-center px-4">
+    <div className="min-h-screen bg-bg text-fg flex items-center justify-center px-4">
       <div className="w-full max-w-md text-left">
-        <div className="flex items-center justify-center gap-2 mb-8">
-          <div className="w-9 h-9 rounded-md bg-foreground/10 border border-border-media flex items-center justify-center">
-            <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-              <rect x="1" y="10" width="3" height="5" rx="1" fill="currentColor" className="text-foreground/55" />
-              <rect x="6" y="6" width="3" height="9" rx="1" fill="currentColor" className="text-foreground/70" />
-              <rect x="11" y="2" width="3" height="13" rx="1" fill="currentColor" className="text-foreground/90" />
-            </svg>
-          </div>
-          <h1 className="text-2xl font-bold">Grotto</h1>
+        <div className="flex items-center justify-center gap-2 mb-8 text-accent">
+          <GrottoLogo className="size-8" />
+          <h1 className="font-display text-2xl font-bold tracking-[0.08em]">GROTTO</h1>
         </div>
 
-        <div className="bg-card border border-border-media rounded-xl p-8">
+        <div className="bg-surface border border-line rounded-xl p-8">
           <h2 className="text-2xl font-bold mb-2 text-center">Welcome back</h2>
-          <p className="text-muted-foreground text-sm mb-6 text-center">
+          <p className="text-muted text-sm mb-6 text-center">
             Sign in to your account to continue
           </p>
 
           {error && (
-            <div className="bg-destructive/10 border border-destructive/30 rounded-lg p-3 mb-6">
-              <p className="text-destructive text-sm">{error}</p>
+            <div className="bg-danger/10 border border-danger/30 rounded-lg p-3 mb-6">
+              <p className="text-danger text-sm">{error}</p>
             </div>
           )}
 
@@ -88,7 +88,7 @@ export default function Login() {
             <div>
               <label className="block text-sm font-medium mb-2">Email address</label>
               <div className="relative">
-                <Mail className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-muted-foreground" />
+                <Mail className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-muted" />
                 <input
                   type="email"
                   value={email}
@@ -96,21 +96,21 @@ export default function Login() {
                   autoComplete="email"
                   placeholder="you@example.com"
                   className={cn(
-                    'w-full pl-10 pr-4 py-2.5 bg-secondary border border-border-media rounded-lg placeholder-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary/50 transition-all',
-                    emailError && 'border-destructive',
+                    'w-full pl-10 pr-4 py-2.5 bg-card border border-line rounded-lg placeholder:text-faint focus:outline-none focus:ring-2 focus:ring-accent/50 transition-all',
+                    emailError && 'border-danger',
                     emailShake && 'animate-shake',
                   )}
                 />
               </div>
               {emailError && (
-                <p className="text-xs text-destructive mt-1.5">Please enter a valid email address.</p>
+                <p className="text-xs text-danger mt-1.5">Please enter a valid email address.</p>
               )}
             </div>
 
             <div>
               <label className="block text-sm font-medium mb-2">Password</label>
               <div className="relative">
-                <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-muted-foreground" />
+                <Lock className="absolute left-3 top-1/2 -translate-y-1/2 w-5 h-5 text-muted" />
                 <input
                   type={showPassword ? 'text' : 'password'}
                   value={password}
@@ -118,28 +118,28 @@ export default function Login() {
                   autoComplete="current-password"
                   placeholder="••••••••"
                   className={cn(
-                    'w-full pl-10 pr-10 py-2.5 bg-secondary border border-border-media rounded-lg placeholder-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary/50 transition-all',
-                    passwordError && 'border-destructive',
+                    'w-full pl-10 pr-10 py-2.5 bg-card border border-line rounded-lg placeholder:text-faint focus:outline-none focus:ring-2 focus:ring-accent/50 transition-all',
+                    passwordError && 'border-danger',
                     passwordShake && 'animate-shake',
                   )}
                 />
                 <button
                   type="button"
                   onClick={() => setShowPassword((v) => !v)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground transition-colors"
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-muted hover:text-fg transition-colors"
                 >
                   {showPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
                 </button>
               </div>
               {passwordError && (
-                <p className="text-xs text-destructive mt-1.5">Password must be at least 8 characters.</p>
+                <p className="text-xs text-danger mt-1.5">Password must be at least 8 characters.</p>
               )}
             </div>
 
             <button
               type="submit"
               disabled={loading}
-              className="w-full mt-2 bg-primary hover:bg-primary/90 text-primary-foreground font-semibold py-2.5 rounded-lg transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
+              className="w-full mt-2 bg-accent hover:bg-accent-hover text-on-accent font-semibold py-2.5 rounded-lg transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
             >
               {loading ? 'Signing in…' : 'Sign in'}
               {!loading && <ArrowRight className="w-4 h-4" />}
@@ -147,14 +147,14 @@ export default function Login() {
           </form>
 
           <div className="flex items-center gap-3 my-6">
-            <div className="flex-1 h-px bg-border-media" />
-            <span className="text-xs text-muted-foreground">OR</span>
-            <div className="flex-1 h-px bg-border-media" />
+            <div className="flex-1 h-px bg-line" />
+            <span className="text-xs text-muted">OR</span>
+            <div className="flex-1 h-px bg-line" />
           </div>
 
-          <p className="text-sm text-center text-muted-foreground">
+          <p className="text-sm text-center text-muted">
             New to Grotto?{' '}
-            <Link to="/register" className="text-primary hover:text-primary/80 font-semibold transition-colors">
+            <Link to="/register" className="text-accent hover:text-accent-hover font-semibold transition-colors">
               Create an account
             </Link>
           </p>

@@ -7,12 +7,12 @@ Configures database engine, connection pooling, and session management for
 PostgreSQL (production) and SQLite (testing). Supports automatic retries,
 connection pooling, and proper error handling.
 
-Example:
-    from app.db.database import get_db, init_db
-    from fastapi import Depends
+The schema itself is owned by Alembic: ``alembic upgrade head`` runs on
+container start and is the only thing that creates or alters tables.
 
-    # Initialize database on startup
-    await init_db()
+Example:
+    from app.db.database import get_db
+    from fastapi import Depends
 
     # Use database session in route
     @app.get("/users")
@@ -162,30 +162,3 @@ async def get_db() -> AsyncSession:
     finally:
         logger.debug("Closing database session")
         await session.close()
-
-
-async def init_db() -> None:
-    """
-    Initialize database by creating all tables defined in models.
-
-    Should be called once during application startup. Creates all tables
-    that inherit from Base if they don't already exist. Includes retry
-    logic for initial connection.
-
-    Raises:
-        Exception: If database connection or table creation fails.
-
-    Example:
-        >>> # In main.py startup event
-        >>> @app.on_event("startup")
-        >>> async def startup():
-        >>>     await init_db()
-    """
-    logger.info("Initializing database")
-    try:
-        async with engine.begin() as conn:
-            await conn.run_sync(Base.metadata.create_all)
-        logger.info("Database initialized successfully")
-    except Exception as e:
-        logger.error(f"Error initializing database: {str(e)}")
-        raise

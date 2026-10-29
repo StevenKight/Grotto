@@ -5,7 +5,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import get_settings
-from app.db.database import engine, init_db
+from app.db.database import engine
 from app.routes import router
 from app.utils.logger import setup_logger
 
@@ -18,12 +18,13 @@ async def lifespan(app: FastAPI):
     """
     Lifespan context manager for the FastAPI application.
     Handles startup and shutdown events.
+
+    The schema is not touched here: Alembic owns it, and
+    ``alembic upgrade head`` runs before the server starts.
     """
     # Startup
     logger.info("Starting application")
     try:
-        await init_db()
-
         with open("openapi.yaml", "w") as f:
             yaml.dump(app.openapi(), f, allow_unicode=True, sort_keys=False)
         logger.info("OpenAPI schema written to openapi.yaml")

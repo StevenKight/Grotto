@@ -9,16 +9,17 @@ Endpoints:
     GET  /media/library             - List everything currently in both libraries
     GET  /media/library/{type}/{id} - Get the details (incl. download status) of a single library item
     POST /media/add                 - Add a search result to the correct library and start downloading it
-    POST /media/remove              - Remove a library item from its backend
+    POST /media/remove              - Remove a library item from its backend (admin only)
 
 Security:
-    All endpoints require a valid JWT bearer token.
+    All endpoints require a valid JWT bearer token. Removing a library item,
+    including deleting its files, is restricted to admin accounts.
 """
 
 from fastapi import APIRouter, Depends, HTTPException, status
 
 from app.db.models import User
-from app.routes.auth import get_current_user
+from app.routes.auth import get_current_admin, get_current_user
 from app.schemas.media import (
     AddMediaRequest,
     DownloadStatusResponse,
@@ -215,15 +216,18 @@ def add_media(
 @router.post("/remove")
 def remove_media(
     request: RemoveMediaRequest,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_admin),
     client: MediaClient = Depends(get_media_client),
 ):
     """
     Remove a library item from whichever backend it belongs to.
 
+    Admin only, since this can delete files off the disk.
+
     Raises:
-        HTTPException: 404 if no matching library item is found, 502 if the
-            backend rejects the remove request.
+        HTTPException: 403 if the caller isn't an admin, 404 if no matching
+            library item is found, 502 if the backend rejects the remove
+            request.
     """
     try:
         matches = [

@@ -1,18 +1,99 @@
-import { client } from '../api/client.gen';
+import { client } from '../api/client.gen'
+import { expireSession, getToken, setToken } from './session'
 
-const BASE_URL = import.meta.env.VITE_API_URL ?? 'http://localhost:8000';
+/**
+ * The API lives behind /api on this same origin: Vite proxies it in dev and
+ * nginx proxies it in the container. Same origin is what lets the refresh
+ * token sit in a plain SameSite=Lax cookie. VITE_API_URL is an escape hatch
+ * for pointing a local client at a remote API.
+ */
+const BASE_URL = import.meta.env.VITE_API_URL ?? ''
 
-client.setConfig({ baseUrl: BASE_URL });
+const REFRESH_PATH = '/api/auth/refresh'
 
-// Attach the stored JWT to every request automatically.
-// After login, call: localStorage.setItem('access_token', token)
-// To log out, call:  localStorage.removeItem('access_token')
-client.interceptors.request.use((request) => {
-  const token = localStorage.getItem('access_token');
-  if (token) {
-    request.headers.set('Authorization', `Bearer ${token}`);
+/** Auth routes must never trigger a refresh-and-retry of themselves. */
+function isAuthRequest(url: string): boolean {
+  return new URL(url, window.location.origin).pathname.startsWith('/api/auth/')
+}
+
+// One refresh at a time. Several requests failing with a 401 at once (which
+// is the normal case when a page loads with an expired token) all wait on the
+// same call instead of racing and burning the rotating refresh token.
+let inFlightRefresh: Promise<string | null> | null = null
+
+async function requestNewAccessToken(): Promise<string | null> {
+  const response = await fetch(`${BASE_URL}${REFRESH_PATH}`, {
+    method: 'POST',
+    credentials: 'include',
+  })
+
+  if (!response.ok) return null
+
+  const data = (await response.json()) as { access_token?: string }
+  if (!data.access_token) return null
+
+  setToken(data.access_token)
+  return data.access_token
+}
+
+function refreshAccessToken(): Promise<string | null> {
+  if (!inFlightRefresh) {
+    inFlightRefresh = requestNewAccessToken()
+      .catch(() => null)
+      .finally(() => {
+        inFlightRefresh = null
+      })
   }
-  return request;
-});
+  return inFlightRefresh
+}
 
-export { client };
+/**
+ * fetch with transparent token refresh.
+ *
+ * On a 401 it exchanges the refresh cookie for a new access token and replays
+ * the original request once. If the refresh fails the session is over, so the
+ * token is dropped and the app is told to send the user back to sign in.
+ */
+async function fetchWithRefresh(
+  input: RequestInfo | URL,
+  init?: RequestInit,
+): Promise<Response> {
+  // The SDK always hands us a fully built Request; accept the wider fetch
+  // signature anyway so this stays a drop-in replacement.
+  const request = input instanceof Request ? input : new Request(input, init)
+
+  // Clone before sending: a Request's body can only be read once.
+  const replayable = request.clone()
+  const response = await fetch(request)
+
+  if (response.status !== 401 || isAuthRequest(request.url)) {
+    return response
+  }
+
+  const token = await refreshAccessToken()
+  if (!token) {
+    expireSession()
+    return response
+  }
+
+  replayable.headers.set('Authorization', `Bearer ${token}`)
+  return fetch(replayable)
+}
+
+client.setConfig({
+  baseUrl: BASE_URL,
+  // Send the refresh cookie even when VITE_API_URL points at another origin.
+  credentials: 'include',
+  fetch: fetchWithRefresh,
+})
+
+// Attach the stored access token to every request.
+client.interceptors.request.use((request) => {
+  const token = getToken()
+  if (token) {
+    request.headers.set('Authorization', `Bearer ${token}`)
+  }
+  return request
+})
+
+export { client, refreshAccessToken }

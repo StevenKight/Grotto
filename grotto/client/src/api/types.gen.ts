@@ -234,6 +234,44 @@ export type MediaSearchResultResponse = {
 export type MediaType = 'series' | 'movie';
 
 /**
+ * MessageResponse
+ */
+export type MessageResponse = {
+    /**
+     * Message
+     */
+    message: string;
+};
+
+/**
+ * PasswordResetRequest
+ *
+ * Redeem a reset token and set a new password.
+ */
+export type PasswordResetRequest = {
+    /**
+     * Token
+     */
+    token: string;
+    /**
+     * New Password
+     */
+    new_password: string;
+};
+
+/**
+ * PasswordResetTokenRequest
+ *
+ * Request a reset token for an email address.
+ */
+export type PasswordResetTokenRequest = {
+    /**
+     * Email
+     */
+    email: string;
+};
+
+/**
  * RemoveMediaRequest
  */
 export type RemoveMediaRequest = {
@@ -400,6 +438,38 @@ export type LoginApiAuthLoginPostResponses = {
 
 export type LoginApiAuthLoginPostResponse = LoginApiAuthLoginPostResponses[keyof LoginApiAuthLoginPostResponses];
 
+export type RefreshApiAuthRefreshPostData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/auth/refresh';
+};
+
+export type RefreshApiAuthRefreshPostResponses = {
+    /**
+     * Successful Response
+     */
+    200: Token;
+};
+
+export type RefreshApiAuthRefreshPostResponse = RefreshApiAuthRefreshPostResponses[keyof RefreshApiAuthRefreshPostResponses];
+
+export type LogoutApiAuthLogoutPostData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/auth/logout';
+};
+
+export type LogoutApiAuthLogoutPostResponses = {
+    /**
+     * Successful Response
+     */
+    200: MessageResponse;
+};
+
+export type LogoutApiAuthLogoutPostResponse = LogoutApiAuthLogoutPostResponses[keyof LogoutApiAuthLogoutPostResponses];
+
 export type ReadUsersMeApiAuthMeGetData = {
     body?: never;
     path?: never;
@@ -417,14 +487,9 @@ export type ReadUsersMeApiAuthMeGetResponses = {
 export type ReadUsersMeApiAuthMeGetResponse = ReadUsersMeApiAuthMeGetResponses[keyof ReadUsersMeApiAuthMeGetResponses];
 
 export type RequestPasswordResetApiAuthRequestPasswordResetPostData = {
-    body?: never;
+    body: PasswordResetTokenRequest;
     path?: never;
-    query: {
-        /**
-         * Email
-         */
-        email: string;
-    };
+    query?: never;
     url: '/api/auth/request-password-reset';
 };
 
@@ -441,22 +506,15 @@ export type RequestPasswordResetApiAuthRequestPasswordResetPostResponses = {
     /**
      * Successful Response
      */
-    200: unknown;
+    200: MessageResponse;
 };
 
+export type RequestPasswordResetApiAuthRequestPasswordResetPostResponse = RequestPasswordResetApiAuthRequestPasswordResetPostResponses[keyof RequestPasswordResetApiAuthRequestPasswordResetPostResponses];
+
 export type ResetPasswordApiAuthResetPasswordPostData = {
-    body?: never;
+    body: PasswordResetRequest;
     path?: never;
-    query: {
-        /**
-         * Token
-         */
-        token: string;
-        /**
-         * New Password
-         */
-        new_password: string;
-    };
+    query?: never;
     url: '/api/auth/reset-password';
 };
 
@@ -473,8 +531,10 @@ export type ResetPasswordApiAuthResetPasswordPostResponses = {
     /**
      * Successful Response
      */
-    200: unknown;
+    200: MessageResponse;
 };
+
+export type ResetPasswordApiAuthResetPasswordPostResponse = ResetPasswordApiAuthResetPasswordPostResponses[keyof ResetPasswordApiAuthResetPasswordPostResponses];
 
 export type HealthCheckApiHealthGetData = {
     body?: never;

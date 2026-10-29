@@ -2,7 +2,7 @@
 
 import type { Client, Options as Options2, TDataShape } from './client';
 import { client } from './client.gen';
-import type { AddMediaApiMediaAddPostData, AddMediaApiMediaAddPostErrors, AddMediaApiMediaAddPostResponses, GetLibraryItemApiMediaLibraryMediaTypeIdGetData, GetLibraryItemApiMediaLibraryMediaTypeIdGetErrors, GetLibraryItemApiMediaLibraryMediaTypeIdGetResponses, HealthCheckApiHealthGetData, HealthCheckApiHealthGetResponses, ListLibraryApiMediaLibraryGetData, ListLibraryApiMediaLibraryGetResponses, LoginApiAuthLoginPostData, LoginApiAuthLoginPostErrors, LoginApiAuthLoginPostResponses, ReadUsersMeApiAuthMeGetData, ReadUsersMeApiAuthMeGetResponses, RegisterApiAuthRegisterPostData, RegisterApiAuthRegisterPostErrors, RegisterApiAuthRegisterPostResponses, RemoveMediaApiMediaRemovePostData, RemoveMediaApiMediaRemovePostErrors, RemoveMediaApiMediaRemovePostResponses, RequestPasswordResetApiAuthRequestPasswordResetPostData, RequestPasswordResetApiAuthRequestPasswordResetPostErrors, RequestPasswordResetApiAuthRequestPasswordResetPostResponses, ResetPasswordApiAuthResetPasswordPostData, ResetPasswordApiAuthResetPasswordPostErrors, ResetPasswordApiAuthResetPasswordPostResponses, SearchMediaApiMediaSearchGetData, SearchMediaApiMediaSearchGetErrors, SearchMediaApiMediaSearchGetResponses } from './types.gen';
+import type { AddMediaApiMediaAddPostData, AddMediaApiMediaAddPostErrors, AddMediaApiMediaAddPostResponses, GetLibraryItemApiMediaLibraryMediaTypeIdGetData, GetLibraryItemApiMediaLibraryMediaTypeIdGetErrors, GetLibraryItemApiMediaLibraryMediaTypeIdGetResponses, HealthCheckApiHealthGetData, HealthCheckApiHealthGetResponses, ListLibraryApiMediaLibraryGetData, ListLibraryApiMediaLibraryGetResponses, LoginApiAuthLoginPostData, LoginApiAuthLoginPostErrors, LoginApiAuthLoginPostResponses, LogoutApiAuthLogoutPostData, LogoutApiAuthLogoutPostResponses, ReadUsersMeApiAuthMeGetData, ReadUsersMeApiAuthMeGetResponses, RefreshApiAuthRefreshPostData, RefreshApiAuthRefreshPostResponses, RegisterApiAuthRegisterPostData, RegisterApiAuthRegisterPostErrors, RegisterApiAuthRegisterPostResponses, RemoveMediaApiMediaRemovePostData, RemoveMediaApiMediaRemovePostErrors, RemoveMediaApiMediaRemovePostResponses, RequestPasswordResetApiAuthRequestPasswordResetPostData, RequestPasswordResetApiAuthRequestPasswordResetPostErrors, RequestPasswordResetApiAuthRequestPasswordResetPostResponses, ResetPasswordApiAuthResetPasswordPostData, ResetPasswordApiAuthResetPasswordPostErrors, ResetPasswordApiAuthResetPasswordPostResponses, SearchMediaApiMediaSearchGetData, SearchMediaApiMediaSearchGetErrors, SearchMediaApiMediaSearchGetResponses } from './types.gen';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -22,6 +22,9 @@ export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends 
  * Register
  *
  * Register a new user account.
+ *
+ * The first account created on a fresh server becomes an admin; every
+ * account after that is a regular user.
  *
  * Args:
  * user_data: UserCreate schema with email, username, and password.
@@ -45,10 +48,15 @@ export const registerApiAuthRegisterPost = <ThrowOnError extends boolean = false
 /**
  * Login
  *
- * Authenticate user with email and password, return JWT access token.
+ * Authenticate user with email and password.
+ *
+ * Returns a short-lived access token and sets the rotating refresh token in
+ * an httpOnly cookie, so a long sitting (a whole movie) never logs the user
+ * out.
  *
  * Args:
  * login_data: LoginRequest schema with email and password.
+ * response: Response the refresh cookie is set on.
  * db: Database session.
  *
  * Returns:
@@ -65,6 +73,48 @@ export const loginApiAuthLoginPost = <ThrowOnError extends boolean = false>(opti
         ...options.headers
     }
 });
+
+/**
+ * Refresh
+ *
+ * Exchange the refresh cookie for a new access token.
+ *
+ * The presented refresh token is revoked and replaced, so each cookie is
+ * good for exactly one refresh. A token that was already used is treated as
+ * a leak: every refresh token for that user is revoked and the client has to
+ * sign in again.
+ *
+ * Args:
+ * request: Request carrying the refresh cookie.
+ * response: Response the replacement cookie is set on.
+ * db: Database session.
+ *
+ * Returns:
+ * Token with a fresh access_token.
+ *
+ * Raises:
+ * HTTPException: 401 Unauthorized if the refresh token is missing,
+ * unknown, expired, or already used.
+ */
+export const refreshApiAuthRefreshPost = <ThrowOnError extends boolean = false>(options?: Options<RefreshApiAuthRefreshPostData, ThrowOnError>) => (options?.client ?? client).post<RefreshApiAuthRefreshPostResponses, unknown, ThrowOnError>({ url: '/api/auth/refresh', ...options });
+
+/**
+ * Logout
+ *
+ * Revoke the current refresh token and clear its cookie.
+ *
+ * Safe to call without a valid session: an unknown or missing cookie is
+ * ignored so signing out twice still succeeds.
+ *
+ * Args:
+ * request: Request carrying the refresh cookie.
+ * response: Response the cookie is cleared on.
+ * db: Database session.
+ *
+ * Returns:
+ * JSON message confirming the user is signed out.
+ */
+export const logoutApiAuthLogoutPost = <ThrowOnError extends boolean = false>(options?: Options<LogoutApiAuthLogoutPostData, ThrowOnError>) => (options?.client ?? client).post<LogoutApiAuthLogoutPostResponses, unknown, ThrowOnError>({ url: '/api/auth/logout', ...options });
 
 /**
  * Read Users Me
@@ -93,29 +143,41 @@ export const readUsersMeApiAuthMeGet = <ThrowOnError extends boolean = false>(op
  *
  * Request a password reset token for the given email address.
  *
- * If an account exists, a reset token is generated (caller should send reset link via email).
- * Returns success message regardless to avoid email enumeration.
+ * If an account exists, a token is generated and stored as a hash with a
+ * one-hour expiry. Email delivery isn't wired up yet, so outside production
+ * the token is written to the log for testing; it is never returned in the
+ * response.
  *
  * Args:
- * email: Email address associated with the account.
+ * reset_request: PasswordResetTokenRequest with the account's email.
  * db: Database session.
  *
  * Returns:
  * JSON message indicating reset link will be sent if account exists.
  *
  * Note:
- * Always returns success message to prevent user enumeration attacks.
+ * Always returns the same message to prevent user enumeration attacks.
  */
-export const requestPasswordResetApiAuthRequestPasswordResetPost = <ThrowOnError extends boolean = false>(options: Options<RequestPasswordResetApiAuthRequestPasswordResetPostData, ThrowOnError>) => (options.client ?? client).post<RequestPasswordResetApiAuthRequestPasswordResetPostResponses, RequestPasswordResetApiAuthRequestPasswordResetPostErrors, ThrowOnError>({ url: '/api/auth/request-password-reset', ...options });
+export const requestPasswordResetApiAuthRequestPasswordResetPost = <ThrowOnError extends boolean = false>(options: Options<RequestPasswordResetApiAuthRequestPasswordResetPostData, ThrowOnError>) => (options.client ?? client).post<RequestPasswordResetApiAuthRequestPasswordResetPostResponses, RequestPasswordResetApiAuthRequestPasswordResetPostErrors, ThrowOnError>({
+    url: '/api/auth/request-password-reset',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
 
 /**
  * Reset Password
  *
  * Reset a user's password using a valid reset token.
  *
+ * The token is single-use and expires an hour after it was issued. A
+ * successful reset also revokes every refresh token for the account, so any
+ * session opened with the old password is cut off.
+ *
  * Args:
- * token: Password reset token (obtained from password reset email).
- * new_password: New password to set for the account.
+ * reset: PasswordResetRequest with the token and the new password.
  * db: Database session.
  *
  * Returns:
@@ -124,7 +186,14 @@ export const requestPasswordResetApiAuthRequestPasswordResetPost = <ThrowOnError
  * Raises:
  * HTTPException: 400 Bad Request if token is invalid, expired, or not found.
  */
-export const resetPasswordApiAuthResetPasswordPost = <ThrowOnError extends boolean = false>(options: Options<ResetPasswordApiAuthResetPasswordPostData, ThrowOnError>) => (options.client ?? client).post<ResetPasswordApiAuthResetPasswordPostResponses, ResetPasswordApiAuthResetPasswordPostErrors, ThrowOnError>({ url: '/api/auth/reset-password', ...options });
+export const resetPasswordApiAuthResetPasswordPost = <ThrowOnError extends boolean = false>(options: Options<ResetPasswordApiAuthResetPasswordPostData, ThrowOnError>) => (options.client ?? client).post<ResetPasswordApiAuthResetPasswordPostResponses, ResetPasswordApiAuthResetPasswordPostErrors, ThrowOnError>({
+    url: '/api/auth/reset-password',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
 
 /**
  * Health Check
@@ -224,9 +293,12 @@ export const addMediaApiMediaAddPost = <ThrowOnError extends boolean = false>(op
  *
  * Remove a library item from whichever backend it belongs to.
  *
+ * Admin only, since this can delete files off the disk.
+ *
  * Raises:
- * HTTPException: 404 if no matching library item is found, 502 if the
- * backend rejects the remove request.
+ * HTTPException: 403 if the caller isn't an admin, 404 if no matching
+ * library item is found, 502 if the backend rejects the remove
+ * request.
  */
 export const removeMediaApiMediaRemovePost = <ThrowOnError extends boolean = false>(options: Options<RemoveMediaApiMediaRemovePostData, ThrowOnError>) => (options.client ?? client).post<RemoveMediaApiMediaRemovePostResponses, RemoveMediaApiMediaRemovePostErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],

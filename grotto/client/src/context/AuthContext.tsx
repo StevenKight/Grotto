@@ -8,12 +8,15 @@ import {
 
 import {
   loginApiAuthLoginPost,
+  logoutApiAuthLogoutPost,
   readUsersMeApiAuthMeGet,
   registerApiAuthRegisterPost,
   requestPasswordResetApiAuthRequestPasswordResetPost,
   resetPasswordApiAuthResetPasswordPost,
 } from '@/api'
 import type { UserResponse } from '@/api'
+import { refreshAccessToken } from '@/lib/apiClient'
+import { clearToken, getToken, onSessionExpired, setToken } from '@/lib/session'
 
 // ---------------------------------------------------------------------------
 // Types
@@ -26,9 +29,11 @@ interface AuthContextValue {
   loading: boolean
   /** True once the session check has completed, regardless of outcome. */
   isAuthenticated: boolean
+  /** True when the signed-in account may use admin-only routes. */
+  isAdmin: boolean
   login: (email: string, password: string) => Promise<void>
   register: (email: string, username: string, password: string) => Promise<void>
-  logout: () => void
+  logout: () => Promise<void>
   requestPasswordReset: (email: string) => Promise<void>
   resetPassword: (token: string, newPassword: string) => Promise<void>
 }
@@ -43,23 +48,17 @@ const AuthContext = createContext<AuthContextValue | null>(null)
 // Helpers
 // ---------------------------------------------------------------------------
 
-const TOKEN_KEY = 'access_token'
-
-function getToken(): string | null {
-  return localStorage.getItem(TOKEN_KEY)
-}
-
-function setToken(token: string): void {
-  localStorage.setItem(TOKEN_KEY, token)
-}
-
-function removeToken(): void {
-  localStorage.removeItem(TOKEN_KEY)
-}
-
 function extractErrorMessage(error: unknown): string {
   if (error && typeof error === 'object' && 'detail' in error) {
-    return String((error as { detail: unknown }).detail)
+    const detail = (error as { detail: unknown }).detail
+    // FastAPI validation errors come back as a list of per-field objects.
+    if (Array.isArray(detail)) {
+      const first = detail[0]
+      if (first && typeof first === 'object' && 'msg' in first) {
+        return String((first as { msg: unknown }).msg)
+      }
+    }
+    return String(detail)
   }
   return 'An unexpected error occurred'
 }
@@ -72,20 +71,40 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<UserResponse | null>(null)
   const [loading, setLoading] = useState(true)
 
-  // Restore session on mount if a token exists in localStorage.
+  // Restore the session on mount. An access token only lasts 15 minutes, so a
+  // returning visitor usually arrives with an expired one (or none at all) and
+  // a live refresh cookie — try that before giving up on them.
   useEffect(() => {
-    if (!getToken()) {
+    let cancelled = false
+
+    async function restore() {
+      let token = getToken()
+      if (!token) {
+        token = await refreshAccessToken()
+      }
+
+      if (!token) {
+        if (!cancelled) setLoading(false)
+        return
+      }
+
+      const { data, error } = await readUsersMeApiAuthMeGet()
+      if (cancelled) return
+
+      if (data) setUser(data)
+      else if (error) clearToken()
       setLoading(false)
-      return
     }
 
-    readUsersMeApiAuthMeGet()
-      .then(({ data, error }) => {
-        if (data) setUser(data)
-        else if (error) removeToken() // token is invalid / expired
-      })
-      .finally(() => setLoading(false))
+    restore()
+    return () => {
+      cancelled = true
+    }
   }, [])
+
+  // The API client refreshes expired tokens on its own. When even that fails,
+  // the session is genuinely over.
+  useEffect(() => onSessionExpired(() => setUser(null)), [])
 
   const login = useCallback(async (email: string, password: string) => {
     const { data, error } = await loginApiAuthLoginPost({
@@ -113,14 +132,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     [login],
   )
 
-  const logout = useCallback(() => {
-    removeToken()
-    setUser(null)
+  const logout = useCallback(async () => {
+    // Revoke the refresh token server-side so the cookie can't be replayed.
+    // A failure here still signs the user out locally.
+    try {
+      await logoutApiAuthLogoutPost()
+    } finally {
+      clearToken()
+      setUser(null)
+    }
   }, [])
 
   const requestPasswordReset = useCallback(async (email: string) => {
     const { error } = await requestPasswordResetApiAuthRequestPasswordResetPost({
-      query: { email },
+      body: { email },
     })
     if (error) throw new Error(extractErrorMessage(error))
   }, [])
@@ -128,7 +153,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const resetPassword = useCallback(
     async (token: string, newPassword: string) => {
       const { error } = await resetPasswordApiAuthResetPasswordPost({
-        query: { token, new_password: newPassword },
+        body: { token, new_password: newPassword },
       })
       if (error) throw new Error(extractErrorMessage(error))
     },
@@ -141,6 +166,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         user,
         loading,
         isAuthenticated: user !== null,
+        isAdmin: user?.role === 'admin',
         login,
         register,
         logout,

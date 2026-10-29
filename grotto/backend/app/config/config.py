@@ -5,7 +5,16 @@ from pathlib import Path
 from dotenv import load_dotenv
 from pydantic_settings import BaseSettings
 
-load_dotenv()
+ENVIRONMENT = os.getenv("ENVIRONMENT", "development").lower()
+
+# Tests are hermetic: they set what they need in the environment and read code
+# defaults for everything else, so a developer's .env can't change what the
+# suite asserts.
+IS_TESTING = ENVIRONMENT == "testing"
+ENV_FILE = None if IS_TESTING else ".env"
+
+if not IS_TESTING:
+    load_dotenv()
 
 
 class Settings(BaseSettings):
@@ -33,20 +42,59 @@ class Settings(BaseSettings):
     # JWT Settings
     SECRET_KEY: str | None = None
     ALGORITHM: str = "HS256"
-    ACCESS_TOKEN_EXPIRE_MINUTES: int = 30
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = 15
+
+    # Refresh token settings
+    REFRESH_TOKEN_EXPIRE_DAYS: int = 30
+    REFRESH_COOKIE_NAME: str = "grotto_refresh"
+    REFRESH_COOKIE_PATH: str = "/api/auth"
+    REFRESH_COOKIE_SECURE: bool = False
+    REFRESH_COOKIE_SAMESITE: str = "lax"
+    REFRESH_COOKIE_DOMAIN: str | None = None
+
+    # Password reset settings
+    PASSWORD_RESET_TOKEN_EXPIRE_MINUTES: int = 60
+
+    # Rate limiting (requests per window, per client IP, per route)
+    RATE_LIMIT_ENABLED: bool = True
+    LOGIN_RATE_LIMIT: int = 10
+    LOGIN_RATE_LIMIT_WINDOW_SECONDS: int = 300
+    REGISTER_RATE_LIMIT: int = 5
+    REGISTER_RATE_LIMIT_WINDOW_SECONDS: int = 3600
+    PASSWORD_RESET_RATE_LIMIT: int = 5
+    PASSWORD_RESET_RATE_LIMIT_WINDOW_SECONDS: int = 3600
 
     # Sonarr Settings
     SONARR_HOST: str = "localhost"
     SONARR_PORT: int = 8989
     SONARR_API_KEY: str = ""
+    SONARR_QUALITY_PROFILE_ID: int | None = None
+    SONARR_ROOT_FOLDER: str = "/media/tvshows"
+    SONARR_ANIME_ROOT_FOLDER: str = "/media/anime"
 
     # Radarr Settings
     RADARR_HOST: str = "localhost"
     RADARR_PORT: int = 7878
     RADARR_API_KEY: str = ""
+    RADARR_QUALITY_PROFILE_ID: int | None = None
+    RADARR_ROOT_FOLDER: str = "/media/movies"
+
+    # TMDB Settings
+    TMDB_API_KEY: str = ""
+
+    # Media and streaming
+    MEDIA_ROOT: str = "/media"
+    HLS_CACHE_DIR: str = "/tmp/grotto-hls"
+    STREAM_SIGNING_KEY: str = ""
+
+    # Webhooks
+    WEBHOOK_SECRET: str = ""
+
+    # Limits
+    REQUEST_DAILY_LIMIT: int = 10
 
     class Config:
-        env_file = ".env"
+        env_file = ENV_FILE
         case_sensitive = True
 
 
@@ -73,8 +121,5 @@ LOGGING_CONFIG = {
     },
 }
 
-ENVIRONMENT = os.getenv("ENVIRONMENT", "development").lower()
 # Ensure environment is one of the defined keys, default to development if not
-if ENVIRONMENT not in LOGGING_CONFIG:
-    ENVIRONMENT = "development"
-CURRENT_LOGGING_CONFIG = LOGGING_CONFIG[ENVIRONMENT]
+CURRENT_LOGGING_CONFIG = LOGGING_CONFIG.get(ENVIRONMENT, LOGGING_CONFIG["development"])

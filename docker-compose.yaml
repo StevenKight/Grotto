@@ -1,7 +1,7 @@
 ---
 # ==============================================================================
 #  Media Server Stack
-#  Services: Prowlarr, Sonarr, Radarr, qBittorrent
+#  Services: Prowlarr, Sonarr, Radarr, qBittorrent, Grotto
 #
 #  All configuration is driven by the .env file in this directory.
 #  Copy .env.example to .env, fill in your values, then run:
@@ -203,13 +203,129 @@ services:
       - media-net
 
 
+  # ----------------------------------------------------------------------------
+  #  GROTTO DB — Postgres for the Grotto API
+  #
+  #  Holds users, cached TMDB titles, availability, requests, lists, and
+  #  watch progress. Internal only: nothing outside the compose network
+  #  needs to reach it.
+  # ----------------------------------------------------------------------------
+  grotto-db:
+    image: postgres:17-alpine
+    container_name: grotto-db
+    restart: unless-stopped
+    environment:
+      - POSTGRES_DB=${GROTTO_DB_NAME}
+      - POSTGRES_USER=${GROTTO_DB_USER}
+      - POSTGRES_PASSWORD=${GROTTO_DB_PASSWORD}
+      - TZ=${TZ}
+    volumes:
+      - ${GROTTO_DB_DATA}:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${GROTTO_DB_USER} -d ${GROTTO_DB_NAME}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - media-net
+
+
+  # ----------------------------------------------------------------------------
+  #  GROTTO API — FastAPI backend
+  #
+  #  Talks to Sonarr and Radarr for availability, TMDB for metadata, and
+  #  reads the media files directly for streaming.
+  #
+  #  MEDIA_ROOT is mounted read-only at /media, the same path Sonarr and
+  #  Radarr report, so file paths need no translation.
+  #
+  #  Migrations run on start: the container applies `alembic upgrade head`
+  #  before uvicorn boots.
+  # ----------------------------------------------------------------------------
+  grotto-api:
+    build: ./grotto/backend
+    container_name: grotto-api
+    restart: unless-stopped
+    depends_on:
+      grotto-db:
+        condition: service_healthy
+      sonarr:
+        condition: service_started
+      radarr:
+        condition: service_started
+    environment:
+      - TZ=${TZ}
+      - ENVIRONMENT=production
+      - APP_NAME=Grotto
+      - DB_NAME=${GROTTO_DB_NAME}
+      - DB_USER=${GROTTO_DB_USER}
+      - DB_PASSWORD=${GROTTO_DB_PASSWORD}
+      - DB_HOST=grotto-db
+      - DB_PORT=5432
+      - SECRET_KEY=${GROTTO_SECRET_KEY}
+      - STREAM_SIGNING_KEY=${GROTTO_STREAM_SIGNING_KEY}
+      - WEBHOOK_SECRET=${GROTTO_WEBHOOK_SECRET}
+      - TMDB_API_KEY=${TMDB_API_KEY}
+      - SONARR_HOST=sonarr
+      - SONARR_PORT=8989
+      - SONARR_API_KEY=${SONARR_API_KEY}
+      - SONARR_ROOT_FOLDER=/media/tvshows
+      - SONARR_ANIME_ROOT_FOLDER=/media/anime
+      - RADARR_HOST=radarr
+      - RADARR_PORT=7878
+      - RADARR_API_KEY=${RADARR_API_KEY}
+      - RADARR_ROOT_FOLDER=/media/movies
+      - MEDIA_ROOT=/media
+      - HLS_CACHE_DIR=/hls
+      - REQUEST_DAILY_LIMIT=${GROTTO_REQUEST_DAILY_LIMIT}
+      # The client proxies /api to this service, so both share one origin and
+      # the refresh cookie needs no cross-site exemption.
+      - REFRESH_COOKIE_SECURE=false
+      - REFRESH_COOKIE_SAMESITE=lax
+    volumes:
+      - ${MEDIA_ROOT}:/media:ro
+      - grotto-hls:/hls
+    networks:
+      - media-net
+
+
+  # ----------------------------------------------------------------------------
+  #  GROTTO CLIENT — React front end
+  #  Access: http://<server-ip>:${GROTTO_PORT}
+  #
+  #  nginx serves the built client and reverse-proxies /api to grotto-api,
+  #  so the browser sees a single origin. That keeps the httpOnly refresh
+  #  cookie working without CORS or SameSite=None.
+  # ----------------------------------------------------------------------------
+  grotto-client:
+    build: ./grotto/client
+    container_name: grotto-client
+    restart: unless-stopped
+    depends_on:
+      - grotto-api
+    environment:
+      - TZ=${TZ}
+    ports:
+      - ${GROTTO_PORT}:80
+    networks:
+      - media-net
+
+
 # ------------------------------------------------------------------------------
 #  Shared internal network
 #  Services reference each other by container name, e.g:
 #    http://sonarr:8989
 #    http://qbittorrent:8081
-#    http://jellyfin:8096
+#    http://grotto-api:8000
 # ------------------------------------------------------------------------------
 networks:
   media-net:
     driver: bridge
+
+
+# ------------------------------------------------------------------------------
+#  Volumes
+#  HLS segments are scratch data: they can be regenerated at any time.
+# ------------------------------------------------------------------------------
+volumes:
+  grotto-hls:
