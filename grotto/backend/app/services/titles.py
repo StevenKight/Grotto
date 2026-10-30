@@ -10,10 +10,11 @@ from Sonarr/Radarr whenever the stored one has gone stale
 (AVAILABILITY_TTL_SECONDS). Opening the same title twice in a minute costs
 one TMDB cache hit and no calls at all.
 
-There is deliberately no background sweep yet. Nothing here runs unless
-someone is looking at a title, which is enough while the detail page is the
-only surface. The browse slice adds a scheduled sync, because a grid of fifty
-badges can't be filled one title at a time.
+There is deliberately no background sweep. Nothing here runs unless someone is
+looking at a title. A grid of fifty badges can't be filled one title at a
+time, so the browse surfaces answer every card from one shared library
+snapshot instead (see app/services/library.py); the write-through cache below
+is what they persist through.
 
 Example:
     from app.services.titles import TitleService
@@ -25,11 +26,9 @@ Example:
 from __future__ import annotations
 
 import asyncio
-from dataclasses import dataclass
 from datetime import date
 from typing import Any
 
-from requests import RequestException
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -63,11 +62,8 @@ from app.services.availability import (
     AvailabilityStatus,
     EpisodeStatus,
     first_ready_at,
-    resolve_movie,
-    resolve_series,
 )
-from app.services.radarr import MovieResult, RadarrClient, RadarrError
-from app.services.sonarr import SeriesResult, SonarrClient, SonarrError
+from app.services.library import BACKEND_ERRORS, ServerLibrary
 from app.services.tmdb import (
     TmdbClient,
     TmdbNotFoundError,
@@ -75,6 +71,7 @@ from app.services.tmdb import (
     external_ids,
     genre_names,
     is_anime,
+    list_entry_namespace,
     runtime_of,
     title_of,
     trailer_key,
@@ -90,81 +87,9 @@ CAST_LIMIT = 12
 # ("Directed by Lena Marsh" / "Created by Dana Pryce"), so this stays short.
 MOVIE_CREW_JOBS = ("Director",)
 
-# Everything that can go wrong reaching Sonarr or Radarr: their own errors, a
-# connection that never opened, and a client that was never configured with a
-# key. None of them should take a detail page down - the metadata is still
-# worth showing, and the title just reads as not on the server.
-BACKEND_ERRORS = (SonarrError, RadarrError, RequestException, ValueError)
-
 
 class TitleNotFoundError(Exception):
     """Raised when TMDB has no title with the requested id and kind."""
-
-
-@dataclass
-class _LibraryIndex:
-    """
-    The Sonarr and Radarr libraries, indexed for availability lookups.
-
-    Built once per request and reused for every title on the page. The main
-    title is always resolved exactly, by TMDB id into Radarr or TVDB id into
-    Sonarr. This index exists for the recommendations, where resolving each
-    one exactly would mean a TMDB external_ids call per card.
-
-    Movies index cleanly: Radarr stores the TMDB id. Sonarr is keyed by TVDB
-    id, and only newer versions carry a tmdbId as well, so shows fall back to
-    matching on title and year. That fallback can miss a remake sharing a
-    title and year with its original, which is the right trade for a row of
-    suggestions: a wrong badge on a recommendation is recoverable, and
-    opening the title resolves it exactly.
-    """
-
-    movies_by_tmdb: dict[int, MovieResult]
-    series_by_tmdb: dict[int, SeriesResult]
-    series_by_title_year: dict[tuple[str, int | None], SeriesResult]
-
-    @classmethod
-    def build(cls, sonarr: SonarrClient, radarr: RadarrClient) -> _LibraryIndex:
-        movies_by_tmdb: dict[int, MovieResult] = {}
-        series_by_tmdb: dict[int, SeriesResult] = {}
-        series_by_title_year: dict[tuple[str, int | None], SeriesResult] = {}
-
-        # A library that can't be reached shouldn't take the page down with
-        # it: the titles it would have matched fall through to "not on
-        # server", which is what the user sees today anyway.
-        try:
-            for movie in radarr.get_library_movies():
-                movies_by_tmdb[movie.tmdb_id] = movie
-        except BACKEND_ERRORS:
-            pass
-
-        try:
-            for series in sonarr.get_library_series():
-                tmdb_id = series.raw.get("tmdbId")
-                if tmdb_id:
-                    series_by_tmdb[tmdb_id] = series
-                series_by_title_year[(series.title.casefold(), series.year)] = series
-        except BACKEND_ERRORS:
-            pass
-
-        return cls(movies_by_tmdb, series_by_tmdb, series_by_title_year)
-
-    def snapshot_for(
-        self, namespace: str, tmdb_id: int, title: str, year: int | None
-    ) -> AvailabilitySnapshot:
-        """Best-effort availability for a title we only know from TMDB."""
-        if namespace == NAMESPACE_MOVIE:
-            return resolve_movie(self.movies_by_tmdb.get(tmdb_id))
-
-        series = self.series_by_tmdb.get(tmdb_id) or self.series_by_title_year.get(
-            (title.casefold(), year)
-        )
-        if series is None:
-            # Without a TVDB id we can't tell "not added yet" from "can't be
-            # added", and claiming the second would hide a Request button
-            # that works. Missing is the safe answer.
-            return AvailabilitySnapshot(status=AvailabilityStatus.MISSING)
-        return resolve_series(series, tvdb_id=series.tvdb_id)
 
 
 class TitleService:
@@ -174,9 +99,11 @@ class TitleService:
         self,
         tmdb: TmdbClient | None = None,
         availability: AvailabilityService | None = None,
+        library: ServerLibrary | None = None,
     ) -> None:
         self._tmdb = tmdb
         self._availability = availability
+        self._library = library
         settings = get_settings()
         self.availability_ttl = settings.AVAILABILITY_TTL_SECONDS
 
@@ -191,6 +118,12 @@ class TitleService:
         if self._availability is None:
             self._availability = AvailabilityService()
         return self._availability
+
+    @property
+    def library(self) -> ServerLibrary:
+        if self._library is None:
+            self._library = ServerLibrary()
+        return self._library
 
     # ------------------------------------------------------------------
     # Namespace resolution
@@ -259,7 +192,7 @@ class TitleService:
                 raise
             payload, namespace = await self._fetch_payload(tmdb_id, NAMESPACE_MOVIE)
 
-        title = await self._upsert_title(db, payload, namespace)
+        title = await self.upsert_title(db, payload, namespace)
         availability = await self._sync_availability(db, title)
 
         recommendations = (payload.get("recommendations") or {}).get("results") or []
@@ -268,7 +201,7 @@ class TitleService:
         await db.commit()
 
         return TitleDetail(
-            **self._card_fields(title, availability),
+            **self.card_fields(title, availability),
             tvdb_id=title.tvdb_id,
             imdb_id=title.imdb_id,
             overview=title.overview,
@@ -318,7 +251,7 @@ class TitleService:
             # title is normally cached already. Fetching it keeps a direct
             # link or a reloaded page working.
             show = await self.tmdb.get_show(tmdb_id)
-            title = await self._upsert_title(db, show, NAMESPACE_TV)
+            title = await self.upsert_title(db, show, NAMESPACE_TV)
             await self._sync_availability(db, title)
 
         stored = await self._stored_episodes(db, title.id, season_number)
@@ -360,17 +293,27 @@ class TitleService:
     # Cache writes
     # ------------------------------------------------------------------
 
-    async def _upsert_title(
-        self, db: AsyncSession, payload: dict[str, Any], namespace: str
+    async def upsert_title(
+        self,
+        db: AsyncSession,
+        payload: dict[str, Any],
+        namespace: str,
+        series_type: str | None = None,
     ) -> Title:
-        """Store or refresh a title's TMDB metadata."""
+        """
+        Store or refresh a title's TMDB metadata.
+
+        Args:
+            series_type: Sonarr's series type, when the caller has already
+                read the library and knows it. It overrides the TMDB anime
+                rule, because somebody set it by hand for the cases TMDB gets
+                wrong. The detail page passes None rather than spending a
+                library call before it knows the kind; the browse surfaces
+                have the snapshot in hand and pass it.
+        """
         ids = external_ids(payload)
         fields = {
-            # Sonarr's own series type can override the TMDB anime rule, but
-            # reading it costs a library call before we know the kind. The
-            # TMDB rule stands alone here; the browse slice reads the library
-            # anyway and is where the override belongs.
-            "kind": _kind_for(payload, namespace, None),
+            "kind": _kind_for(payload, namespace, series_type),
             "tvdb_id": ids.get("tvdb_id") or None,
             "imdb_id": ids.get("imdb_id") or None,
             "title": title_of(payload),
@@ -414,7 +357,7 @@ class TitleService:
             return row
 
         snapshot = await self._read_availability(title)
-        row = await self._store_snapshot(db, title, snapshot, row)
+        row = await self.store_snapshot(db, title, snapshot, row)
 
         if title.is_series and snapshot.episodes:
             await self._store_episode_availability(db, title.id, snapshot)
@@ -441,7 +384,7 @@ class TitleService:
             # the honest answer is the one that offers a Request button.
             return AvailabilitySnapshot(status=AvailabilityStatus.MISSING)
 
-    async def _store_snapshot(
+    async def store_snapshot(
         self,
         db: AsyncSession,
         title: Title,
@@ -471,8 +414,15 @@ class TitleService:
         row.episodes_total = snapshot.episodes_total
         row.progress_pct = snapshot.progress_pct
         row.quality = snapshot.quality
-        row.audio_languages = list(snapshot.audio_languages)
-        row.subtitle_languages = list(snapshot.subtitle_languages)
+        # Sonarr reports a file's languages per *episode*, so a library read -
+        # which is per series - never carries them; only opening a title,
+        # which reads its episodes, learns them. Keep what we already know
+        # rather than letting a browse page's refresh erase it, because
+        # nothing would ever put it back until someone opened the title again.
+        if snapshot.audio_languages or not row.audio_languages:
+            row.audio_languages = list(snapshot.audio_languages)
+        if snapshot.subtitle_languages or not row.subtitle_languages:
+            row.subtitle_languages = list(snapshot.subtitle_languages)
         row.monitored = snapshot.monitored
         row.synced_at = now
 
@@ -572,19 +522,14 @@ class TitleService:
         if not entries:
             return []
 
-        wanted: list[tuple[dict[str, Any], str]] = []
-        for entry in entries:
-            if entry.get("id") is None:
-                continue
-            namespace = NAMESPACE_TV if entry.get("media_type") == "tv" else None
-            if namespace is None:
-                # The recommendations of a movie are movies and those of a
-                # show are shows; TMDB only sets media_type on mixed lists.
-                namespace = NAMESPACE_TV if entry.get("name") else NAMESPACE_MOVIE
-            wanted.append((entry, namespace))
+        wanted: list[tuple[dict[str, Any], str]] = [
+            (entry, list_entry_namespace(entry))
+            for entry in entries
+            if entry.get("id") is not None
+        ]
 
-        titles = await self._stored_titles(db, {entry["id"] for entry, _ in wanted})
-        snapshots = await self._stored_availability(db, [t.id for t in titles.values()])
+        titles = await self.stored_titles(db, {entry["id"] for entry, _ in wanted})
+        snapshots = await self.stored_availability(db, [t.id for t in titles.values()])
 
         def is_fresh(title: Title | None) -> bool:
             if title is None:
@@ -595,39 +540,32 @@ class TitleService:
         # One library read covers every stale card on the page, so a cold
         # cache costs two calls rather than two per recommendation.
         needs_read = any(not is_fresh(titles.get((e["id"], ns))) for e, ns in wanted)
-        index = await self._build_library_index() if needs_read else None
+        library = await self.library.snapshot() if needs_read else None
 
         cards: list[TitleCard] = []
         for entry, namespace in wanted:
             title = titles.get((entry["id"], namespace))
             if title is None:
-                title = await self._upsert_list_entry(db, entry, namespace)
+                title = await self.upsert_list_entry(db, entry, namespace)
                 titles[(entry["id"], namespace)] = title
 
             row = snapshots.get(title.id)
-            if index is not None and not (row is not None and row.is_fresh(self.availability_ttl)):
-                snapshot = index.snapshot_for(
+            if library is not None and not (
+                row is not None and row.is_fresh(self.availability_ttl)
+            ):
+                snapshot = library.snapshot_for(
                     namespace, title.tmdb_id, title.title, title.year
                 )
-                row = await self._store_snapshot(db, title, snapshot, row)
+                row = await self.store_snapshot(db, title, snapshot, row)
                 snapshots[title.id] = row
 
             if row is None:
                 continue
-            cards.append(TitleCard(**self._card_fields(title, row)))
+            cards.append(TitleCard(**self.card_fields(title, row)))
 
         return cards
 
-    async def _build_library_index(self) -> _LibraryIndex:
-        def _build() -> _LibraryIndex:
-            return _LibraryIndex.build(self.availability.sonarr, self.availability.radarr)
-
-        try:
-            return await asyncio.to_thread(_build)
-        except BACKEND_ERRORS:
-            return _LibraryIndex({}, {}, {})
-
-    async def _stored_titles(
+    async def stored_titles(
         self, db: AsyncSession, tmdb_ids: set[int]
     ) -> dict[tuple[int, str], Title]:
         """Cached titles for a set of TMDB ids, keyed by (id, namespace)."""
@@ -636,7 +574,7 @@ class TitleService:
         result = await db.scalars(select(Title).where(Title.tmdb_id.in_(tmdb_ids)))
         return {(row.tmdb_id, row.tmdb_namespace): row for row in result}
 
-    async def _stored_availability(
+    async def stored_availability(
         self, db: AsyncSession, title_ids: list[int]
     ) -> dict[int, TitleAvailability]:
         """Stored availability snapshots, keyed by title id."""
@@ -647,8 +585,12 @@ class TitleService:
         )
         return {row.title_id: row for row in result}
 
-    async def _upsert_list_entry(
-        self, db: AsyncSession, entry: dict[str, Any], namespace: str
+    async def upsert_list_entry(
+        self,
+        db: AsyncSession,
+        entry: dict[str, Any],
+        namespace: str,
+        genres: list[str] | None = None,
     ) -> Title:
         """
         Store a title we've only seen as a list entry.
@@ -656,6 +598,11 @@ class TitleService:
         List entries carry genre ids rather than names and no external ids,
         so the row is thinner than one built from a detail payload. Opening
         the title fills in the rest.
+
+        Args:
+            genres: Genre *names*, when the caller has TMDB's genre map and
+                has already translated the entry's ids. Without it the row
+                gets no genres, because the ids alone mean nothing on a card.
         """
         title, _ = await get_or_create(
             db,
@@ -666,7 +613,7 @@ class TitleService:
                 "year": year_of(entry),
                 "poster_path": entry.get("poster_path"),
                 "backdrop_path": entry.get("backdrop_path"),
-                "genres": genre_names(entry),
+                "genres": genres if genres is not None else genre_names(entry),
                 "tmdb_rating": entry.get("vote_average"),
                 "overview": entry.get("overview") or None,
                 "tmdb_fetched_at": utcnow(),
@@ -681,7 +628,7 @@ class TitleService:
     # ------------------------------------------------------------------
 
     @staticmethod
-    def _card_fields(title: Title, availability: TitleAvailability) -> dict[str, Any]:
+    def card_fields(title: Title, availability: TitleAvailability) -> dict[str, Any]:
         """The TitleCard fields, shared by cards and the detail payload."""
         return {
             "tmdb_id": title.tmdb_id,

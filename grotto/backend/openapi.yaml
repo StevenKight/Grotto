@@ -193,6 +193,127 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /api/home:
+    get:
+      tags:
+      - browse
+      summary: Get Home
+      description: "Return Home: the hero carousel and every row on the page.\n\n\
+        Continue watching, Your requests, and \"Because you loved\" come back as\n\
+        empty rows until the slices that fill them land; the client hides any row\n\
+        with no items.\n\nRaises:\n    HTTPException: 502 if TMDB can't be reached."
+      operationId: get_home_api_home_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RowsPage'
+      security:
+      - OAuth2PasswordBearer: []
+  /api/browse/{kind}/featured:
+    get:
+      tags:
+      - browse
+      summary: Get Featured
+      description: "Return a category page's Featured view: the hero plus its rows.\n\
+        \nRaises:\n    HTTPException: 502 if TMDB can't be reached."
+      operationId: get_featured_api_browse__kind__featured_get
+      security:
+      - OAuth2PasswordBearer: []
+      parameters:
+      - name: kind
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/TitleKind'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RowsPage'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/browse/{kind}:
+    get:
+      tags:
+      - browse
+      summary: Browse Titles
+      description: "Return one page of the Browse all grid.\n\nThe server's own titles\
+        \ come first in the chosen order, then titles from\nTMDB that the server doesn't\
+        \ have. There is no total: TMDB's half has no\nend, so `has_more` is what\
+        \ Load more reads.\n\nRaises:\n    HTTPException: 502 if TMDB can't be reached."
+      operationId: browse_titles_api_browse__kind__get
+      security:
+      - OAuth2PasswordBearer: []
+      parameters:
+      - name: kind
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/TitleKind'
+      - name: availability
+        in: query
+        required: false
+        schema:
+          $ref: '#/components/schemas/BrowseAvailability'
+          default: all
+      - name: genre
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          description: A TMDB genre name, e.g. "Drama". Omit for all.
+          title: Genre
+        description: A TMDB genre name, e.g. "Drama". Omit for all.
+      - name: sort
+        in: query
+        required: false
+        schema:
+          $ref: '#/components/schemas/BrowseSort'
+          default: added
+      - name: audio
+        in: query
+        required: false
+        schema:
+          $ref: '#/components/schemas/BrowseAudio'
+          description: Anime only. `dub` keeps titles whose file has a non-Japanese
+            track.
+          default: any
+        description: Anime only. `dub` keeps titles whose file has a non-Japanese
+          track.
+      - name: page
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          description: 1-based page number.
+          default: 1
+          title: Page
+        description: 1-based page number.
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BrowsePage'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /api/health:
     get:
       tags:
@@ -543,6 +664,87 @@ components:
         \ SEARCHING: Monitored, with nothing found to grab yet.\n    MISSING: Not\
         \ on the server, but it could be requested.\n    UNAVAILABLE: Not on the server\
         \ and it can't be requested."
+    BrowseAudio:
+      type: string
+      enum:
+      - any
+      - dub
+      title: BrowseAudio
+      description: 'The anime page''s audio filter.
+
+
+        DUB reads the audio languages Sonarr reports for the file on disk, so it
+
+        only ever narrows to anime the server actually has dubbed.'
+    BrowseAvailability:
+      type: string
+      enum:
+      - all
+      - 'on'
+      - coming
+      - not
+      title: BrowseAvailability
+      description: 'The availability chips on Browse all.
+
+
+        Four buckets over the seven availability statuses, because "is it on my
+
+        server, on its way, or neither" is the only distinction worth a filter.'
+    BrowsePage:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/TitleCard'
+          type: array
+          title: Items
+        page:
+          type: integer
+          title: Page
+          description: 1-based page number.
+        has_more:
+          type: boolean
+          title: Has More
+        genres:
+          items:
+            type: string
+          type: array
+          title: Genres
+          description: TMDB's genre names for this kind, for the genre filter.
+      type: object
+      required:
+      - items
+      - page
+      - has_more
+      - genres
+      title: BrowsePage
+      description: 'One page of the Browse all grid.
+
+
+        There is no total. The candidate set is the server''s library plus however
+
+        much of TMDB''s catalogue the filters reach, and TMDB''s half is effectively
+
+        unbounded - any number here would be a number about Grotto''s paging rather
+
+        than about how many titles match. `has_more` is the question that can be
+
+        answered honestly, and it''s the only one Load more asks.'
+    BrowseSort:
+      type: string
+      enum:
+      - added
+      - rating
+      - year
+      - az
+      title: BrowseSort
+      description: 'Browse all''s sort order.
+
+
+        ADDED is when *this server* got the title, which is the one people
+
+        actually want and the one TMDB can''t answer. Titles the server doesn''t
+
+        have fall to the end of that order.'
     CastMember:
       properties:
         name:
@@ -725,6 +927,108 @@ components:
           title: Detail
       type: object
       title: HTTPValidationError
+    HeroKicker:
+      type: string
+      enum:
+      - check
+      - sparkle
+      title: HeroKicker
+      description: 'Which icon sits next to a hero slide''s kicker line.
+
+
+        The slide says what kind of news it is - something arrived, or something
+
+        is worth a look - and the icon has to agree with the words.'
+    HeroSlide:
+      properties:
+        tmdb_id:
+          type: integer
+          title: Tmdb Id
+        kind:
+          $ref: '#/components/schemas/TitleKind'
+        title:
+          type: string
+          title: Title
+        year:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Year
+        poster_path:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Poster Path
+        backdrop_path:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Backdrop Path
+        genres:
+          items:
+            type: string
+          type: array
+          title: Genres
+        rating:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Rating
+          description: TMDB vote average, 0-10.
+        availability:
+          $ref: '#/components/schemas/Availability'
+        in_my_list:
+          type: boolean
+          title: In My List
+          default: false
+        my_rating:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: My Rating
+        kicker:
+          type: string
+          title: Kicker
+          description: The line above the title, e.g. "Just added".
+        kicker_icon:
+          $ref: '#/components/schemas/HeroKicker'
+        overview:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Overview
+        certification:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Certification
+        runtime:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Runtime
+        season_count:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Season Count
+          description: Seasons TMDB lists. None for films.
+      type: object
+      required:
+      - tmdb_id
+      - kind
+      - title
+      - genres
+      - availability
+      - kicker
+      - kicker_icon
+      title: HeroSlide
+      description: 'One slide of the hero carousel.
+
+
+        A superset of TitleCard, so the hero and the cards below it can never
+
+        disagree about a title''s availability.'
     LoginRequest:
       properties:
         email:
@@ -962,6 +1266,25 @@ components:
       - media_type
       - id
       title: RemoveMediaRequest
+    RowsPage:
+      properties:
+        hero:
+          items:
+            $ref: '#/components/schemas/HeroSlide'
+          type: array
+          title: Hero
+        rows:
+          items:
+            $ref: '#/components/schemas/TitleRow'
+          type: array
+          title: Rows
+      type: object
+      required:
+      - hero
+      - rows
+      title: RowsPage
+      description: 'A hero carousel over a stack of rows: Home, and each Featured
+        view.'
     SeasonDetail:
       properties:
         season_number:
@@ -1237,6 +1560,53 @@ components:
         it has its own page, its own Sonarr root folder, and its own dub/sub
 
         filter.'
+    TitleRow:
+      properties:
+        id:
+          type: string
+          title: Id
+        title:
+          type: string
+          title: Title
+        subtitle:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Subtitle
+        link_label:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Link Label
+          description: Overrides the "See all" link text.
+        genre:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Genre
+        availability:
+          anyOf:
+          - $ref: '#/components/schemas/BrowseAvailability'
+          - type: 'null'
+        items:
+          items:
+            $ref: '#/components/schemas/TitleCard'
+          type: array
+          title: Items
+      type: object
+      required:
+      - id
+      - title
+      - items
+      title: TitleRow
+      description: 'One horizontal rail: a heading and the cards in it.
+
+
+        `genre` and `availability` are the row''s "See all" destination - the
+
+        filters Browse all should open with. A genre row sends you to that genre;
+
+        Coming soon and Popular-not-on-your-server send you to their chip.'
     Token:
       properties:
         access_token:

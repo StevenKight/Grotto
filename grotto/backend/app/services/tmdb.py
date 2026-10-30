@@ -12,9 +12,10 @@ are read from the application settings (see app/config/config.py). The key may
 be either a v3 API key or a v4 read access token; which one you pasted is
 detected from its shape.
 
-Responses are cached in-process for TMDB_DETAIL_TTL_SECONDS (24 h by default),
-which is what keeps a detail page from spending a round trip on metadata that
-changes a few times a year.
+Responses are cached in-process: details for TMDB_DETAIL_TTL_SECONDS (24 h by
+default), which keeps a detail page from spending a round trip on metadata that
+changes a few times a year, and the discovery lists for
+TMDB_LIST_TTL_SECONDS (1 h), which do change daily.
 
 Example:
     from app.services.tmdb import TmdbClient
@@ -36,12 +37,33 @@ from app.config import get_settings
 
 # TMDB's genre id for Animation, in both the movie and TV lists.
 ANIMATION_GENRE_ID = 16
+# The original language that, with Animation, makes a title anime.
+ANIME_LANGUAGE = "ja"
 
 # Appended to the detail calls so one request carries everything the detail
 # page needs. The two lists differ because TMDB names the same thing
 # differently for movies and TV.
 MOVIE_APPEND = "credits,videos,release_dates,external_ids,recommendations"
 TV_APPEND = "credits,videos,content_ratings,external_ids,recommendations"
+
+# Appended to the *summary* calls, which fill a cached title row rather than a
+# detail page. Deliberately everything `titles` stores and nothing it doesn't:
+# cast, trailers, and recommendations are the detail page's, and asking for
+# them here would make a browse grid pay for data no card shows. Certifications
+# and external ids are in, so a row hydrated from a summary is complete and a
+# later refresh can never blank a column out.
+SUMMARY_MOVIE_APPEND = "release_dates,external_ids"
+SUMMARY_TV_APPEND = "content_ratings,external_ids"
+
+# Discover's floors on vote count.
+#
+# TMDB's catalogue goes all the way down, and a discover call with no floor
+# surfaces it: "A to Z" opens on titles whose names are single punctuation
+# marks, and "highest rated" ranks a film with four votes above Casablanca.
+# A quorum is what makes browsing TMDB mean anything. "Highest rated" needs a
+# bigger one, because it is ranking *by* the number these votes produce.
+DISCOVER_MIN_VOTES = 50
+RATED_MIN_VOTES = 200
 
 
 class TmdbError(Exception):
@@ -109,6 +131,7 @@ class TmdbClient:
         self.language = language or settings.TMDB_LANGUAGE
         self.region = region or settings.TMDB_REGION
         self.ttl_seconds = settings.TMDB_DETAIL_TTL_SECONDS
+        self.list_ttl_seconds = settings.TMDB_LIST_TTL_SECONDS
         self.timeout = timeout
         self._client: httpx.AsyncClient | None = None
 
@@ -148,8 +171,14 @@ class TmdbClient:
     # Requests
     # ------------------------------------------------------------------
 
-    async def _get(self, path: str, **params: Any) -> dict[str, Any]:
-        """GET a TMDB path, serving from the cache when it's still warm."""
+    async def _get(self, path: str, *, ttl: int | None = None, **params: Any) -> dict[str, Any]:
+        """
+        GET a TMDB path, serving from the cache when it's still warm.
+
+        Args:
+            ttl: How long to keep the response. Defaults to the detail TTL;
+                the discovery lists pass the shorter list TTL.
+        """
         params = {"language": self.language, **params}
         if not self._uses_bearer_token:
             params["api_key"] = self.api_key
@@ -183,7 +212,7 @@ class TmdbClient:
             )
 
         data = response.json()
-        await detail_cache.set(cache_key, data, self.ttl_seconds)
+        await detail_cache.set(cache_key, data, self.ttl_seconds if ttl is None else ttl)
         return data
 
     # ------------------------------------------------------------------
@@ -201,6 +230,73 @@ class TmdbClient:
     async def get_season(self, tmdb_id: int, season_number: int) -> dict[str, Any]:
         """One season's episode list, with names, stills, runtimes, and air dates."""
         return await self._get(f"/tv/{tmdb_id}/season/{season_number}")
+
+    async def get_movie_summary(self, tmdb_id: int) -> dict[str, Any]:
+        """
+        Everything a cached title row holds for a movie, and nothing more.
+
+        What the browse surfaces hydrate a card from. A grid of fifty titles
+        shouldn't be downloading fifty cast lists.
+        """
+        return await self._get(f"/movie/{tmdb_id}", append_to_response=SUMMARY_MOVIE_APPEND)
+
+    async def get_show_summary(self, tmdb_id: int) -> dict[str, Any]:
+        """The same, for a series. Also carries `number_of_seasons`."""
+        return await self._get(f"/tv/{tmdb_id}", append_to_response=SUMMARY_TV_APPEND)
+
+    # ------------------------------------------------------------------
+    # Discovery lists
+    #
+    # Everything here is cached for the list TTL rather than the detail one.
+    # They are what Home and the category pages are built out of, so they're
+    # read on nearly every page load and they do go stale.
+    # ------------------------------------------------------------------
+
+    async def trending(self, media_type: str = "all", window: str = "week") -> list[dict[str, Any]]:
+        """
+        TMDB's trending list.
+
+        Args:
+            media_type: "all", "movie", or "tv". "all" also returns people,
+                which callers drop.
+            window: "day" or "week".
+
+        Returns:
+            Raw list entries, in TMDB's order.
+        """
+        data = await self._get(
+            f"/trending/{media_type}/{window}", ttl=self.list_ttl_seconds
+        )
+        return data.get("results") or []
+
+    async def discover(
+        self, namespace: str, page: int = 1, **params: Any
+    ) -> tuple[list[dict[str, Any]], int]:
+        """
+        One page of TMDB discover.
+
+        Args:
+            namespace: "movie" or "tv".
+            page: TMDB's 1-based page number. Pages hold 20 entries.
+            **params: Discover filters, e.g. ``sort_by``, ``with_genres``.
+
+        Returns:
+            The page's entries, and how many pages TMDB says there are.
+        """
+        path = "/discover/movie" if namespace == "movie" else "/discover/tv"
+        data = await self._get(path, ttl=self.list_ttl_seconds, page=page, **params)
+        return (data.get("results") or []), (data.get("total_pages") or 0)
+
+    async def genres(self, namespace: str) -> dict[int, str]:
+        """
+        TMDB's genre list for a namespace, as id -> name.
+
+        List entries carry genre *ids* while detail payloads carry names, so
+        anything built from a list needs this to put a genre on a card.
+        """
+        path = "/genre/movie/list" if namespace == "movie" else "/genre/tv/list"
+        data = await self._get(path, ttl=self.list_ttl_seconds)
+        return {g["id"]: g["name"] for g in data.get("genres") or [] if g.get("id")}
 
 
 # ---------------------------------------------------------------------------
@@ -233,7 +329,37 @@ def is_anime(payload: dict[str, Any], sonarr_series_type: str | None = None) -> 
     """
     if sonarr_series_type and sonarr_series_type.lower() == "anime":
         return True
-    return ANIMATION_GENRE_ID in genre_ids(payload) and payload.get("original_language") == "ja"
+    return (
+        ANIMATION_GENRE_ID in genre_ids(payload)
+        and payload.get("original_language") == ANIME_LANGUAGE
+    )
+
+
+def genre_names_from_ids(payload: dict[str, Any], genre_map: dict[int, str]) -> list[str]:
+    """
+    Genre names for a *list* entry, which only carries ids.
+
+    Falls back to the names a detail payload would have, so one call site can
+    take either shape.
+    """
+    names = genre_names(payload)
+    if names:
+        return names
+    return [genre_map[i] for i in payload.get("genre_ids") or [] if i in genre_map]
+
+
+def list_entry_namespace(entry: dict[str, Any]) -> str:
+    """
+    Which TMDB namespace a list entry belongs to.
+
+    ``media_type`` is only set on mixed lists (trending/all, search/multi).
+    Everywhere else the shape gives it away: TV has a ``name``, movies have a
+    ``title``.
+    """
+    media_type = entry.get("media_type")
+    if media_type in ("movie", "tv"):
+        return media_type
+    return "tv" if entry.get("name") else "movie"
 
 
 def title_of(payload: dict[str, Any]) -> str:

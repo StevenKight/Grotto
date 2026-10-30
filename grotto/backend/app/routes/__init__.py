@@ -12,16 +12,14 @@ Example:
     app.include_router(router, prefix="/api")
 """
 
-from app.routes import auth
 from fastapi import APIRouter
 
-from app.routes import health
-from app.routes import media
-from app.routes import titles
+from app.routes import auth, browse, health, media, titles
 
 # Create root router and include all sub-routers
 router = APIRouter()
 router.include_router(auth.router)
+router.include_router(browse.router)
 router.include_router(health.router)
 router.include_router(media.router)
 router.include_router(titles.router)

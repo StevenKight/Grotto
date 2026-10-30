@@ -55,6 +55,7 @@ from sqlalchemy.pool import StaticPool  # noqa: E402
 from app.db.database import Base, get_db  # noqa: E402
 from app.db.models import ROLE_ADMIN, User  # noqa: E402
 from app.main import app  # noqa: E402
+from app.services.library import snapshot_cache  # noqa: E402
 from app.services.rate_limit import ALL_LIMITERS  # noqa: E402
 from app.services.tmdb import detail_cache  # noqa: E402
 
@@ -311,16 +312,20 @@ def fake_tmdb():
 
 
 @pytest.fixture(autouse=True)
-def clear_tmdb_cache():
+def clear_caches():
     """
-    Empty the TMDB response cache around every test.
+    Empty the process-global caches around every test.
 
-    The cache is process-global and lives for 24 h, so without this one
-    test's canned payload would answer the next test's request.
+    Both outlive a test by design - TMDB responses for 24 h, the library
+    snapshot for 5 minutes - so without this one test's canned payload would
+    answer the next test's request, and a test that registers a different
+    Sonarr library would never be asked for it.
     """
     detail_cache.clear()
+    snapshot_cache.clear()
     yield
     detail_cache.clear()
+    snapshot_cache.clear()
 
 
 # ---------------------------------------------------------------------------
@@ -440,6 +445,8 @@ def tmdb_show(**overrides) -> dict:
         "backdrop_path": "/bb-backdrop.jpg",
         "genres": [{"id": 18, "name": "Drama"}, {"id": 80, "name": "Crime"}],
         "created_by": [{"name": "Vince Gilligan"}],
+        # TMDB's own count, which excludes the specials bucket below.
+        "number_of_seasons": 2,
         "seasons": [
             {"season_number": 0, "name": "Specials", "episode_count": 5},
             {
@@ -501,6 +508,125 @@ def tmdb_season(season_number: int = 1, episodes: list[dict] | None = None, **ov
     }
     payload.update(overrides)
     return payload
+
+
+def tmdb_list_entry(
+    tmdb_id: int,
+    name: str,
+    *,
+    tv: bool = False,
+    year: str = "2024-05-01",
+    rating: float = 7.5,
+    genre_ids: list[int] | None = None,
+    language: str = "en",
+    **overrides,
+) -> dict:
+    """
+    One entry as TMDB returns it in a *list* (discover, trending).
+
+    Shaped like the real thing, which matters in two places: lists carry
+    `genre_ids` rather than named genres, and only mixed lists carry
+    `media_type`.
+    """
+    entry: dict = {
+        "id": tmdb_id,
+        "overview": f"Something happens in {name}.",
+        "poster_path": f"/{tmdb_id}-poster.jpg",
+        "backdrop_path": f"/{tmdb_id}-backdrop.jpg",
+        "vote_average": rating,
+        "original_language": language,
+        "genre_ids": genre_ids if genre_ids is not None else [18],
+    }
+    if tv:
+        entry.update({"name": name, "first_air_date": year, "media_type": "tv"})
+    else:
+        entry.update({"title": name, "release_date": year, "media_type": "movie"})
+    entry.update(overrides)
+    return entry
+
+
+def tmdb_anime_entry(tmdb_id: int, name: str, **overrides) -> dict:
+    """A list entry that satisfies the anime rule: Animation, Japanese."""
+    return tmdb_list_entry(
+        tmdb_id, name, tv=True, genre_ids=[16, 10759], language="ja", **overrides
+    )
+
+
+def tmdb_page(results: list[dict], page: int = 1, total_pages: int | None = None) -> dict:
+    """A paged TMDB list response (discover)."""
+    return {
+        "page": page,
+        "results": results,
+        "total_pages": total_pages if total_pages is not None else page,
+        "total_results": len(results),
+    }
+
+
+# TMDB's real genre ids, for the few the tests name.
+MOVIE_GENRES = {"genres": [{"id": 18, "name": "Drama"}, {"id": 28, "name": "Action"}]}
+TV_GENRES = {
+    "genres": [
+        {"id": 18, "name": "Drama"},
+        {"id": 16, "name": "Animation"},
+        {"id": 10759, "name": "Action & Adventure"},
+    ]
+}
+
+
+def radarr_movie(
+    movie_id: int,
+    tmdb_id: int,
+    title: str,
+    *,
+    year: int = 2024,
+    has_file: bool = True,
+    monitored: bool = True,
+    added: str = "2026-01-01T00:00:00Z",
+    audio: str = "English",
+) -> dict:
+    """One Radarr library record, trimmed to what availability reads."""
+    record: dict = {
+        "id": movie_id,
+        "tmdbId": tmdb_id,
+        "title": title,
+        "year": year,
+        "monitored": monitored,
+        "hasFile": has_file,
+        "added": added,
+    }
+    if has_file:
+        record["movieFile"] = {
+            "quality": {"quality": {"name": "Bluray-1080p"}},
+            "mediaInfo": {"audioLanguages": audio, "subtitles": "English"},
+        }
+    return record
+
+
+def sonarr_series(
+    series_id: int,
+    tvdb_id: int,
+    title: str,
+    *,
+    tmdb_id: int | None = None,
+    year: int = 2024,
+    have: int = 10,
+    total: int = 10,
+    monitored: bool = True,
+    added: str = "2026-01-01T00:00:00Z",
+    series_type: str = "standard",
+) -> dict:
+    """One Sonarr library record, trimmed to what availability reads."""
+    return {
+        "id": series_id,
+        "tvdbId": tvdb_id,
+        "tmdbId": tmdb_id,
+        "title": title,
+        "year": year,
+        "monitored": monitored,
+        "added": added,
+        "seriesType": series_type,
+        "statistics": {"episodeFileCount": have, "episodeCount": total},
+    }
 
 
 def sonarr_episode(

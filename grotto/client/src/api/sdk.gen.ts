@@ -2,7 +2,7 @@
 
 import type { Client, Options as Options2, TDataShape } from './client';
 import { client } from './client.gen';
-import type { AddMediaApiMediaAddPostData, AddMediaApiMediaAddPostErrors, AddMediaApiMediaAddPostResponses, GetLibraryItemApiMediaLibraryMediaTypeIdGetData, GetLibraryItemApiMediaLibraryMediaTypeIdGetErrors, GetLibraryItemApiMediaLibraryMediaTypeIdGetResponses, GetTitleApiTitlesTmdbIdGetData, GetTitleApiTitlesTmdbIdGetErrors, GetTitleApiTitlesTmdbIdGetResponses, GetTitleSeasonApiTitlesTmdbIdSeasonsSeasonNumberGetData, GetTitleSeasonApiTitlesTmdbIdSeasonsSeasonNumberGetErrors, GetTitleSeasonApiTitlesTmdbIdSeasonsSeasonNumberGetResponses, HealthCheckApiHealthGetData, HealthCheckApiHealthGetResponses, ListLibraryApiMediaLibraryGetData, ListLibraryApiMediaLibraryGetResponses, LoginApiAuthLoginPostData, LoginApiAuthLoginPostErrors, LoginApiAuthLoginPostResponses, LogoutApiAuthLogoutPostData, LogoutApiAuthLogoutPostResponses, ReadUsersMeApiAuthMeGetData, ReadUsersMeApiAuthMeGetResponses, RefreshApiAuthRefreshPostData, RefreshApiAuthRefreshPostResponses, RegisterApiAuthRegisterPostData, RegisterApiAuthRegisterPostErrors, RegisterApiAuthRegisterPostResponses, RemoveMediaApiMediaRemovePostData, RemoveMediaApiMediaRemovePostErrors, RemoveMediaApiMediaRemovePostResponses, RequestPasswordResetApiAuthRequestPasswordResetPostData, RequestPasswordResetApiAuthRequestPasswordResetPostErrors, RequestPasswordResetApiAuthRequestPasswordResetPostResponses, ResetPasswordApiAuthResetPasswordPostData, ResetPasswordApiAuthResetPasswordPostErrors, ResetPasswordApiAuthResetPasswordPostResponses, SearchMediaApiMediaSearchGetData, SearchMediaApiMediaSearchGetErrors, SearchMediaApiMediaSearchGetResponses } from './types.gen';
+import type { AddMediaApiMediaAddPostData, AddMediaApiMediaAddPostErrors, AddMediaApiMediaAddPostResponses, BrowseTitlesApiBrowseKindGetData, BrowseTitlesApiBrowseKindGetErrors, BrowseTitlesApiBrowseKindGetResponses, GetFeaturedApiBrowseKindFeaturedGetData, GetFeaturedApiBrowseKindFeaturedGetErrors, GetFeaturedApiBrowseKindFeaturedGetResponses, GetHomeApiHomeGetData, GetHomeApiHomeGetResponses, GetLibraryItemApiMediaLibraryMediaTypeIdGetData, GetLibraryItemApiMediaLibraryMediaTypeIdGetErrors, GetLibraryItemApiMediaLibraryMediaTypeIdGetResponses, GetTitleApiTitlesTmdbIdGetData, GetTitleApiTitlesTmdbIdGetErrors, GetTitleApiTitlesTmdbIdGetResponses, GetTitleSeasonApiTitlesTmdbIdSeasonsSeasonNumberGetData, GetTitleSeasonApiTitlesTmdbIdSeasonsSeasonNumberGetErrors, GetTitleSeasonApiTitlesTmdbIdSeasonsSeasonNumberGetResponses, HealthCheckApiHealthGetData, HealthCheckApiHealthGetResponses, ListLibraryApiMediaLibraryGetData, ListLibraryApiMediaLibraryGetResponses, LoginApiAuthLoginPostData, LoginApiAuthLoginPostErrors, LoginApiAuthLoginPostResponses, LogoutApiAuthLogoutPostData, LogoutApiAuthLogoutPostResponses, ReadUsersMeApiAuthMeGetData, ReadUsersMeApiAuthMeGetResponses, RefreshApiAuthRefreshPostData, RefreshApiAuthRefreshPostResponses, RegisterApiAuthRegisterPostData, RegisterApiAuthRegisterPostErrors, RegisterApiAuthRegisterPostResponses, RemoveMediaApiMediaRemovePostData, RemoveMediaApiMediaRemovePostErrors, RemoveMediaApiMediaRemovePostResponses, RequestPasswordResetApiAuthRequestPasswordResetPostData, RequestPasswordResetApiAuthRequestPasswordResetPostErrors, RequestPasswordResetApiAuthRequestPasswordResetPostResponses, ResetPasswordApiAuthResetPasswordPostData, ResetPasswordApiAuthResetPasswordPostErrors, ResetPasswordApiAuthResetPasswordPostResponses, SearchMediaApiMediaSearchGetData, SearchMediaApiMediaSearchGetErrors, SearchMediaApiMediaSearchGetResponses } from './types.gen';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -193,6 +193,56 @@ export const resetPasswordApiAuthResetPasswordPost = <ThrowOnError extends boole
         'Content-Type': 'application/json',
         ...options.headers
     }
+});
+
+/**
+ * Get Home
+ *
+ * Return Home: the hero carousel and every row on the page.
+ *
+ * Continue watching, Your requests, and "Because you loved" come back as
+ * empty rows until the slices that fill them land; the client hides any row
+ * with no items.
+ *
+ * Raises:
+ * HTTPException: 502 if TMDB can't be reached.
+ */
+export const getHomeApiHomeGet = <ThrowOnError extends boolean = false>(options?: Options<GetHomeApiHomeGetData, ThrowOnError>) => (options?.client ?? client).get<GetHomeApiHomeGetResponses, unknown, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/home',
+    ...options
+});
+
+/**
+ * Get Featured
+ *
+ * Return a category page's Featured view: the hero plus its rows.
+ *
+ * Raises:
+ * HTTPException: 502 if TMDB can't be reached.
+ */
+export const getFeaturedApiBrowseKindFeaturedGet = <ThrowOnError extends boolean = false>(options: Options<GetFeaturedApiBrowseKindFeaturedGetData, ThrowOnError>) => (options.client ?? client).get<GetFeaturedApiBrowseKindFeaturedGetResponses, GetFeaturedApiBrowseKindFeaturedGetErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/browse/{kind}/featured',
+    ...options
+});
+
+/**
+ * Browse Titles
+ *
+ * Return one page of the Browse all grid.
+ *
+ * The server's own titles come first in the chosen order, then titles from
+ * TMDB that the server doesn't have. There is no total: TMDB's half has no
+ * end, so `has_more` is what Load more reads.
+ *
+ * Raises:
+ * HTTPException: 502 if TMDB can't be reached.
+ */
+export const browseTitlesApiBrowseKindGet = <ThrowOnError extends boolean = false>(options: Options<BrowseTitlesApiBrowseKindGetData, ThrowOnError>) => (options.client ?? client).get<BrowseTitlesApiBrowseKindGetResponses, BrowseTitlesApiBrowseKindGetErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/browse/{kind}',
+    ...options
 });
 
 /**

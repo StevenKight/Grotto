@@ -50,11 +50,18 @@
   --gutter: clamp(16px, 4vw, 56px);
   --nav-h: 64px;
   --tabbar-h: 64px;
+  --cat-bar-h: 56px;
+
+  /* Card widths. A rail sets them on the card; the browse grid lets the grid
+     decide and uses the poster width as its minimum column. */
+  --poster-w: clamp(116px, 12.5vw, 184px);
+  --still-w: clamp(230px, 23vw, 340px);
 }
 
 @media (max-width: 760px) {
   :root {
     --nav-h: 56px;
+    --cat-bar-h: 52px;
   }
 }
 

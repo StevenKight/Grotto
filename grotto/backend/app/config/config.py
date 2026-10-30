@@ -88,12 +88,31 @@ class Settings(BaseSettings):
     TMDB_REGION: str = "US"
     # How long a cached TMDB detail response stays usable. The plan's 24 h.
     TMDB_DETAIL_TTL_SECONDS: int = 86400
+    # How long a cached TMDB *list* response (trending, discover, genres)
+    # stays usable. The plan's 1 h: these change daily, not yearly.
+    TMDB_LIST_TTL_SECONDS: int = 3600
 
     # Availability cache
     # A title_availability row older than this is re-read from Sonarr/Radarr
     # the next time someone opens the title. There is no background sweep yet:
     # availability is written through on demand.
     AVAILABILITY_TTL_SECONDS: int = 60
+    # How long one read of the whole Sonarr/Radarr library is reused. The
+    # browse surfaces need every title's availability at once, which is one
+    # library read rather than one call per card.
+    LIBRARY_TTL_SECONDS: int = 300
+
+    # Browse surfaces
+    # Cards per page in Browse all.
+    BROWSE_PAGE_SIZE: int = 36
+    # How many library titles a single request may fetch TMDB metadata for.
+    # A title is only ever hydrated once - the `titles` row outlives its TTL -
+    # so this caps the cost of the first browse against a large library
+    # instead of the steady state. The grid fills in over the first few loads.
+    BROWSE_HYDRATE_LIMIT: int = 60
+    # How deep Load more pages into TMDB discover. TMDB's catalogue is
+    # effectively unbounded, so something has to stop.
+    BROWSE_DISCOVER_MAX_PAGES: int = 5
 
     # Media and streaming
     MEDIA_ROOT: str = "/media"

@@ -11,7 +11,6 @@ import Anime from '@/routes/pages/Anime'
 import MyList from '@/routes/pages/MyList'
 import Search from '@/routes/pages/Search'
 import TitleDetail from '@/routes/pages/TitleDetail'
-import Dev from '@/routes/pages/Dev'
 
 export const router = createBrowserRouter([
   {
@@ -33,8 +32,6 @@ export const router = createBrowserRouter([
       // The detail page is a modal with its own URL, so Back closes it and
       // a title can be linked to. `kind` rides along as a query parameter.
       { path: '/title/:tmdbId', element: <TitleDetail /> },
-      // Temporary way into the detail page until the browse slice lands.
-      { path: '/dev', element: <Dev /> },
     ],
   },
 ])

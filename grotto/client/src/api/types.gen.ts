@@ -83,6 +83,71 @@ export type Availability = {
 export type AvailabilityStatus = 'ready' | 'partial' | 'downloading' | 'requested' | 'searching' | 'missing' | 'unavailable';
 
 /**
+ * BrowseAudio
+ *
+ * The anime page's audio filter.
+ *
+ * DUB reads the audio languages Sonarr reports for the file on disk, so it
+ * only ever narrows to anime the server actually has dubbed.
+ */
+export type BrowseAudio = 'any' | 'dub';
+
+/**
+ * BrowseAvailability
+ *
+ * The availability chips on Browse all.
+ *
+ * Four buckets over the seven availability statuses, because "is it on my
+ * server, on its way, or neither" is the only distinction worth a filter.
+ */
+export type BrowseAvailability = 'all' | 'on' | 'coming' | 'not';
+
+/**
+ * BrowsePage
+ *
+ * One page of the Browse all grid.
+ *
+ * There is no total. The candidate set is the server's library plus however
+ * much of TMDB's catalogue the filters reach, and TMDB's half is effectively
+ * unbounded - any number here would be a number about Grotto's paging rather
+ * than about how many titles match. `has_more` is the question that can be
+ * answered honestly, and it's the only one Load more asks.
+ */
+export type BrowsePage = {
+    /**
+     * Items
+     */
+    items: Array<TitleCard>;
+    /**
+     * Page
+     *
+     * 1-based page number.
+     */
+    page: number;
+    /**
+     * Has More
+     */
+    has_more: boolean;
+    /**
+     * Genres
+     *
+     * TMDB's genre names for this kind, for the genre filter.
+     */
+    genres: Array<string>;
+};
+
+/**
+ * BrowseSort
+ *
+ * Browse all's sort order.
+ *
+ * ADDED is when *this server* got the title, which is the one people
+ * actually want and the one TMDB can't answer. Titles the server doesn't
+ * have fall to the end of that order.
+ */
+export type BrowseSort = 'added' | 'rating' | 'year' | 'az';
+
+/**
  * CastMember
  *
  * One performer, in TMDB's billing order.
@@ -233,6 +298,92 @@ export type HttpValidationError = {
      * Detail
      */
     detail?: Array<ValidationError>;
+};
+
+/**
+ * HeroKicker
+ *
+ * Which icon sits next to a hero slide's kicker line.
+ *
+ * The slide says what kind of news it is - something arrived, or something
+ * is worth a look - and the icon has to agree with the words.
+ */
+export type HeroKicker = 'check' | 'sparkle';
+
+/**
+ * HeroSlide
+ *
+ * One slide of the hero carousel.
+ *
+ * A superset of TitleCard, so the hero and the cards below it can never
+ * disagree about a title's availability.
+ */
+export type HeroSlide = {
+    /**
+     * Tmdb Id
+     */
+    tmdb_id: number;
+    kind: TitleKind;
+    /**
+     * Title
+     */
+    title: string;
+    /**
+     * Year
+     */
+    year?: number | null;
+    /**
+     * Poster Path
+     */
+    poster_path?: string | null;
+    /**
+     * Backdrop Path
+     */
+    backdrop_path?: string | null;
+    /**
+     * Genres
+     */
+    genres: Array<string>;
+    /**
+     * Rating
+     *
+     * TMDB vote average, 0-10.
+     */
+    rating?: number | null;
+    availability: Availability;
+    /**
+     * In My List
+     */
+    in_my_list?: boolean;
+    /**
+     * My Rating
+     */
+    my_rating?: number | null;
+    /**
+     * Kicker
+     *
+     * The line above the title, e.g. "Just added".
+     */
+    kicker: string;
+    kicker_icon: HeroKicker;
+    /**
+     * Overview
+     */
+    overview?: string | null;
+    /**
+     * Certification
+     */
+    certification?: string | null;
+    /**
+     * Runtime
+     */
+    runtime?: number | null;
+    /**
+     * Season Count
+     *
+     * Seasons TMDB lists. None for films.
+     */
+    season_count?: number | null;
 };
 
 /**
@@ -428,6 +579,22 @@ export type RemoveMediaRequest = {
      * Add Exclusion
      */
     add_exclusion?: boolean;
+};
+
+/**
+ * RowsPage
+ *
+ * A hero carousel over a stack of rows: Home, and each Featured view.
+ */
+export type RowsPage = {
+    /**
+     * Hero
+     */
+    hero: Array<HeroSlide>;
+    /**
+     * Rows
+     */
+    rows: Array<TitleRow>;
 };
 
 /**
@@ -658,6 +825,45 @@ export type TitleDetail = {
  * filter.
  */
 export type TitleKind = 'movie' | 'show' | 'anime';
+
+/**
+ * TitleRow
+ *
+ * One horizontal rail: a heading and the cards in it.
+ *
+ * `genre` and `availability` are the row's "See all" destination - the
+ * filters Browse all should open with. A genre row sends you to that genre;
+ * Coming soon and Popular-not-on-your-server send you to their chip.
+ */
+export type TitleRow = {
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Title
+     */
+    title: string;
+    /**
+     * Subtitle
+     */
+    subtitle?: string | null;
+    /**
+     * Link Label
+     *
+     * Overrides the "See all" link text.
+     */
+    link_label?: string | null;
+    /**
+     * Genre
+     */
+    genre?: string | null;
+    availability?: BrowseAvailability | null;
+    /**
+     * Items
+     */
+    items: Array<TitleCard>;
+};
 
 /**
  * Token
@@ -904,6 +1110,95 @@ export type ResetPasswordApiAuthResetPasswordPostResponses = {
 };
 
 export type ResetPasswordApiAuthResetPasswordPostResponse = ResetPasswordApiAuthResetPasswordPostResponses[keyof ResetPasswordApiAuthResetPasswordPostResponses];
+
+export type GetHomeApiHomeGetData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/home';
+};
+
+export type GetHomeApiHomeGetResponses = {
+    /**
+     * Successful Response
+     */
+    200: RowsPage;
+};
+
+export type GetHomeApiHomeGetResponse = GetHomeApiHomeGetResponses[keyof GetHomeApiHomeGetResponses];
+
+export type GetFeaturedApiBrowseKindFeaturedGetData = {
+    body?: never;
+    path: {
+        kind: TitleKind;
+    };
+    query?: never;
+    url: '/api/browse/{kind}/featured';
+};
+
+export type GetFeaturedApiBrowseKindFeaturedGetErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type GetFeaturedApiBrowseKindFeaturedGetError = GetFeaturedApiBrowseKindFeaturedGetErrors[keyof GetFeaturedApiBrowseKindFeaturedGetErrors];
+
+export type GetFeaturedApiBrowseKindFeaturedGetResponses = {
+    /**
+     * Successful Response
+     */
+    200: RowsPage;
+};
+
+export type GetFeaturedApiBrowseKindFeaturedGetResponse = GetFeaturedApiBrowseKindFeaturedGetResponses[keyof GetFeaturedApiBrowseKindFeaturedGetResponses];
+
+export type BrowseTitlesApiBrowseKindGetData = {
+    body?: never;
+    path: {
+        kind: TitleKind;
+    };
+    query?: {
+        availability?: BrowseAvailability;
+        /**
+         * Genre
+         *
+         * A TMDB genre name, e.g. "Drama". Omit for all.
+         */
+        genre?: string | null;
+        sort?: BrowseSort;
+        /**
+         * Anime only. `dub` keeps titles whose file has a non-Japanese track.
+         */
+        audio?: BrowseAudio;
+        /**
+         * Page
+         *
+         * 1-based page number.
+         */
+        page?: number;
+    };
+    url: '/api/browse/{kind}';
+};
+
+export type BrowseTitlesApiBrowseKindGetErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type BrowseTitlesApiBrowseKindGetError = BrowseTitlesApiBrowseKindGetErrors[keyof BrowseTitlesApiBrowseKindGetErrors];
+
+export type BrowseTitlesApiBrowseKindGetResponses = {
+    /**
+     * Successful Response
+     */
+    200: BrowsePage;
+};
+
+export type BrowseTitlesApiBrowseKindGetResponse = BrowseTitlesApiBrowseKindGetResponses[keyof BrowseTitlesApiBrowseKindGetResponses];
 
 export type HealthCheckApiHealthGetData = {
     body?: never;

@@ -1,10 +1,5 @@
-import PagePlaceholder from '@/components/PagePlaceholder'
+import CategoryPage from '@/routes/pages/CategoryPage'
 
 export default function Shows() {
-  return (
-    <PagePlaceholder
-      title="Shows"
-      description="Featured and Browse all for series, with per-episode availability."
-    />
-  )
+  return <CategoryPage kind="show" title="Shows" />
 }

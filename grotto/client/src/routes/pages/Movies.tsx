@@ -1,10 +1,5 @@
-import PagePlaceholder from '@/components/PagePlaceholder'
+import CategoryPage from '@/routes/pages/CategoryPage'
 
 export default function Movies() {
-  return (
-    <PagePlaceholder
-      title="Movies"
-      description="Featured and Browse all for everything on the server, and everything that isn't yet."
-    />
-  )
+  return <CategoryPage kind="movie" title="Movies" />
 }

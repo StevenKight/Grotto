@@ -1,10 +1,5 @@
-import PagePlaceholder from '@/components/PagePlaceholder'
+import CategoryPage from '@/routes/pages/CategoryPage'
 
 export default function Anime() {
-  return (
-    <PagePlaceholder
-      title="Anime"
-      description="Featured and Browse all for anime, filterable by sub or dub."
-    />
-  )
+  return <CategoryPage kind="anime" title="Anime" />
 }
