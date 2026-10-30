@@ -5,8 +5,9 @@ SQLAlchemy database models for user authentication and account management.
 
 Defines the User model with password hashing, email verification, and password
 reset functionality using bcrypt for secure password storage, the RefreshToken
-model backing rotating refresh tokens, and the title cache: Title (TMDB
-metadata), TitleAvailability (where a title stands on the server), and Episode.
+model backing rotating refresh tokens, the title cache: Title (TMDB metadata),
+TitleAvailability (where a title stands on the server), and Episode; and the
+per-user state hanging off a title: Request, ListItem, and Rating.
 
 Example:
     from app.db.models import User
@@ -71,6 +72,33 @@ SOURCE_RADARR = "radarr"
 # This is not the same thing as `kind`: anime can be either namespace.
 NAMESPACE_MOVIE = "movie"
 NAMESPACE_TV = "tv"
+
+# How much of a title a request asks for.
+SCOPE_TITLE = "title"
+SCOPE_SEASON = "season"
+SCOPE_EPISODES = "episodes"
+
+# Where a request stands. PENDING has not reached Sonarr/Radarr yet, which is
+# the one state that shows as "Requested" on a title the server doesn't have.
+REQUEST_PENDING = "pending"
+REQUEST_SENT = "sent"
+REQUEST_AVAILABLE = "available"
+REQUEST_FAILED = "failed"
+
+# Statuses a request can still move out of on its own. Used by the dispatch
+# loop to find its work, and by availability to decide what counts as
+# "somebody has asked for this".
+REQUEST_OPEN_STATUSES = (REQUEST_PENDING, REQUEST_SENT)
+
+# How many dispatch attempts a request gets before it is given up on.
+REQUEST_MAX_ATTEMPTS = 3
+
+# The four thumbs levels, as the rating control reads them.
+RATING_HATE = -2
+RATING_DISLIKE = -1
+RATING_LIKE = 1
+RATING_LOVE = 2
+RATING_VALUES = (RATING_HATE, RATING_DISLIKE, RATING_LIKE, RATING_LOVE)
 
 
 def utcnow() -> datetime:
@@ -440,3 +468,132 @@ class Episode(Base):
         if self.air_date is None:
             return True
         return self.air_date <= date.today()
+
+
+class Request(Base):
+    """
+    One ask for something the server doesn't have yet.
+
+    A request is written before anything is sent to Sonarr or Radarr, so the
+    row is the record of the ask rather than of the add: if the dispatch fails,
+    the request still exists and can be retried. That is also what lets a title
+    read as "Requested" in the short window before it reaches Sonarr/Radarr -
+    rule 3 of the availability order.
+
+    Scope is what the user pressed. ``title`` is the whole thing (every season
+    of a show); ``season`` is one season; ``episodes`` is the "Request missing
+    episodes" button, which monitors specific episodes and searches for them
+    rather than adding anything.
+
+    Attributes:
+        id: Primary key.
+        user_id: Who asked. Requests are per-user even though the result is
+            shared, because the quota and the arrival notification are per-user.
+        title_id: What was asked for.
+        scope: One of SCOPE_TITLE, SCOPE_SEASON, SCOPE_EPISODES.
+        seasons: Season numbers, for the season and episodes scopes.
+        episodes: ``[[season, number], ...]`` for the episodes scope.
+        status: One of the REQUEST_* values.
+        attempts: How many times dispatch has been tried. At
+            REQUEST_MAX_ATTEMPTS the request is marked failed and left alone.
+        last_error: Why the last attempt failed, for the admin and the user's
+            "request failed" notification in a later slice.
+        created_at: When the user asked.
+        next_attempt_at: The earliest the dispatch loop should try again.
+            Backoff is expressed as a time rather than a sleep so it survives
+            a restart.
+        dispatched_at: When Sonarr/Radarr accepted it.
+        fulfilled_at: When the title became watchable.
+    """
+
+    __tablename__ = "requests"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    title_id = Column(
+        Integer, ForeignKey("titles.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    scope = Column(String, nullable=False, default=SCOPE_TITLE)
+    seasons = Column(JSON, nullable=False, default=list)
+    episodes = Column(JSON, nullable=False, default=list)
+    status = Column(String, nullable=False, default=REQUEST_PENDING, index=True)
+    attempts = Column(Integer, nullable=False, default=0)
+    last_error = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=func.now(), nullable=False)
+    next_attempt_at = Column(DateTime, nullable=True)
+    dispatched_at = Column(DateTime, nullable=True)
+    fulfilled_at = Column(DateTime, nullable=True)
+
+    @property
+    def is_open(self) -> bool:
+        """True while the request hasn't arrived and hasn't been given up on."""
+        return self.status in REQUEST_OPEN_STATUSES
+
+
+class ListItem(Base):
+    """
+    One title on one user's list.
+
+    ``added_at`` is load-bearing rather than bookkeeping: My list's default
+    sort reads it, the "Arrived" subtitle is only shown when the title became
+    available *after* it was saved, and Undo restores the original value so an
+    accidental removal doesn't reorder the list.
+
+    Attributes:
+        id: Primary key.
+        user_id: Whose list.
+        title_id: What's on it.
+        added_at: When it was saved.
+    """
+
+    __tablename__ = "list_items"
+    __table_args__ = (
+        UniqueConstraint("user_id", "title_id", name="uq_list_items_user_title"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    title_id = Column(
+        Integer, ForeignKey("titles.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    added_at = Column(DateTime, default=func.now(), nullable=False)
+
+
+class Rating(Base):
+    """
+    One user's thumbs rating of one title.
+
+    Four levels rather than a star scale, because the control has four
+    buttons: Hate, Dislike, Like, Love. Clearing a rating deletes the row, so
+    "no opinion" is the absence of a row rather than a fifth value - which is
+    what makes "Because you loved" a plain query.
+
+    Attributes:
+        id: Primary key.
+        user_id: Who rated it.
+        title_id: What they rated.
+        value: One of RATING_VALUES.
+        created_at: When they first rated it.
+        updated_at: When they last changed it. "Because you loved" breaks ties
+            on this, so the row reflects what you thought most recently.
+    """
+
+    __tablename__ = "ratings"
+    __table_args__ = (
+        UniqueConstraint("user_id", "title_id", name="uq_ratings_user_title"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    title_id = Column(
+        Integer, ForeignKey("titles.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    value = Column(Integer, nullable=False)
+    created_at = Column(DateTime, default=func.now(), nullable=False)
+    updated_at = Column(DateTime, default=func.now(), onupdate=func.now(), nullable=False)

@@ -1,7 +1,8 @@
 import { Link } from 'react-router'
-import { Check, ChevronDown, Download, Play, Plus, ThumbsUp } from 'lucide-react'
-import type { TitleCard } from '@/api'
+import { Check, ChevronDown, Download, Play, Plus } from 'lucide-react'
+import type { AvailabilityStatus, TitleCard } from '@/api'
 import { useToast } from '@/context/ToastContext'
+import { useTitleState } from '@/context/TitleStateContext'
 import { isPlayable } from '@/lib/availability'
 import { formatScore } from '@/lib/tmdb'
 import { titlePath } from '@/lib/titlePath'
@@ -16,20 +17,30 @@ import { cn } from '@/lib/utils'
  * downloading, or it can't be requested at all - the overlay says so instead
  * of offering a button that would lie.
  *
- * Play, list, and rate are inert until the slices that implement them: they
- * toast rather than doing nothing, because a button that visibly does nothing
- * reads as broken.
+ * Request and the list toggle are live, and read their state from the shared
+ * store rather than the card's own props: the same title can be on screen
+ * three times, and pressing + once has to change all three. Play is still
+ * inert until the streaming slice, and toasts rather than doing nothing,
+ * because a button that visibly does nothing reads as broken.
  */
-
-const COMING_SOON = 'Coming soon.'
-
-export default function CardOverlay({ item }: { item: TitleCard }) {
+export default function CardOverlay({
+  item,
+  onRemoveFromList,
+}: {
+  item: TitleCard
+  /**
+   * Overrides the list button's behaviour. My list uses it: there, the button
+   * means "take this off the page", which needs a toast with Undo and a
+   * re-sort rather than a quiet toggle.
+   */
+  onRemoveFromList?: () => void
+}) {
   const { showToast } = useToast()
-  const soon = () => showToast(COMING_SOON)
+  const { resolve, toggleList, request } = useTitleState()
+  const state = resolve(item)
 
-  const playable = isPlayable(item.availability)
-  const status = item.availability.status
-  const note = overlayNote(item)
+  const playable = isPlayable({ ...item.availability, status: state.status })
+  const note = overlayNote(item, state.status)
 
   return (
     <>
@@ -37,17 +48,17 @@ export default function CardOverlay({ item }: { item: TitleCard }) {
         {playable && (
           <CircleButton
             label={`Play ${item.title}`}
-            onClick={soon}
+            onClick={() => showToast('Coming soon.')}
             className="border-accent bg-accent text-on-accent hover:border-accent-hover hover:bg-accent-hover"
           >
             <Play className="size-4 fill-current" aria-hidden="true" />
           </CircleButton>
         )}
 
-        {status === 'missing' && (
+        {state.status === 'missing' && (
           <button
             type="button"
-            onClick={soon}
+            onClick={() => request({ ...item, status: state.status })}
             className="inline-flex h-8 min-w-0 flex-1 items-center justify-center gap-1.5 overflow-hidden rounded-full bg-accent px-2.5 text-[12.5px] font-semibold whitespace-nowrap text-on-accent transition-colors hover:bg-accent-hover"
           >
             <Download className="size-[15px]" aria-hidden="true" />
@@ -55,23 +66,25 @@ export default function CardOverlay({ item }: { item: TitleCard }) {
           </button>
         )}
 
-        <CircleButton label="Add to my list" onClick={soon}>
-          {item.in_my_list ? (
+        <CircleButton
+          label={state.in_my_list ? 'Remove from my list' : 'Add to my list'}
+          onClick={() =>
+            onRemoveFromList && state.in_my_list
+              ? onRemoveFromList()
+              : toggleList({ ...item, in_my_list: state.in_my_list })
+          }
+          className={state.in_my_list ? 'border-fg' : undefined}
+        >
+          {state.in_my_list ? (
             <Check className="size-4" aria-hidden="true" />
           ) : (
             <Plus className="size-4" aria-hidden="true" />
           )}
         </CircleButton>
 
-        {playable && (
-          <CircleButton label={`Rate ${item.title}`} onClick={soon}>
-            <ThumbsUp className="size-4" aria-hidden="true" />
-          </CircleButton>
-        )}
-
-        {/* Request is wide, so it takes the row and the card itself is the
-            way into the details. */}
-        {status !== 'missing' && (
+        {/* Rating lives in the detail modal, where the four levels have room
+            to be labelled. On a card the chevron goes there. */}
+        {state.status !== 'missing' && (
           <Link
             to={titlePath(item.tmdb_id, item.kind)}
             aria-label={`More about ${item.title}`}
@@ -126,8 +139,8 @@ function metaLine(item: TitleCard): string {
 }
 
 /** The sentence under the meta line, when the status needs explaining. */
-function overlayNote(item: TitleCard): string | null {
-  const { status, episodes_have, episodes_total, progress_pct } = item.availability
+function overlayNote(item: TitleCard, status: AvailabilityStatus): string | null {
+  const { episodes_have, episodes_total, progress_pct } = item.availability
   switch (status) {
     case 'downloading':
       return episodes_total !== null && episodes_total !== undefined

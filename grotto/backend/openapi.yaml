@@ -199,9 +199,10 @@ paths:
       - browse
       summary: Get Home
       description: "Return Home: the hero carousel and every row on the page.\n\n\
-        Continue watching, Your requests, and \"Because you loved\" come back as\n\
-        empty rows until the slices that fill them land; the client hides any row\n\
-        with no items.\n\nRaises:\n    HTTPException: 502 if TMDB can't be reached."
+        Continue watching comes back empty until the streaming slice lands, as\ndoes\
+        \ \"Because you loved\" for anyone who hasn't rated anything yet; the\nclient\
+        \ hides any row with no items.\n\nRaises:\n    HTTPException: 502 if TMDB\
+        \ can't be reached."
       operationId: get_home_api_home_get
       responses:
         '200':
@@ -330,6 +331,235 @@ paths:
           content:
             application/json:
               schema: {}
+  /api/me/list:
+    get:
+      tags:
+      - me
+      summary: Get My List
+      description: 'The My list page: the filtered grid, the arrivals rail, the chip
+        counts,
+
+        and what''s still worth requesting.
+
+
+        The last three describe the whole list rather than the current filters,
+
+        because each is a statement about the list - a banner whose number changed
+
+        when you pressed a chip would be answering a different question each time.'
+      operationId: get_my_list_api_me_list_get
+      security:
+      - OAuth2PasswordBearer: []
+      parameters:
+      - name: availability
+        in: query
+        required: false
+        schema:
+          $ref: '#/components/schemas/BrowseAvailability'
+          default: all
+      - name: kind
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - $ref: '#/components/schemas/TitleKind'
+          - type: 'null'
+          description: Narrow to one kind. Omit for all.
+          title: Kind
+        description: Narrow to one kind. Omit for all.
+      - name: sort
+        in: query
+        required: false
+        schema:
+          $ref: '#/components/schemas/BrowseSort'
+          default: added
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MyListPage'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/me/list/{tmdb_id}:
+    put:
+      tags:
+      - me
+      summary: Add To My List
+      description: "Save a title. Idempotent.\n\nRaises:\n    HTTPException: 404 if\
+        \ TMDB has no such title, 502 if TMDB can't be\n        reached."
+      operationId: add_to_my_list_api_me_list__tmdb_id__put
+      security:
+      - OAuth2PasswordBearer: []
+      parameters:
+      - name: tmdb_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          title: Tmdb Id
+      - name: kind
+        in: query
+        required: true
+        schema:
+          $ref: '#/components/schemas/TitleKind'
+          description: 'Which TMDB namespace the id belongs to. Required: TMDB numbers
+            movies and TV separately, so an id alone is ambiguous.'
+        description: 'Which TMDB namespace the id belongs to. Required: TMDB numbers
+          movies and TV separately, so an id alone is ambiguous.'
+      - name: added_at
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          description: The original save date, for Undo. Omitted, the title is saved
+            now.
+          title: Added At
+        description: The original save date, for Undo. Omitted, the title is saved
+          now.
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListItemResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+    delete:
+      tags:
+      - me
+      summary: Remove From My List
+      description: "Remove a title from the list. Idempotent.\n\nRaises:\n    HTTPException:\
+        \ 404 if TMDB has no such title, 502 if TMDB can't be\n        reached."
+      operationId: remove_from_my_list_api_me_list__tmdb_id__delete
+      security:
+      - OAuth2PasswordBearer: []
+      parameters:
+      - name: tmdb_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          title: Tmdb Id
+      - name: kind
+        in: query
+        required: true
+        schema:
+          $ref: '#/components/schemas/TitleKind'
+          description: 'Which TMDB namespace the id belongs to. Required: TMDB numbers
+            movies and TV separately, so an id alone is ambiguous.'
+        description: 'Which TMDB namespace the id belongs to. Required: TMDB numbers
+          movies and TV separately, so an id alone is ambiguous.'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ListItemResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/me/ratings/{tmdb_id}:
+    put:
+      tags:
+      - me
+      summary: Rate Title
+      description: "Rate a title: Hate -2, Dislike -1, Like 1, Love 2.\n\nRaises:\n\
+        \    HTTPException: 404 if TMDB has no such title, 422 if the value isn't\n\
+        \        one of the four levels, 502 if TMDB can't be reached."
+      operationId: rate_title_api_me_ratings__tmdb_id__put
+      security:
+      - OAuth2PasswordBearer: []
+      parameters:
+      - name: tmdb_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          title: Tmdb Id
+      - name: kind
+        in: query
+        required: true
+        schema:
+          $ref: '#/components/schemas/TitleKind'
+          description: 'Which TMDB namespace the id belongs to. Required: TMDB numbers
+            movies and TV separately, so an id alone is ambiguous.'
+        description: 'Which TMDB namespace the id belongs to. Required: TMDB numbers
+          movies and TV separately, so an id alone is ambiguous.'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RatingRequest'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RatingResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+    delete:
+      tags:
+      - me
+      summary: Clear Rating
+      description: "Clear a rating. Idempotent.\n\nRaises:\n    HTTPException: 404\
+        \ if TMDB has no such title, 502 if TMDB can't be\n        reached."
+      operationId: clear_rating_api_me_ratings__tmdb_id__delete
+      security:
+      - OAuth2PasswordBearer: []
+      parameters:
+      - name: tmdb_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          title: Tmdb Id
+      - name: kind
+        in: query
+        required: true
+        schema:
+          $ref: '#/components/schemas/TitleKind'
+          description: 'Which TMDB namespace the id belongs to. Required: TMDB numbers
+            movies and TV separately, so an id alone is ambiguous.'
+        description: 'Which TMDB namespace the id belongs to. Required: TMDB numbers
+          movies and TV separately, so an id alone is ambiguous.'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RatingResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /api/media/search:
     get:
       tags:
@@ -423,38 +653,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
-  /api/media/add:
-    post:
-      tags:
-      - media
-      summary: Add Media
-      description: "Add a previously-searched title to the correct library and start\n\
-        downloading it.\n\nSearch results aren't cached server-side, so this re-runs\
-        \ the search\nfor `term` to locate the exact match by `media_type`/`external_id`\n\
-        before adding it.\n\nRaises:\n    HTTPException: 404 if the match can no longer\
-        \ be found, 502 if the\n        backend rejects the add request."
-      operationId: add_media_api_media_add_post
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/AddMediaRequest'
-        required: true
-      responses:
-        '200':
-          description: Successful Response
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/MediaResultResponse'
-        '422':
-          description: Validation Error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/HTTPValidationError'
-      security:
-      - OAuth2PasswordBearer: []
   /api/media/remove:
     post:
       tags:
@@ -477,6 +675,72 @@ paths:
           content:
             application/json:
               schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - OAuth2PasswordBearer: []
+  /api/requests:
+    post:
+      tags:
+      - requests
+      summary: Create Request
+      description: "Ask the server for a title, a season, or a set of episodes.\n\n\
+        Returns the request and the title's new availability, so the card that was\n\
+        clicked can redraw its badge without refetching the title.\n\nRaises:\n  \
+        \  HTTPException: 404 if TMDB has no such title, 409 if the title can't\n\
+        \        be requested at all (a show with no TVDB id), 429 if the user is\n\
+        \        out of requests for today, 502 if TMDB can't be reached."
+      operationId: create_request_api_requests_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RequestScope'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RequestResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - OAuth2PasswordBearer: []
+  /api/requests/batch:
+    post:
+      tags:
+      - requests
+      summary: Create Requests
+      description: "Request several titles at once, which is My list's \"Request all\"\
+        .\n\nPartial by design: a list can be longer than a daily quota, so this\n\
+        requests what it can and reports the rest as `skipped` rather than\nrefusing\
+        \ the lot. Titles that can't be requested at all count as `failed`\nand don't\
+        \ stop the others.\n\nRaises:\n    HTTPException: 413 if the batch is implausibly\
+        \ large."
+      operationId: create_requests_api_requests_batch_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BatchRequestBody'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BatchRequestResponse'
         '422':
           description: Validation Error
           content:
@@ -575,40 +839,6 @@ paths:
                 $ref: '#/components/schemas/HTTPValidationError'
 components:
   schemas:
-    AddMediaRequest:
-      properties:
-        media_type:
-          $ref: '#/components/schemas/MediaType'
-        term:
-          type: string
-          title: Term
-        external_id:
-          type: integer
-          title: External Id
-        quality_profile_id:
-          anyOf:
-          - type: integer
-          - type: 'null'
-          title: Quality Profile Id
-        root_folder_path:
-          anyOf:
-          - type: string
-          - type: 'null'
-          title: Root Folder Path
-        monitored:
-          type: boolean
-          title: Monitored
-          default: true
-        search_now:
-          type: boolean
-          title: Search Now
-          default: true
-      type: object
-      required:
-      - media_type
-      - term
-      - external_id
-      title: AddMediaRequest
     Availability:
       properties:
         status:
@@ -646,6 +876,33 @@ components:
       title: Availability
       description: Where a title stands on the server, as every badge and chip reads
         it.
+    AvailabilityCounts:
+      properties:
+        all:
+          type: integer
+          title: All
+        'on':
+          type: integer
+          title: 'On'
+        coming:
+          type: integer
+          title: Coming
+        not_on_server:
+          type: integer
+          title: Not On Server
+      type: object
+      required:
+      - all
+      - 'on'
+      - coming
+      - not_on_server
+      title: AvailabilityCounts
+      description: 'How many saved titles sit under each availability chip.
+
+
+        Counted after the type filter and before the availability one, so the
+
+        numbers describe what pressing each chip would show you.'
     AvailabilityStatus:
       type: string
       enum:
@@ -664,6 +921,45 @@ components:
         \ SEARCHING: Monitored, with nothing found to grab yet.\n    MISSING: Not\
         \ on the server, but it could be requested.\n    UNAVAILABLE: Not on the server\
         \ and it can't be requested."
+    BatchRequestBody:
+      properties:
+        titles:
+          items:
+            $ref: '#/components/schemas/TitleRef'
+          type: array
+          title: Titles
+      type: object
+      required:
+      - titles
+      title: BatchRequestBody
+      description: Request all, from the My list banner.
+    BatchRequestResponse:
+      properties:
+        requested:
+          items:
+            $ref: '#/components/schemas/RequestResponse'
+          type: array
+          title: Requested
+        skipped:
+          type: integer
+          title: Skipped
+        failed:
+          type: integer
+          title: Failed
+      type: object
+      required:
+      - requested
+      - skipped
+      - failed
+      title: BatchRequestResponse
+      description: 'What happened to a Request all.
+
+
+        `skipped` is how many the daily quota didn''t stretch to and `failed` how
+
+        many couldn''t be requested at all, so the toast can say what actually
+
+        happened instead of claiming the whole list went through.'
     BrowseAudio:
       type: string
       enum:
@@ -1029,6 +1325,47 @@ components:
         A superset of TitleCard, so the hero and the cards below it can never
 
         disagree about a title''s availability.'
+    KindCounts:
+      properties:
+        movie:
+          type: integer
+          title: Movie
+        show:
+          type: integer
+          title: Show
+        anime:
+          type: integer
+          title: Anime
+      type: object
+      required:
+      - movie
+      - show
+      - anime
+      title: KindCounts
+      description: How many saved titles of each kind, for the type select's labels.
+    ListItemResponse:
+      properties:
+        tmdb_id:
+          type: integer
+          title: Tmdb Id
+        kind:
+          $ref: '#/components/schemas/TitleKind'
+        in_my_list:
+          type: boolean
+          title: In My List
+        added_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Added At
+      type: object
+      required:
+      - tmdb_id
+      - kind
+      - in_my_list
+      title: ListItemResponse
+      description: The saved title as it now stands, so the card can redraw from it.
     LoginRequest:
       properties:
         email:
@@ -1221,6 +1558,126 @@ components:
       required:
       - message
       title: MessageResponse
+    MyListEntry:
+      properties:
+        tmdb_id:
+          type: integer
+          title: Tmdb Id
+        kind:
+          $ref: '#/components/schemas/TitleKind'
+        title:
+          type: string
+          title: Title
+        year:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Year
+        poster_path:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Poster Path
+        backdrop_path:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Backdrop Path
+        genres:
+          items:
+            type: string
+          type: array
+          title: Genres
+        rating:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Rating
+          description: TMDB vote average, 0-10.
+        availability:
+          $ref: '#/components/schemas/Availability'
+        in_my_list:
+          type: boolean
+          title: In My List
+          default: false
+        my_rating:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: My Rating
+        added_at:
+          type: string
+          format: date-time
+          title: Added At
+        arrived_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Arrived At
+          description: When the title arrived, if that happened after it was saved.
+      type: object
+      required:
+      - tmdb_id
+      - kind
+      - title
+      - genres
+      - availability
+      - added_at
+      title: MyListEntry
+      description: 'One saved title.
+
+
+        ``arrived_at`` is only set when the title became watchable *after* it was
+
+        saved - that being the thing worth telling somebody ("Arrived yesterday").
+
+        A title that was already on the server when you saved it never arrived;
+
+        it was just there.'
+    MyListPage:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/MyListEntry'
+          type: array
+          title: Items
+        arrivals:
+          items:
+            $ref: '#/components/schemas/MyListEntry'
+          type: array
+          title: Arrivals
+          description: Saved titles that arrived in the last 14 days, newest first.
+        counts:
+          $ref: '#/components/schemas/AvailabilityCounts'
+        kind_counts:
+          $ref: '#/components/schemas/KindCounts'
+        requestable:
+          items:
+            $ref: '#/components/schemas/RequestableTitle'
+          type: array
+          title: Requestable
+          description: Saved titles that aren't on the server and can be requested.
+      type: object
+      required:
+      - items
+      - arrivals
+      - counts
+      - kind_counts
+      - requestable
+      title: MyListPage
+      description: 'The whole My list page.
+
+
+        `arrivals` and `requestable` describe the *whole* list rather than the
+
+        current filters, because the rail and the banner they drive are about the
+
+        list as a whole - a banner that said "3 titles aren''t on your server" only
+
+        while a particular chip was selected would be telling a different truth
+
+        per click.'
     PasswordResetRequest:
       properties:
         token:
@@ -1246,6 +1703,43 @@ components:
       - email
       title: PasswordResetTokenRequest
       description: Request a reset token for an email address.
+    RatingRequest:
+      properties:
+        value:
+          type: integer
+          title: Value
+          description: One of -2, -1, 1, 2.
+      type: object
+      required:
+      - value
+      title: RatingRequest
+      description: 'A thumbs rating: Hate -2, Dislike -1, Like 1, Love 2.
+
+
+        There is no 0. "No opinion" is clearing the rating, which is a DELETE -
+
+        which is also what makes "Because you loved" a query over rows that exist
+
+        rather than one that has to exclude a neutral value.'
+    RatingResponse:
+      properties:
+        tmdb_id:
+          type: integer
+          title: Tmdb Id
+        kind:
+          $ref: '#/components/schemas/TitleKind'
+        value:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Value
+      type: object
+      required:
+      - tmdb_id
+      - kind
+      - value
+      title: RatingResponse
+      description: The rating as it now stands, or null once cleared.
     RemoveMediaRequest:
       properties:
         media_type:
@@ -1266,6 +1760,116 @@ components:
       - media_type
       - id
       title: RemoveMediaRequest
+    RequestResponse:
+      properties:
+        id:
+          type: integer
+          title: Id
+        tmdb_id:
+          type: integer
+          title: Tmdb Id
+        kind:
+          $ref: '#/components/schemas/TitleKind'
+        scope:
+          type: string
+          title: Scope
+        status:
+          type: string
+          title: Status
+        availability:
+          $ref: '#/components/schemas/AvailabilityStatus'
+        created_at:
+          type: string
+          format: date-time
+          title: Created At
+      type: object
+      required:
+      - id
+      - tmdb_id
+      - kind
+      - scope
+      - status
+      - availability
+      - created_at
+      title: RequestResponse
+      description: 'What happened to one request.
+
+
+        `availability` is what the card should now show, so the client can redraw
+
+        the badge from the response rather than guessing or refetching the title.'
+    RequestScope:
+      properties:
+        tmdb_id:
+          type: integer
+          title: Tmdb Id
+        kind:
+          $ref: '#/components/schemas/TitleKind'
+        scope:
+          type: string
+          title: Scope
+          description: title, season, or episodes.
+          default: title
+        seasons:
+          items:
+            type: integer
+          type: array
+          title: Seasons
+        episodes:
+          items:
+            prefixItems:
+            - type: integer
+            - type: integer
+            type: array
+            maxItems: 2
+            minItems: 2
+          type: array
+          title: Episodes
+          description: (season, episode number) pairs.
+      type: object
+      required:
+      - tmdb_id
+      - kind
+      title: RequestScope
+      description: 'What a request asks for.
+
+
+        `title` is the whole thing and needs nothing else. `season` takes the
+
+        season numbers. `episodes` takes explicit (season, number) pairs, which is
+
+        the detail page''s "Request missing" button.'
+    RequestableTitle:
+      properties:
+        tmdb_id:
+          type: integer
+          title: Tmdb Id
+        kind:
+          $ref: '#/components/schemas/TitleKind'
+        title:
+          type: string
+          title: Title
+        poster_path:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Poster Path
+      type: object
+      required:
+      - tmdb_id
+      - kind
+      - title
+      title: RequestableTitle
+      description: 'One saved title the server hasn''t got, for the request-all banner.
+
+
+        Carries its poster because the banner stacks three of them, and it has to
+
+        be able to do that whatever the grid below is currently filtered to -
+
+        looking the art up among the visible cards would leave empty tiles the
+
+        moment somebody pressed a chip.'
     RowsPage:
       properties:
         hero:
@@ -1405,13 +2009,13 @@ components:
       description: 'The shared card shape returned by every list endpoint.
 
 
-        `in_my_list` and `my_rating` describe the signed-in user. They are always
+        `in_my_list` and `my_rating` describe the signed-in user rather than the
 
-        false/null until the requests-and-my-list slice fills them in; they are
+        title, and are loaded once per page for every card on it (see
 
-        declared here so that slice adds data rather than reshaping the contract
+        app/services/user_state.py). They default to false/null, which is the
 
-        every list endpoint and the client''s card component already use.'
+        right answer for the few places that have no user to ask about.'
     TitleDetail:
       properties:
         tmdb_id:
@@ -1560,6 +2164,23 @@ components:
         it has its own page, its own Sonarr root folder, and its own dub/sub
 
         filter.'
+    TitleRef:
+      properties:
+        tmdb_id:
+          type: integer
+          title: Tmdb Id
+        kind:
+          $ref: '#/components/schemas/TitleKind'
+      type: object
+      required:
+      - tmdb_id
+      - kind
+      title: TitleRef
+      description: 'The smallest way to name a title: an id plus which namespace it''s
+        in.
+
+
+        A TMDB id alone is ambiguous, so every per-user write takes both.'
     TitleRow:
       properties:
         id:

@@ -5,37 +5,6 @@ export type ClientOptions = {
 };
 
 /**
- * AddMediaRequest
- */
-export type AddMediaRequest = {
-    media_type: MediaType;
-    /**
-     * Term
-     */
-    term: string;
-    /**
-     * External Id
-     */
-    external_id: number;
-    /**
-     * Quality Profile Id
-     */
-    quality_profile_id?: number | null;
-    /**
-     * Root Folder Path
-     */
-    root_folder_path?: string | null;
-    /**
-     * Monitored
-     */
-    monitored?: boolean;
-    /**
-     * Search Now
-     */
-    search_now?: boolean;
-};
-
-/**
  * Availability
  *
  * Where a title stands on the server, as every badge and chip reads it.
@@ -67,6 +36,33 @@ export type Availability = {
 };
 
 /**
+ * AvailabilityCounts
+ *
+ * How many saved titles sit under each availability chip.
+ *
+ * Counted after the type filter and before the availability one, so the
+ * numbers describe what pressing each chip would show you.
+ */
+export type AvailabilityCounts = {
+    /**
+     * All
+     */
+    all: number;
+    /**
+     * On
+     */
+    on: number;
+    /**
+     * Coming
+     */
+    coming: number;
+    /**
+     * Not On Server
+     */
+    not_on_server: number;
+};
+
+/**
  * AvailabilityStatus
  *
  * The one availability vocabulary, shared by every surface in the app.
@@ -81,6 +77,42 @@ export type Availability = {
  * UNAVAILABLE: Not on the server and it can't be requested.
  */
 export type AvailabilityStatus = 'ready' | 'partial' | 'downloading' | 'requested' | 'searching' | 'missing' | 'unavailable';
+
+/**
+ * BatchRequestBody
+ *
+ * Request all, from the My list banner.
+ */
+export type BatchRequestBody = {
+    /**
+     * Titles
+     */
+    titles: Array<TitleRef>;
+};
+
+/**
+ * BatchRequestResponse
+ *
+ * What happened to a Request all.
+ *
+ * `skipped` is how many the daily quota didn't stretch to and `failed` how
+ * many couldn't be requested at all, so the toast can say what actually
+ * happened instead of claiming the whole list went through.
+ */
+export type BatchRequestResponse = {
+    /**
+     * Requested
+     */
+    requested: Array<RequestResponse>;
+    /**
+     * Skipped
+     */
+    skipped: number;
+    /**
+     * Failed
+     */
+    failed: number;
+};
 
 /**
  * BrowseAudio
@@ -387,6 +419,47 @@ export type HeroSlide = {
 };
 
 /**
+ * KindCounts
+ *
+ * How many saved titles of each kind, for the type select's labels.
+ */
+export type KindCounts = {
+    /**
+     * Movie
+     */
+    movie: number;
+    /**
+     * Show
+     */
+    show: number;
+    /**
+     * Anime
+     */
+    anime: number;
+};
+
+/**
+ * ListItemResponse
+ *
+ * The saved title as it now stands, so the card can redraw from it.
+ */
+export type ListItemResponse = {
+    /**
+     * Tmdb Id
+     */
+    tmdb_id: number;
+    kind: TitleKind;
+    /**
+     * In My List
+     */
+    in_my_list: boolean;
+    /**
+     * Added At
+     */
+    added_at?: string | null;
+};
+
+/**
  * LoginRequest
  */
 export type LoginRequest = {
@@ -535,6 +608,101 @@ export type MessageResponse = {
 };
 
 /**
+ * MyListEntry
+ *
+ * One saved title.
+ *
+ * ``arrived_at`` is only set when the title became watchable *after* it was
+ * saved - that being the thing worth telling somebody ("Arrived yesterday").
+ * A title that was already on the server when you saved it never arrived;
+ * it was just there.
+ */
+export type MyListEntry = {
+    /**
+     * Tmdb Id
+     */
+    tmdb_id: number;
+    kind: TitleKind;
+    /**
+     * Title
+     */
+    title: string;
+    /**
+     * Year
+     */
+    year?: number | null;
+    /**
+     * Poster Path
+     */
+    poster_path?: string | null;
+    /**
+     * Backdrop Path
+     */
+    backdrop_path?: string | null;
+    /**
+     * Genres
+     */
+    genres: Array<string>;
+    /**
+     * Rating
+     *
+     * TMDB vote average, 0-10.
+     */
+    rating?: number | null;
+    availability: Availability;
+    /**
+     * In My List
+     */
+    in_my_list?: boolean;
+    /**
+     * My Rating
+     */
+    my_rating?: number | null;
+    /**
+     * Added At
+     */
+    added_at: string;
+    /**
+     * Arrived At
+     *
+     * When the title arrived, if that happened after it was saved.
+     */
+    arrived_at?: string | null;
+};
+
+/**
+ * MyListPage
+ *
+ * The whole My list page.
+ *
+ * `arrivals` and `requestable` describe the *whole* list rather than the
+ * current filters, because the rail and the banner they drive are about the
+ * list as a whole - a banner that said "3 titles aren't on your server" only
+ * while a particular chip was selected would be telling a different truth
+ * per click.
+ */
+export type MyListPage = {
+    /**
+     * Items
+     */
+    items: Array<MyListEntry>;
+    /**
+     * Arrivals
+     *
+     * Saved titles that arrived in the last 14 days, newest first.
+     */
+    arrivals: Array<MyListEntry>;
+    counts: AvailabilityCounts;
+    kind_counts: KindCounts;
+    /**
+     * Requestable
+     *
+     * Saved titles that aren't on the server and can be requested.
+     */
+    requestable: Array<RequestableTitle>;
+};
+
+/**
  * PasswordResetRequest
  *
  * Redeem a reset token and set a new password.
@@ -563,6 +731,41 @@ export type PasswordResetTokenRequest = {
 };
 
 /**
+ * RatingRequest
+ *
+ * A thumbs rating: Hate -2, Dislike -1, Like 1, Love 2.
+ *
+ * There is no 0. "No opinion" is clearing the rating, which is a DELETE -
+ * which is also what makes "Because you loved" a query over rows that exist
+ * rather than one that has to exclude a neutral value.
+ */
+export type RatingRequest = {
+    /**
+     * Value
+     *
+     * One of -2, -1, 1, 2.
+     */
+    value: number;
+};
+
+/**
+ * RatingResponse
+ *
+ * The rating as it now stands, or null once cleared.
+ */
+export type RatingResponse = {
+    /**
+     * Tmdb Id
+     */
+    tmdb_id: number;
+    kind: TitleKind;
+    /**
+     * Value
+     */
+    value: number | null;
+};
+
+/**
  * RemoveMediaRequest
  */
 export type RemoveMediaRequest = {
@@ -579,6 +782,101 @@ export type RemoveMediaRequest = {
      * Add Exclusion
      */
     add_exclusion?: boolean;
+};
+
+/**
+ * RequestResponse
+ *
+ * What happened to one request.
+ *
+ * `availability` is what the card should now show, so the client can redraw
+ * the badge from the response rather than guessing or refetching the title.
+ */
+export type RequestResponse = {
+    /**
+     * Id
+     */
+    id: number;
+    /**
+     * Tmdb Id
+     */
+    tmdb_id: number;
+    kind: TitleKind;
+    /**
+     * Scope
+     */
+    scope: string;
+    /**
+     * Status
+     */
+    status: string;
+    availability: AvailabilityStatus;
+    /**
+     * Created At
+     */
+    created_at: string;
+};
+
+/**
+ * RequestScope
+ *
+ * What a request asks for.
+ *
+ * `title` is the whole thing and needs nothing else. `season` takes the
+ * season numbers. `episodes` takes explicit (season, number) pairs, which is
+ * the detail page's "Request missing" button.
+ */
+export type RequestScope = {
+    /**
+     * Tmdb Id
+     */
+    tmdb_id: number;
+    kind: TitleKind;
+    /**
+     * Scope
+     *
+     * title, season, or episodes.
+     */
+    scope?: string;
+    /**
+     * Seasons
+     */
+    seasons?: Array<number>;
+    /**
+     * Episodes
+     *
+     * (season, episode number) pairs.
+     */
+    episodes?: Array<[
+        number,
+        number
+    ]>;
+};
+
+/**
+ * RequestableTitle
+ *
+ * One saved title the server hasn't got, for the request-all banner.
+ *
+ * Carries its poster because the banner stacks three of them, and it has to
+ * be able to do that whatever the grid below is currently filtered to -
+ * looking the art up among the visible cards would leave empty tiles the
+ * moment somebody pressed a chip.
+ */
+export type RequestableTitle = {
+    /**
+     * Tmdb Id
+     */
+    tmdb_id: number;
+    kind: TitleKind;
+    /**
+     * Title
+     */
+    title: string;
+    /**
+     * Poster Path
+     */
+    poster_path?: string | null;
 };
 
 /**
@@ -662,10 +960,10 @@ export type SeasonSummary = {
  *
  * The shared card shape returned by every list endpoint.
  *
- * `in_my_list` and `my_rating` describe the signed-in user. They are always
- * false/null until the requests-and-my-list slice fills them in; they are
- * declared here so that slice adds data rather than reshaping the contract
- * every list endpoint and the client's card component already use.
+ * `in_my_list` and `my_rating` describe the signed-in user rather than the
+ * title, and are loaded once per page for every card on it (see
+ * app/services/user_state.py). They default to false/null, which is the
+ * right answer for the few places that have no user to ask about.
  */
 export type TitleCard = {
     /**
@@ -825,6 +1123,21 @@ export type TitleDetail = {
  * filter.
  */
 export type TitleKind = 'movie' | 'show' | 'anime';
+
+/**
+ * TitleRef
+ *
+ * The smallest way to name a title: an id plus which namespace it's in.
+ *
+ * A TMDB id alone is ambiguous, so every per-user write takes both.
+ */
+export type TitleRef = {
+    /**
+     * Tmdb Id
+     */
+    tmdb_id: number;
+    kind: TitleKind;
+};
 
 /**
  * TitleRow
@@ -1214,6 +1527,186 @@ export type HealthCheckApiHealthGetResponses = {
     200: unknown;
 };
 
+export type GetMyListApiMeListGetData = {
+    body?: never;
+    path?: never;
+    query?: {
+        availability?: BrowseAvailability;
+        /**
+         * Kind
+         *
+         * Narrow to one kind. Omit for all.
+         */
+        kind?: TitleKind | null;
+        sort?: BrowseSort;
+    };
+    url: '/api/me/list';
+};
+
+export type GetMyListApiMeListGetErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type GetMyListApiMeListGetError = GetMyListApiMeListGetErrors[keyof GetMyListApiMeListGetErrors];
+
+export type GetMyListApiMeListGetResponses = {
+    /**
+     * Successful Response
+     */
+    200: MyListPage;
+};
+
+export type GetMyListApiMeListGetResponse = GetMyListApiMeListGetResponses[keyof GetMyListApiMeListGetResponses];
+
+export type RemoveFromMyListApiMeListTmdbIdDeleteData = {
+    body?: never;
+    path: {
+        /**
+         * Tmdb Id
+         */
+        tmdb_id: number;
+    };
+    query: {
+        /**
+         * Which TMDB namespace the id belongs to. Required: TMDB numbers movies and TV separately, so an id alone is ambiguous.
+         */
+        kind: TitleKind;
+    };
+    url: '/api/me/list/{tmdb_id}';
+};
+
+export type RemoveFromMyListApiMeListTmdbIdDeleteErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type RemoveFromMyListApiMeListTmdbIdDeleteError = RemoveFromMyListApiMeListTmdbIdDeleteErrors[keyof RemoveFromMyListApiMeListTmdbIdDeleteErrors];
+
+export type RemoveFromMyListApiMeListTmdbIdDeleteResponses = {
+    /**
+     * Successful Response
+     */
+    200: ListItemResponse;
+};
+
+export type RemoveFromMyListApiMeListTmdbIdDeleteResponse = RemoveFromMyListApiMeListTmdbIdDeleteResponses[keyof RemoveFromMyListApiMeListTmdbIdDeleteResponses];
+
+export type AddToMyListApiMeListTmdbIdPutData = {
+    body?: never;
+    path: {
+        /**
+         * Tmdb Id
+         */
+        tmdb_id: number;
+    };
+    query: {
+        /**
+         * Which TMDB namespace the id belongs to. Required: TMDB numbers movies and TV separately, so an id alone is ambiguous.
+         */
+        kind: TitleKind;
+        /**
+         * Added At
+         *
+         * The original save date, for Undo. Omitted, the title is saved now.
+         */
+        added_at?: string | null;
+    };
+    url: '/api/me/list/{tmdb_id}';
+};
+
+export type AddToMyListApiMeListTmdbIdPutErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type AddToMyListApiMeListTmdbIdPutError = AddToMyListApiMeListTmdbIdPutErrors[keyof AddToMyListApiMeListTmdbIdPutErrors];
+
+export type AddToMyListApiMeListTmdbIdPutResponses = {
+    /**
+     * Successful Response
+     */
+    200: ListItemResponse;
+};
+
+export type AddToMyListApiMeListTmdbIdPutResponse = AddToMyListApiMeListTmdbIdPutResponses[keyof AddToMyListApiMeListTmdbIdPutResponses];
+
+export type ClearRatingApiMeRatingsTmdbIdDeleteData = {
+    body?: never;
+    path: {
+        /**
+         * Tmdb Id
+         */
+        tmdb_id: number;
+    };
+    query: {
+        /**
+         * Which TMDB namespace the id belongs to. Required: TMDB numbers movies and TV separately, so an id alone is ambiguous.
+         */
+        kind: TitleKind;
+    };
+    url: '/api/me/ratings/{tmdb_id}';
+};
+
+export type ClearRatingApiMeRatingsTmdbIdDeleteErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type ClearRatingApiMeRatingsTmdbIdDeleteError = ClearRatingApiMeRatingsTmdbIdDeleteErrors[keyof ClearRatingApiMeRatingsTmdbIdDeleteErrors];
+
+export type ClearRatingApiMeRatingsTmdbIdDeleteResponses = {
+    /**
+     * Successful Response
+     */
+    200: RatingResponse;
+};
+
+export type ClearRatingApiMeRatingsTmdbIdDeleteResponse = ClearRatingApiMeRatingsTmdbIdDeleteResponses[keyof ClearRatingApiMeRatingsTmdbIdDeleteResponses];
+
+export type RateTitleApiMeRatingsTmdbIdPutData = {
+    body: RatingRequest;
+    path: {
+        /**
+         * Tmdb Id
+         */
+        tmdb_id: number;
+    };
+    query: {
+        /**
+         * Which TMDB namespace the id belongs to. Required: TMDB numbers movies and TV separately, so an id alone is ambiguous.
+         */
+        kind: TitleKind;
+    };
+    url: '/api/me/ratings/{tmdb_id}';
+};
+
+export type RateTitleApiMeRatingsTmdbIdPutErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type RateTitleApiMeRatingsTmdbIdPutError = RateTitleApiMeRatingsTmdbIdPutErrors[keyof RateTitleApiMeRatingsTmdbIdPutErrors];
+
+export type RateTitleApiMeRatingsTmdbIdPutResponses = {
+    /**
+     * Successful Response
+     */
+    200: RatingResponse;
+};
+
+export type RateTitleApiMeRatingsTmdbIdPutResponse = RateTitleApiMeRatingsTmdbIdPutResponses[keyof RateTitleApiMeRatingsTmdbIdPutResponses];
+
 export type SearchMediaApiMediaSearchGetData = {
     body?: never;
     path?: never;
@@ -1295,31 +1788,6 @@ export type GetLibraryItemApiMediaLibraryMediaTypeIdGetResponses = {
 
 export type GetLibraryItemApiMediaLibraryMediaTypeIdGetResponse = GetLibraryItemApiMediaLibraryMediaTypeIdGetResponses[keyof GetLibraryItemApiMediaLibraryMediaTypeIdGetResponses];
 
-export type AddMediaApiMediaAddPostData = {
-    body: AddMediaRequest;
-    path?: never;
-    query?: never;
-    url: '/api/media/add';
-};
-
-export type AddMediaApiMediaAddPostErrors = {
-    /**
-     * Validation Error
-     */
-    422: HttpValidationError;
-};
-
-export type AddMediaApiMediaAddPostError = AddMediaApiMediaAddPostErrors[keyof AddMediaApiMediaAddPostErrors];
-
-export type AddMediaApiMediaAddPostResponses = {
-    /**
-     * Successful Response
-     */
-    200: MediaResultResponse;
-};
-
-export type AddMediaApiMediaAddPostResponse = AddMediaApiMediaAddPostResponses[keyof AddMediaApiMediaAddPostResponses];
-
 export type RemoveMediaApiMediaRemovePostData = {
     body: RemoveMediaRequest;
     path?: never;
@@ -1342,6 +1810,56 @@ export type RemoveMediaApiMediaRemovePostResponses = {
      */
     200: unknown;
 };
+
+export type CreateRequestApiRequestsPostData = {
+    body: RequestScope;
+    path?: never;
+    query?: never;
+    url: '/api/requests';
+};
+
+export type CreateRequestApiRequestsPostErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type CreateRequestApiRequestsPostError = CreateRequestApiRequestsPostErrors[keyof CreateRequestApiRequestsPostErrors];
+
+export type CreateRequestApiRequestsPostResponses = {
+    /**
+     * Successful Response
+     */
+    200: RequestResponse;
+};
+
+export type CreateRequestApiRequestsPostResponse = CreateRequestApiRequestsPostResponses[keyof CreateRequestApiRequestsPostResponses];
+
+export type CreateRequestsApiRequestsBatchPostData = {
+    body: BatchRequestBody;
+    path?: never;
+    query?: never;
+    url: '/api/requests/batch';
+};
+
+export type CreateRequestsApiRequestsBatchPostErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type CreateRequestsApiRequestsBatchPostError = CreateRequestsApiRequestsBatchPostErrors[keyof CreateRequestsApiRequestsBatchPostErrors];
+
+export type CreateRequestsApiRequestsBatchPostResponses = {
+    /**
+     * Successful Response
+     */
+    200: BatchRequestResponse;
+};
+
+export type CreateRequestsApiRequestsBatchPostResponse = CreateRequestsApiRequestsBatchPostResponses[keyof CreateRequestsApiRequestsBatchPostResponses];
 
 export type GetTitleApiTitlesTmdbIdGetData = {
     body?: never;

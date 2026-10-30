@@ -64,16 +64,6 @@ class MediaResultResponse(BaseModel):
     download_status: DownloadStatusResponse | None
 
 
-class AddMediaRequest(BaseModel):
-    media_type: MediaType
-    term: str
-    external_id: int
-    quality_profile_id: int | None = None
-    root_folder_path: str | None = None
-    monitored: bool = True
-    search_now: bool = True
-
-
 class RemoveMediaRequest(BaseModel):
     media_type: MediaType
     id: int

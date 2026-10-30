@@ -9,6 +9,10 @@ environment / .env file. Set these in your .env (see .env.example) to point
 at your Radarr instance, then use RadarrClient to look up movies and add them
 to the library (which triggers Radarr to start downloading them).
 
+Grotto's own requests go through the by-id calls rather than the text search:
+``lookup_by_tmdb_id`` / ``add_movie_by_tmdb_id`` are exact, where matching a
+name can add the wrong film with nobody there to correct it.
+
 Example:
     from app.services.radarr import RadarrClient
 
@@ -18,6 +22,9 @@ Example:
         print(movie.tmdb_id, movie.title, movie.year)
 
     client.add_movie(results[0])
+
+    # Or, without a search, which is what a request does:
+    client.add_movie_by_tmdb_id(603)
 
 Run this file directly for an interactive search-and-download prompt:
     python -m app.services.radarr
@@ -150,6 +157,29 @@ class RadarrClient:
         data = self._request("GET", "/movie/lookup", params={"term": term})
         return [self._to_search_result(item) for item in data]
 
+    def lookup_by_tmdb_id(self, tmdb_id: int) -> MovieSearchResult | None:
+        """
+        Resolve a movie by its TMDB id, for adding it without a text search.
+
+        Radarr has a dedicated endpoint for this, and it's the one requests
+        use: Grotto already knows the TMDB id of everything it shows, and a
+        name match can pick the wrong film when two share a title.
+
+        Args:
+            tmdb_id: The TMDB movie id.
+
+        Returns:
+            The match, or None if Radarr doesn't recognise the id.
+        """
+        data = self._request("GET", "/movie/lookup/tmdb", params={"tmdbId": tmdb_id})
+        # Radarr answers with a bare object, but has returned a single-element
+        # list in the past, so accept both rather than depending on which.
+        if isinstance(data, list):
+            data = data[0] if data else None
+        if not data or not data.get("tmdbId"):
+            return None
+        return self._to_search_result(data)
+
     def get_library_movies(self) -> list[MovieResult]:
         """Return all movies currently in the Radarr library, with their current download status."""
         data = self._request("GET", "/movie")
@@ -267,6 +297,51 @@ class RadarrClient:
 
         data = self._request("POST", "/movie", json=payload)
         return self._to_movie_result(data, None)
+
+    def add_movie_by_tmdb_id(
+        self,
+        tmdb_id: int,
+        quality_profile_id: int | None = None,
+        root_folder_path: str | None = None,
+        monitored: bool = True,
+        minimum_availability: str = "released",
+        search_now: bool = True,
+    ) -> MovieResult:
+        """
+        Add a movie to the library by its TMDB id alone.
+
+        What a request needs, as opposed to add_movie(): no search term and no
+        result to pick from. A movie already in the library is returned as it
+        stands rather than raising, because two people requesting the same film
+        is a normal thing to happen and the second one shouldn't see an error.
+
+        Args:
+            tmdb_id: The TMDB movie id to add.
+            quality_profile_id: Defaults to Radarr's first profile.
+            root_folder_path: Defaults to Radarr's first root folder.
+            monitored: Whether Radarr should monitor the movie.
+            minimum_availability: How soon Radarr may grab it.
+            search_now: Whether to search indexers immediately.
+
+        Raises:
+            RadarrError: If Radarr doesn't recognise the id, or rejects the add.
+        """
+        existing = self.find_in_library_by_tmdb_id(tmdb_id)
+        if existing is not None:
+            return existing
+
+        match = self.lookup_by_tmdb_id(tmdb_id)
+        if match is None:
+            raise RadarrError(f"Radarr has no movie with tmdbId {tmdb_id}")
+
+        return self.add_movie(
+            match,
+            quality_profile_id=quality_profile_id,
+            root_folder_path=root_folder_path,
+            monitored=monitored,
+            minimum_availability=minimum_availability,
+            search_now=search_now,
+        )
 
     # ------------------------------------------------------------------
     # Removing

@@ -9,6 +9,7 @@ import DetailFacts from '@/components/detail/DetailFacts'
 import EpisodeList from '@/components/detail/EpisodeList'
 import TrailerEmbed from '@/components/detail/TrailerEmbed'
 import PosterCard from '@/components/PosterCard'
+import { useTitleState } from '@/context/TitleStateContext'
 import { formatRuntime, formatScore, tmdbImage } from '@/lib/tmdb'
 
 /**
@@ -115,6 +116,10 @@ export default function TitleDetail() {
   const isSeries = Boolean(
     title && (title.seasons.length > 0 || title.availability.episodes_total !== null),
   )
+  // Requesting the title from this page changes its badge and its
+  // availability line without a refetch, so both read the shared store.
+  const { resolve } = useTitleState()
+  const status = title ? resolve(title).status : 'missing'
 
   return (
     <div
@@ -168,7 +173,10 @@ export default function TitleDetail() {
               <div className="absolute inset-0 bg-linear-to-t from-surface via-surface/72 to-transparent" />
 
               <div className="relative z-2 w-full px-9 pb-7 max-nav:px-4 max-nav:pb-4">
-                <AvailabilityLine availability={title.availability} isSeries={isSeries} />
+                <AvailabilityLine
+                  availability={{ ...title.availability, status }}
+                  isSeries={isSeries}
+                />
                 <h2
                   id="detail-title"
                   className="mb-4 font-display text-[clamp(30px,4.4vw,50px)] font-bold leading-none tracking-[-0.01em]"
@@ -191,7 +199,7 @@ export default function TitleDetail() {
                     {title.overview}
                   </p>
                 )}
-                {title.availability.status === 'missing' && (
+                {status === 'missing' && (
                   <p className="mt-3.5 border-l-2 border-accent pl-2.5 text-[13px] text-muted">
                     {isSeries
                       ? 'Requesting adds every season to your server and grabs new episodes as they air.'
@@ -202,9 +210,7 @@ export default function TitleDetail() {
               <DetailFacts title={title} />
             </div>
 
-            {title.seasons.length > 0 && (
-              <EpisodeList tmdbId={title.tmdb_id} kind={title.kind} seasons={title.seasons} />
-            )}
+            {title.seasons.length > 0 && <EpisodeList title={title} />}
 
             {title.similar.length > 0 && (
               <section aria-labelledby="similar-heading" className="px-9 pb-7 pt-1.5 max-nav:px-4">

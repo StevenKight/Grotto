@@ -1,40 +1,44 @@
-import { Clock, Download, Film, Play, Plus, ThumbsUp } from 'lucide-react'
+import { useEffect, useRef, useState } from 'react'
+import { Check, Clock, Download, Film, Play, Plus, ThumbsUp } from 'lucide-react'
 import type { TitleDetail } from '@/api'
+import Thumbs from '@/components/Thumbs'
 import { useToast } from '@/context/ToastContext'
+import { RATINGS, useTitleState } from '@/context/TitleStateContext'
 import { isPlayable } from '@/lib/availability'
 import { cn } from '@/lib/utils'
 
 /**
  * The row of buttons under the title.
  *
- * Every one of these is inert for now: playback is the streaming slice,
- * requests and ratings are the requests slice. They render anyway, in the
- * states the design gives them, because the point of the detail page is that
- * it tells you what you *could* do with a title — and because a page that
- * grows buttons later looks unfinished now.
- *
- * Inert means a toast, not a dead click: a button that visibly does nothing
- * reads as broken.
+ * Request, the list toggle, and the rating all work; playback is the streaming
+ * slice and still toasts rather than dying quietly. Which primary button
+ * appears is the title's availability: there is nothing to press while
+ * something is downloading, so that state is a label rather than a button.
  */
-
-const COMING_SOON = 'Coming soon.'
 
 function CircleButton({
   label,
   onClick,
+  active,
   children,
+  ...rest
 }: {
   label: string
   onClick: () => void
+  active?: boolean
   children: React.ReactNode
-}) {
+} & React.ComponentPropsWithoutRef<'button'>) {
   return (
     <button
       type="button"
       onClick={onClick}
       aria-label={label}
       title={label}
-      className="grid size-11.5 place-items-center rounded-full border border-white/25 text-fg transition-colors hover:border-white/60 hover:bg-white/8"
+      className={cn(
+        'grid size-11.5 place-items-center rounded-full border text-fg transition-colors hover:border-white/60 hover:bg-white/8',
+        active ? 'border-fg bg-white/10' : 'border-white/25',
+      )}
+      {...rest}
     >
       {children}
     </button>
@@ -51,26 +55,26 @@ export default function DetailActions({
   hasTrailer: boolean
 }) {
   const { showToast } = useToast()
-  const soon = () => showToast(COMING_SOON)
+  const { resolve, toggleList, request } = useTitleState()
+  const state = resolve(title)
 
-  const playable = isPlayable(title.availability)
-  const status = title.availability.status
+  const playable = isPlayable({ ...title.availability, status: state.status })
 
   return (
     <div className="flex flex-wrap items-center gap-2.5">
       {playable ? (
         <button
           type="button"
-          onClick={soon}
+          onClick={() => showToast('Coming soon.')}
           className="inline-flex h-11.5 items-center gap-2 rounded-card bg-fg px-6 font-semibold text-bg transition-colors hover:bg-white/85"
         >
           <Play className="size-5 fill-current" aria-hidden="true" />
           Play
         </button>
-      ) : status === 'missing' ? (
+      ) : state.status === 'missing' ? (
         <button
           type="button"
-          onClick={soon}
+          onClick={() => request({ ...title, status: state.status })}
           className="inline-flex h-11.5 items-center gap-2 rounded-card bg-fg px-6 font-semibold text-bg transition-colors hover:bg-white/85"
         >
           <Download className="size-5" aria-hidden="true" />
@@ -79,39 +83,141 @@ export default function DetailActions({
       ) : (
         // Downloading, requested, searching, unavailable: there is nothing
         // to press, so this is a label rather than a button.
-        <span
-          className={cn(
-            'inline-flex h-11.5 items-center gap-2 rounded-card bg-white/12 px-6 font-semibold text-fg-2',
-          )}
-        >
-          {status === 'downloading' && (
+        <span className="inline-flex h-11.5 items-center gap-2 rounded-card bg-white/12 px-6 font-semibold text-fg-2">
+          {state.status === 'downloading' && (
             <>
               <Download className="size-5" aria-hidden="true" />
               Downloading {title.availability.progress_pct ?? 0}%
             </>
           )}
-          {(status === 'requested' || status === 'searching') && (
+          {(state.status === 'requested' || state.status === 'searching') && (
             <>
               <Clock className="size-5" aria-hidden="true" />
               Requested
             </>
           )}
-          {status === 'unavailable' && 'Unavailable'}
+          {state.status === 'unavailable' && 'Unavailable'}
         </span>
       )}
 
-      <CircleButton label="Add to my list" onClick={soon}>
-        <Plus className="size-5" aria-hidden="true" />
+      <CircleButton
+        label={state.in_my_list ? 'Remove from my list' : 'Add to my list'}
+        active={state.in_my_list}
+        onClick={() => toggleList({ ...title, in_my_list: state.in_my_list })}
+      >
+        {state.in_my_list ? (
+          <Check className="size-5" aria-hidden="true" />
+        ) : (
+          <Plus className="size-5" aria-hidden="true" />
+        )}
       </CircleButton>
 
-      <CircleButton label={`Rate ${title.title}`} onClick={soon}>
-        <ThumbsUp className="size-5" aria-hidden="true" />
-      </CircleButton>
+      <RateControl title={title} value={state.my_rating} />
 
       {hasTrailer && (
         <CircleButton label="Watch trailer" onClick={onPlayTrailer}>
           <Film className="size-5" aria-hidden="true" />
         </CircleButton>
+      )}
+    </div>
+  )
+}
+
+/**
+ * The thumbs control: one button that opens the four levels.
+ *
+ * Collapsed rather than four buttons in a row, because rating is the rarest
+ * thing on this row and four of them would crowd out Play. The trigger shows
+ * the current rating, so the row still says what you thought without being
+ * opened.
+ *
+ * Pressing the level you already chose clears it, which is how the control
+ * says "actually, no opinion" without needing a fifth button.
+ */
+function RateControl({
+  title,
+  value,
+}: {
+  title: TitleDetail
+  value: number | null
+}) {
+  const { rate } = useTitleState()
+  const [open, setOpen] = useState(false)
+  const wrapRef = useRef<HTMLDivElement>(null)
+
+  // Close on an outside click or Escape. Escape is stopped from bubbling so
+  // it closes the popover rather than the whole detail page behind it.
+  useEffect(() => {
+    if (!open) return
+
+    const onPointerDown = (event: MouseEvent) => {
+      if (!wrapRef.current?.contains(event.target as Node)) setOpen(false)
+    }
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      event.stopPropagation()
+      setOpen(false)
+    }
+
+    document.addEventListener('mousedown', onPointerDown)
+    document.addEventListener('keydown', onKeyDown, true)
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown)
+      document.removeEventListener('keydown', onKeyDown, true)
+    }
+  }, [open])
+
+  const current = RATINGS.find((rating) => rating.value === value)
+  const label = current ? `Your rating: ${current.label}` : 'Rate'
+
+  return (
+    <div className="relative" ref={wrapRef}>
+      <CircleButton
+        label={label}
+        active={Boolean(current)}
+        aria-haspopup="true"
+        aria-expanded={open}
+        onClick={() => setOpen((isOpen) => !isOpen)}
+      >
+        {current ? (
+          <Thumbs
+            count={current.thumbs}
+            down={current.down}
+            className="size-5 text-accent"
+          />
+        ) : (
+          <ThumbsUp className="size-5" aria-hidden="true" />
+        )}
+      </CircleButton>
+
+      {open && (
+        <div
+          role="group"
+          aria-label={`Rate ${title.title}`}
+          className="absolute bottom-[calc(100%+8px)] left-1/2 z-10 flex -translate-x-1/2 gap-1 rounded-full border border-line bg-surface p-1.5 shadow-[0_14px_34px_rgba(0,0,0,0.67)]"
+        >
+          {RATINGS.map((rating) => (
+            <button
+              key={rating.value}
+              type="button"
+              aria-pressed={value === rating.value}
+              title={rating.label}
+              onClick={() => {
+                rate({ ...title, my_rating: value }, rating.value)
+                setOpen(false)
+              }}
+              className={cn(
+                'grid size-10 place-items-center rounded-full transition-colors',
+                value === rating.value
+                  ? 'bg-accent text-on-accent'
+                  : 'text-fg-2 hover:bg-white/10 hover:text-fg',
+              )}
+            >
+              <Thumbs count={rating.thumbs} down={rating.down} />
+              <span className="sr-only">{rating.label}</span>
+            </button>
+          ))}
+        </div>
       )}
     </div>
   )

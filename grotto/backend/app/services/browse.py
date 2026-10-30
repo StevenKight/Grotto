@@ -39,6 +39,7 @@ from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Any
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
@@ -61,6 +62,7 @@ from app.schemas.browse import (
 from app.schemas.titles import TitleCard, TitleKind
 from app.services.availability import AvailabilityStatus
 from app.services.library import LibraryEntry, LibrarySnapshot, ServerLibrary
+from app.services.requests import RequestService
 from app.services.titles import TitleService
 from app.services.tmdb import (
     ANIMATION_GENRE_ID,
@@ -73,6 +75,7 @@ from app.services.tmdb import (
     is_anime,
     list_entry_namespace,
 )
+from app.services.user_state import RatingService, UserTitleState
 
 # How many cards a rail holds. More than fits on screen, so there is always
 # something to scroll to, and few enough that a row isn't a page of its own.
@@ -159,9 +162,11 @@ class _Resolved:
     title: Title
     availability: TitleAvailability
 
-    @property
-    def card(self) -> TitleCard:
-        return TitleCard(**TitleService.card_fields(self.title, self.availability))
+    def card(self, state: UserTitleState) -> TitleCard:
+        """This title as a card, told who is looking at it."""
+        return TitleCard(
+            **TitleService.card_fields(self.title, self.availability, state)
+        )
 
 
 class BrowseService:
@@ -203,24 +208,30 @@ class BrowseService:
     # Home
     # ------------------------------------------------------------------
 
-    async def home(self, db: AsyncSession) -> RowsPage:
+    async def home(self, db: AsyncSession, user_id: int | None = None) -> RowsPage:
         """
         Home: a hero over Continue watching, Your requests, Trending,
         Because you loved, and New on Grotto.
 
-        The first, second, and fourth rows come back empty - they need watch
-        progress and ratings, which later slices add - and the client hides
-        any row with nothing in it. They are returned anyway so that those
-        slices add data without changing this shape.
+        Continue watching is still empty - it needs watch progress, which the
+        streaming slice adds - and the client hides any row with nothing in
+        it. It is returned anyway so that slice adds data without changing
+        this shape.
         """
+        state = await self.titles.user_state(db, user_id)
         library = await self.library.snapshot()
         on_server = await self._resolve(db, _by_added(_on_server(library.entries)))
-        trending = await self._trending_cards(db, "all", library)
+        trending = await self._trending_cards(db, "all", library, state=state)
+        requested = await self._requested_cards(db, user_id, state)
+        loved_title, loved = await self._loved_cards(db, user_id, library, state)
 
         rows = [
             TitleRow(id="continue", title="Continue watching", items=[]),
             TitleRow(
-                id="requests", title="Your requests", link_label="Manage", items=[]
+                id="requests",
+                title="Your requests",
+                link_label="Manage",
+                items=requested,
             ),
             TitleRow(
                 id="trending",
@@ -228,24 +239,109 @@ class BrowseService:
                 subtitle="From TMDB",
                 items=trending[:ROW_LIMIT],
             ),
-            TitleRow(id="loved", title="Because you loved", items=[]),
+            TitleRow(
+                id="loved",
+                title=(
+                    f"Because you loved {loved_title}"
+                    if loved_title
+                    else "Because you loved"
+                ),
+                items=loved,
+            ),
             TitleRow(
                 id="new",
                 title="New on Grotto",
                 availability=BrowseAvailability.ON_SERVER,
-                items=[r.card for r in on_server[:ROW_LIMIT]],
+                items=[r.card(state) for r in on_server[:ROW_LIMIT]],
             ),
         ]
 
-        hero = await self._home_hero(db, on_server, trending)
+        hero = await self._home_hero(db, on_server, trending, state)
         await db.commit()
         return RowsPage(hero=hero, rows=rows)
+
+    async def _requested_cards(
+        self, db: AsyncSession, user_id: int | None, state: UserTitleState
+    ) -> list[TitleCard]:
+        """
+        What this user has asked for and not yet got, newest first.
+
+        Only their own: unlike availability, which is a fact about the server,
+        "Your requests" is the row you check to see whether the thing *you*
+        asked for is on its way.
+        """
+        if user_id is None:
+            return []
+
+        requests = await RequestService.open_for_user(db, user_id)
+        if not requests:
+            return []
+
+        # Several requests can name the same title - a season, then another
+        # season - and it should still be one card.
+        title_ids: list[int] = []
+        for request in requests:
+            if request.title_id not in title_ids:
+                title_ids.append(request.title_id)
+
+        titles = {
+            title.id: title
+            for title in await db.scalars(
+                select(Title).where(Title.id.in_(title_ids[:ROW_LIMIT]))
+            )
+        }
+        rows = await self.titles.stored_availability(db, list(titles))
+
+        cards: list[TitleCard] = []
+        for title_id in title_ids[:ROW_LIMIT]:
+            title, row = titles.get(title_id), rows.get(title_id)
+            if title is not None and row is not None:
+                cards.append(TitleCard(**TitleService.card_fields(title, row, state)))
+        return cards
+
+    async def _loved_cards(
+        self,
+        db: AsyncSession,
+        user_id: int | None,
+        library: LibrarySnapshot,
+        state: UserTitleState,
+    ) -> tuple[str | None, list[TitleCard]]:
+        """
+        "Because you loved X": TMDB's recommendations for the title this user
+        rated most highly.
+
+        Returns the title's name for the heading alongside the cards, because
+        a row called "Because you loved" with no X is a row that shouldn't be
+        on the page - and the client drops it when the items are empty.
+        """
+        if user_id is None:
+            return None, []
+
+        loved = await RatingService.top_loved(db, user_id)
+        if loved is None:
+            return None, []
+
+        try:
+            if loved.tmdb_namespace == NAMESPACE_MOVIE:
+                payload = await self.tmdb.get_movie(loved.tmdb_id)
+            else:
+                payload = await self.tmdb.get_show(loved.tmdb_id)
+        except TmdbError:
+            # One row short is better than a failed Home.
+            return None, []
+
+        entries = (payload.get("recommendations") or {}).get("results") or []
+        cards = await self._cards_for_entries(
+            db, entries[:ROW_LIMIT], library, state=state
+        )
+        return loved.title, cards
 
     async def _home_hero(
         self,
         db: AsyncSession,
         on_server: list[_Resolved],
         trending: list[TitleCard],
+        state: UserTitleState,
     ) -> list[HeroSlide]:
         """
         Three slides: something that just landed, the best thing here, and
@@ -262,7 +358,7 @@ class BrowseService:
         if newest is not None:
             used.add(newest.title.id)
             slides.append(
-                await self._slide(db, newest, "Just added", HeroKicker.CHECK)
+                await self._slide(db, newest, "Just added", HeroKicker.CHECK, state)
             )
 
         top_rated = max(
@@ -274,7 +370,7 @@ class BrowseService:
             used.add(top_rated.title.id)
             slides.append(
                 await self._slide(
-                    db, top_rated, "Top rated on your server", HeroKicker.SPARKLE
+                    db, top_rated, "Top rated on your server", HeroKicker.SPARKLE, state
                 )
             )
 
@@ -282,7 +378,11 @@ class BrowseService:
         if missing is not None:
             slides.append(
                 await self._slide_from_card(
-                    db, missing, "Trending · not on your server", HeroKicker.SPARKLE
+                    db,
+                    missing,
+                    "Trending · not on your server",
+                    HeroKicker.SPARKLE,
+                    state,
                 )
             )
 
@@ -292,12 +392,15 @@ class BrowseService:
     # Featured
     # ------------------------------------------------------------------
 
-    async def featured(self, db: AsyncSession, kind: TitleKind) -> RowsPage:
+    async def featured(
+        self, db: AsyncSession, kind: TitleKind, user_id: int | None = None
+    ) -> RowsPage:
         """
         A category page's Featured view: a hero over what's new here, what's
         on its way, what's trending, the server's three strongest genres, and
         what's popular that the server hasn't got.
         """
+        state = await self.titles.user_state(db, user_id)
         library = await self.library.snapshot()
         entries = self._entries_for_kind(library, kind)
         resolved = await self._resolve(db, _by_added(entries), kind=kind)
@@ -306,33 +409,33 @@ class BrowseService:
         coming = [r for r in resolved if r.entry.is_coming_soon]
 
         rows: list[TitleRow] = [
-            await self._new_row(db, kind, on_server, library),
+            await self._new_row(db, kind, on_server, library, state),
             TitleRow(
                 id=f"{kind.value}-coming",
                 title="Coming soon to your server",
                 subtitle="Requested and downloading",
                 availability=BrowseAvailability.COMING_SOON,
-                items=[r.card for r in coming[:ROW_LIMIT]],
+                items=[r.card(state) for r in coming[:ROW_LIMIT]],
             ),
             TitleRow(
                 id=f"{kind.value}-trending",
                 title="Trending this week",
                 subtitle="From TMDB",
                 items=await self._trending_cards(
-                    db, KIND_DISCOVER_NAMESPACE[kind], library, kind=kind
+                    db, KIND_DISCOVER_NAMESPACE[kind], library, kind=kind, state=state
                 ),
             ),
-            *self._genre_rows(kind, on_server),
+            *self._genre_rows(kind, on_server, state),
             TitleRow(
                 id=f"{kind.value}-popular-missing",
                 title="Popular, not on your server yet",
                 subtitle="Request in one click",
                 availability=BrowseAvailability.NOT_ON_SERVER,
-                items=await self._popular_missing(db, kind, library),
+                items=await self._popular_missing(db, kind, library, state),
             ),
         ]
 
-        hero = await self._featured_hero(db, kind, on_server, rows[-1].items)
+        hero = await self._featured_hero(db, kind, on_server, rows[-1].items, state)
         await db.commit()
         return RowsPage(hero=hero, rows=rows)
 
@@ -342,6 +445,7 @@ class BrowseService:
         kind: TitleKind,
         on_server: list[_Resolved],
         library: LibrarySnapshot,
+        state: UserTitleState,
     ) -> TitleRow:
         """
         What's new, which means something different per category.
@@ -355,7 +459,7 @@ class BrowseService:
                 id=f"{kind.value}-season",
                 title="Airing this season",
                 subtitle="New episodes weekly",
-                items=await self._airing_anime(db, library),
+                items=await self._airing_anime(db, library, state),
             )
 
         title = "New episodes on Grotto" if kind is TitleKind.SHOW else "New on Grotto"
@@ -363,11 +467,11 @@ class BrowseService:
             id=f"{kind.value}-new",
             title=title,
             availability=BrowseAvailability.ON_SERVER,
-            items=[r.card for r in on_server[:ROW_LIMIT]],
+            items=[r.card(state) for r in on_server[:ROW_LIMIT]],
         )
 
     def _genre_rows(
-        self, kind: TitleKind, on_server: list[_Resolved]
+        self, kind: TitleKind, on_server: list[_Resolved], state: UserTitleState
     ) -> list[TitleRow]:
         """
         A rail for each of the server's three strongest genres, best first.
@@ -394,7 +498,7 @@ class BrowseService:
                     title=genre,
                     link_label=f"See all {genre.lower()}",
                     genre=genre,
-                    items=[r.card for r in items[:ROW_LIMIT]],
+                    items=[r.card(state) for r in items[:ROW_LIMIT]],
                 )
             )
         return rows
@@ -405,6 +509,7 @@ class BrowseService:
         kind: TitleKind,
         on_server: list[_Resolved],
         missing: list[TitleCard],
+        state: UserTitleState,
     ) -> list[HeroSlide]:
         """The best thing here, the newest thing here, and one to request."""
         slides: list[HeroSlide] = []
@@ -422,7 +527,9 @@ class BrowseService:
                 if kind is TitleKind.ANIME
                 else f"Top rated {label} on your server"
             )
-            slides.append(await self._slide(db, top_rated, kicker, HeroKicker.SPARKLE))
+            slides.append(
+                await self._slide(db, top_rated, kicker, HeroKicker.SPARKLE, state)
+            )
 
         newest = next((r for r in on_server if r.title.id not in used), None)
         if newest is not None:
@@ -432,13 +539,18 @@ class BrowseService:
                     newest,
                     "New episodes" if series else "Just added",
                     HeroKicker.CHECK,
+                    state,
                 )
             )
 
         if missing:
             slides.append(
                 await self._slide_from_card(
-                    db, missing[0], "Trending · not on your server", HeroKicker.SPARKLE
+                    db,
+                    missing[0],
+                    "Trending · not on your server",
+                    HeroKicker.SPARKLE,
+                    state,
                 )
             )
 
@@ -458,6 +570,7 @@ class BrowseService:
         sort: BrowseSort = BrowseSort.ADDED,
         audio: BrowseAudio = BrowseAudio.ANY,
         page: int = 1,
+        user_id: int | None = None,
     ) -> BrowsePage:
         """
         One page of the Browse all grid: your library in the chosen order,
@@ -466,6 +579,7 @@ class BrowseService:
         Raises:
             TmdbError: TMDB couldn't be reached and the page needed it.
         """
+        state = await self.titles.user_state(db, user_id)
         library = await self.library.snapshot()
         genre_map = await self._genre_map(KIND_DISCOVER_NAMESPACE[kind])
         genre_names = sorted(genre_map.values())
@@ -475,7 +589,7 @@ class BrowseService:
         )
 
         offset = (page - 1) * self.page_size
-        items = [r.card for r in mine[offset : offset + self.page_size]]
+        items = [r.card(state) for r in mine[offset : offset + self.page_size]]
         has_more = len(mine) > offset + self.page_size or pending
 
         # The discover half is only read when the library half has run out,
@@ -503,7 +617,7 @@ class BrowseService:
                 exclude=library.tmdb_ids(KIND_DISCOVER_NAMESPACE[kind]),
             )
             window = entries[discover_offset : discover_offset + wanted]
-            items += await self._cards_for_entries(db, window, library)
+            items += await self._cards_for_entries(db, window, library, state=state)
             has_more = has_more or more or len(entries) > discover_offset + wanted
 
         await db.commit()
@@ -623,6 +737,7 @@ class BrowseService:
         media_type: str,
         library: LibrarySnapshot,
         kind: TitleKind | None = None,
+        state: UserTitleState | None = None,
     ) -> list[TitleCard]:
         """TMDB's trending list as cards, with this server's availability on them."""
         results = await self.tmdb.trending(media_type)
@@ -633,10 +748,16 @@ class BrowseService:
             and e.get("media_type") != "person"
             and (kind is None or self._entry_matches_kind(e, kind, list_entry_namespace(e)))
         ]
-        return await self._cards_for_entries(db, entries[:ROW_LIMIT], library)
+        return await self._cards_for_entries(
+            db, entries[:ROW_LIMIT], library, state=state
+        )
 
     async def _popular_missing(
-        self, db: AsyncSession, kind: TitleKind, library: LibrarySnapshot
+        self,
+        db: AsyncSession,
+        kind: TitleKind,
+        library: LibrarySnapshot,
+        state: UserTitleState,
     ) -> list[TitleCard]:
         """Well-liked titles of this kind that the server hasn't got."""
         genre_map = await self._genre_map(KIND_DISCOVER_NAMESPACE[kind])
@@ -648,10 +769,12 @@ class BrowseService:
             need=ROW_LIMIT,
             exclude=library.tmdb_ids(KIND_DISCOVER_NAMESPACE[kind]),
         )
-        return await self._cards_for_entries(db, entries[:ROW_LIMIT], library)
+        return await self._cards_for_entries(
+            db, entries[:ROW_LIMIT], library, state=state
+        )
 
     async def _airing_anime(
-        self, db: AsyncSession, library: LibrarySnapshot
+        self, db: AsyncSession, library: LibrarySnapshot, state: UserTitleState
     ) -> list[TitleCard]:
         """Anime with an episode in the last few months, popular first."""
         genre_map = await self._genre_map(NAMESPACE_TV)
@@ -665,13 +788,16 @@ class BrowseService:
             exclude=set(),
             extra={"air_date.gte": since, "air_date.lte": date.today().isoformat()},
         )
-        return await self._cards_for_entries(db, entries[:ROW_LIMIT], library)
+        return await self._cards_for_entries(
+            db, entries[:ROW_LIMIT], library, state=state
+        )
 
     async def _cards_for_entries(
         self,
         db: AsyncSession,
         entries: list[dict[str, Any]],
         library: LibrarySnapshot,
+        state: UserTitleState | None = None,
     ) -> list[TitleCard]:
         """
         Cards for TMDB list entries.
@@ -699,7 +825,7 @@ class BrowseService:
             row = await self.titles.store_snapshot(
                 db, title, snapshot, stored.get(title.id)
             )
-            cards.append(TitleCard(**TitleService.card_fields(title, row)))
+            cards.append(TitleCard(**TitleService.card_fields(title, row, state)))
 
         return cards
 
@@ -838,7 +964,12 @@ class BrowseService:
     # ------------------------------------------------------------------
 
     async def _slide(
-        self, db: AsyncSession, resolved: _Resolved, kicker: str, icon: HeroKicker
+        self,
+        db: AsyncSession,
+        resolved: _Resolved,
+        kicker: str,
+        icon: HeroKicker,
+        state: UserTitleState,
     ) -> HeroSlide:
         """A hero slide for a title the server has."""
         return await self._build_slide(
@@ -847,11 +978,17 @@ class BrowseService:
             resolved.availability,
             kicker,
             icon,
+            state,
             series_type=resolved.entry.series_type,
         )
 
     async def _slide_from_card(
-        self, db: AsyncSession, card: TitleCard, kicker: str, icon: HeroKicker
+        self,
+        db: AsyncSession,
+        card: TitleCard,
+        kicker: str,
+        icon: HeroKicker,
+        state: UserTitleState,
     ) -> HeroSlide:
         """
         A hero slide for a title that only came from a TMDB list.
@@ -870,7 +1007,7 @@ class BrowseService:
             return HeroSlide(
                 **card.model_dump(), kicker=kicker, kicker_icon=icon
             )
-        return await self._build_slide(db, title, availability, kicker, icon)
+        return await self._build_slide(db, title, availability, kicker, icon, state)
 
     async def _build_slide(
         self,
@@ -879,6 +1016,7 @@ class BrowseService:
         availability: TitleAvailability,
         kicker: str,
         icon: HeroKicker,
+        state: UserTitleState,
         series_type: str | None = None,
     ) -> HeroSlide:
         """
@@ -902,7 +1040,7 @@ class BrowseService:
             pass
 
         return HeroSlide(
-            **TitleService.card_fields(title, availability),
+            **TitleService.card_fields(title, availability, state),
             kicker=kicker,
             kicker_icon=icon,
             overview=title.overview,

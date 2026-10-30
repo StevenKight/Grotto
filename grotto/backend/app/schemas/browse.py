@@ -9,10 +9,10 @@ heading and a list of cards; a hero slide is a card with the few extra fields
 the big treatment needs. One React component renders cards everywhere, which
 is only true because nothing in this module invents a second card shape.
 
-Rows are returned even when they are empty. Continue watching and "Because you
-loved" have nothing in them until the playback and ratings slices land, and
-the client hides any row with no items - so those slices add data rather than
-reshaping this contract.
+Rows are returned even when they are empty. Continue watching has nothing in
+it until the playback slice lands, and "Because you loved" has nothing in it
+for someone who hasn't rated anything; the client hides any row with no items,
+so a row arriving empty is a normal state rather than a missing one.
 """
 
 from enum import StrEnum

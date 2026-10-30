@@ -52,10 +52,10 @@ class TitleCard(BaseModel):
     """
     The shared card shape returned by every list endpoint.
 
-    `in_my_list` and `my_rating` describe the signed-in user. They are always
-    false/null until the requests-and-my-list slice fills them in; they are
-    declared here so that slice adds data rather than reshaping the contract
-    every list endpoint and the client's card component already use.
+    `in_my_list` and `my_rating` describe the signed-in user rather than the
+    title, and are loaded once per page for every card on it (see
+    app/services/user_state.py). They default to false/null, which is the
+    right answer for the few places that have no user to ask about.
     """
 
     tmdb_id: int

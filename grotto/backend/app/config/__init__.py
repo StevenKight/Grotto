@@ -1,5 +1,5 @@
 """Configuration Module"""
 
-from .config import CURRENT_LOGGING_CONFIG, Settings, get_settings
+from .config import CURRENT_LOGGING_CONFIG, IS_TESTING, Settings, get_settings
 
-__all__ = ["Settings", "get_settings", "CURRENT_LOGGING_CONFIG"]
+__all__ = ["CURRENT_LOGGING_CONFIG", "IS_TESTING", "Settings", "get_settings"]

@@ -50,15 +50,15 @@ async def get_home(
     """
     Return Home: the hero carousel and every row on the page.
 
-    Continue watching, Your requests, and "Because you loved" come back as
-    empty rows until the slices that fill them land; the client hides any row
-    with no items.
+    Continue watching comes back empty until the streaming slice lands, as
+    does "Because you loved" for anyone who hasn't rated anything yet; the
+    client hides any row with no items.
 
     Raises:
         HTTPException: 502 if TMDB can't be reached.
     """
     try:
-        return await service.home(db)
+        return await service.home(db, current_user.id)
     except TmdbError as e:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(e))
 
@@ -77,7 +77,7 @@ async def get_featured(
         HTTPException: 502 if TMDB can't be reached.
     """
     try:
-        return await service.featured(db, kind)
+        return await service.featured(db, kind, current_user.id)
     except TmdbError as e:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(e))
 
@@ -118,6 +118,7 @@ async def browse_titles(
             sort=sort,
             audio=audio,
             page=page,
+            user_id=current_user.id,
         )
     except TmdbError as e:
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(e))

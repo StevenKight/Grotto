@@ -1,27 +1,31 @@
 """
 media.py
 
-Routes for searching, adding, and removing media (TV series via Sonarr,
-movies via Radarr) through the unified MediaClient.
+Admin tools that talk to Sonarr and Radarr directly, through the unified
+MediaClient.
 
 Endpoints:
     GET  /media/search              - Search Sonarr + Radarr for a title
     GET  /media/library             - List everything currently in both libraries
     GET  /media/library/{type}/{id} - Get the details (incl. download status) of a single library item
-    POST /media/add                 - Add a search result to the correct library and start downloading it
-    POST /media/remove              - Remove a library item from its backend (admin only)
+    POST /media/remove              - Remove a library item from its backend
+
+These are a window onto Sonarr and Radarr as they actually are, which is a
+thing an admin wants when something looks wrong and nothing the UI needs:
+Grotto's own screens read TMDB metadata joined with the availability snapshot
+(see app/services/titles.py), and adding a title is `POST /requests`, which
+records who asked, applies the quota, and adds by id rather than by name.
 
 Security:
-    All endpoints require a valid JWT bearer token. Removing a library item,
-    including deleting its files, is restricted to admin accounts.
+    Every endpoint here is admin-only. They expose Sonarr/Radarr's own view of
+    the library, and removing an item can delete files off the disk.
 """
 
 from fastapi import APIRouter, Depends, HTTPException, status
 
 from app.db.models import User
-from app.routes.auth import get_current_admin, get_current_user
+from app.routes.auth import get_current_admin
 from app.schemas.media import (
-    AddMediaRequest,
     DownloadStatusResponse,
     MediaResultResponse,
     MediaSearchResultResponse,
@@ -82,7 +86,7 @@ def _to_media_result_response(item: MediaResult) -> MediaResultResponse:
 @router.get("/search", response_model=list[MediaSearchResultResponse])
 def search_media(
     term: str,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_admin),
     client: MediaClient = Depends(get_media_client),
 ):
     """
@@ -124,7 +128,7 @@ def search_media(
 
 @router.get("/library", response_model=list[MediaResultResponse])
 def list_library(
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_admin),
     client: MediaClient = Depends(get_media_client),
 ):
     """
@@ -145,7 +149,7 @@ def list_library(
 def get_library_item(
     media_type: MediaType,
     id: int,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(get_current_admin),
     client: MediaClient = Depends(get_media_client),
 ):
     """
@@ -165,53 +169,6 @@ def get_library_item(
         raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(e))
 
     return _to_media_result_response(item)
-
-
-@router.post("/add", response_model=MediaResultResponse)
-def add_media(
-    request: AddMediaRequest,
-    current_user: User = Depends(get_current_user),
-    client: MediaClient = Depends(get_media_client),
-):
-    """
-    Add a previously-searched title to the correct library and start
-    downloading it.
-
-    Search results aren't cached server-side, so this re-runs the search
-    for `term` to locate the exact match by `media_type`/`external_id`
-    before adding it.
-
-    Raises:
-        HTTPException: 404 if the match can no longer be found, 502 if the
-            backend rejects the add request.
-    """
-    try:
-        matches = [
-            r
-            for r in client.search(request.term)
-            if r.media_type == request.media_type and r.external_id == request.external_id
-        ]
-    except BackendErrors as e:
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(e))
-
-    if not matches:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND,
-            detail=f"No match found for term='{request.term}' external_id={request.external_id}",
-        )
-
-    try:
-        added = client.add(
-            matches[0],
-            quality_profile_id=request.quality_profile_id,
-            root_folder_path=request.root_folder_path,
-            monitored=request.monitored,
-            search_now=request.search_now,
-        )
-    except BackendErrors as e:
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(e))
-
-    return _to_media_result_response(added)
 
 
 @router.post("/remove")

@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router'
-import { Check, Download, Info, Play, Plus, Sparkles } from 'lucide-react'
+import { Check, Clock, Download, Info, Play, Plus, Sparkles } from 'lucide-react'
 import type { HeroSlide } from '@/api'
 import { useToast } from '@/context/ToastContext'
+import { useTitleState } from '@/context/TitleStateContext'
 import { isPlayable } from '@/lib/availability'
 import { formatRuntime, formatScore, tmdbImage } from '@/lib/tmdb'
 import { titlePath } from '@/lib/titlePath'
@@ -126,10 +127,12 @@ function Slide({
   active: boolean
 }) {
   const { showToast } = useToast()
+  const { resolve, toggleList, request } = useTitleState()
+  const state = resolve(slide)
   const soon = () => showToast('Coming soon.')
 
   const backdrop = tmdbImage(slide.backdrop_path, 'w1280')
-  const playable = isPlayable(slide.availability)
+  const playable = isPlayable({ ...slide.availability, status: state.status })
   const Kicker = slide.kicker_icon === 'check' ? Check : Sparkles
 
   return (
@@ -173,11 +176,22 @@ function Slide({
               <Play className="size-5 fill-current" aria-hidden="true" />
               Play
             </button>
-          ) : slide.availability.status === 'missing' ? (
-            <button type="button" onClick={soon} className={PRIMARY_BUTTON}>
+          ) : state.status === 'missing' ? (
+            <button
+              type="button"
+              onClick={() => request({ ...slide, status: state.status })}
+              className={PRIMARY_BUTTON}
+            >
               <Download className="size-5" aria-hidden="true" />
               Request
             </button>
+          ) : state.status === 'requested' || state.status === 'searching' ? (
+            // The slide was a Request a moment ago and the press worked.
+            // Saying so beats leaving the button there to be pressed again.
+            <span className={cn(SECONDARY_BUTTON, 'cursor-default')}>
+              <Clock className="size-5" aria-hidden="true" />
+              Requested
+            </span>
           ) : null}
 
           <Link to={titlePath(slide.tmdb_id, slide.kind)} className={SECONDARY_BUTTON}>
@@ -187,11 +201,15 @@ function Slide({
 
           <button
             type="button"
-            onClick={soon}
-            aria-label="Add to my list"
+            onClick={() => toggleList({ ...slide, in_my_list: state.in_my_list })}
+            aria-label={state.in_my_list ? 'Remove from my list' : 'Add to my list'}
             className={cn(SECONDARY_BUTTON, 'px-3.5')}
           >
-            <Plus className="size-5" aria-hidden="true" />
+            {state.in_my_list ? (
+              <Check className="size-5" aria-hidden="true" />
+            ) : (
+              <Plus className="size-5" aria-hidden="true" />
+            )}
           </button>
         </div>
       </div>

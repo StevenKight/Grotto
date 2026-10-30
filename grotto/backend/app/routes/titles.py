@@ -61,7 +61,7 @@ async def get_title(
             reached.
     """
     try:
-        return await service.get_detail(db, tmdb_id, kind)
+        return await service.get_detail(db, tmdb_id, kind, current_user.id)
     except TitleNotFoundError as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
     except TmdbError as e:

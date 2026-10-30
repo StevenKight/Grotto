@@ -67,3 +67,31 @@ export function formatScore(rating: number | null | undefined): string | null {
   if (rating === null || rating === undefined || rating <= 0) return null
   return rating.toFixed(1)
 }
+
+/**
+ * "today", "yesterday", "3 days ago", "2 weeks ago", then a date.
+ *
+ * My list is read in terms of how long ago things happened - you saved this a
+ * while back, that turned up yesterday - so it gets relative time up to a
+ * month and an actual date after, where "5 weeks ago" stops meaning anything.
+ */
+export function formatAgo(timestamp: string | null | undefined): string | null {
+  if (!timestamp) return null
+  const parsed = new Date(timestamp)
+  if (Number.isNaN(parsed.getTime())) return null
+
+  // Whole days apart by calendar date, not by elapsed hours: something from
+  // 11pm last night is "yesterday" at 9am, not "today".
+  const startOfDay = (date: Date) =>
+    new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime()
+  const days = Math.round((startOfDay(new Date()) - startOfDay(parsed)) / 86_400_000)
+
+  if (days <= 0) return 'today'
+  if (days === 1) return 'yesterday'
+  if (days < 7) return `${days} days ago`
+  if (days < 28) {
+    const weeks = Math.round(days / 7)
+    return weeks === 1 ? 'a week ago' : `${weeks} weeks ago`
+  }
+  return parsed.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+}

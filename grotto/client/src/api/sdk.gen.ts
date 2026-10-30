@@ -2,7 +2,7 @@
 
 import type { Client, Options as Options2, TDataShape } from './client';
 import { client } from './client.gen';
-import type { AddMediaApiMediaAddPostData, AddMediaApiMediaAddPostErrors, AddMediaApiMediaAddPostResponses, BrowseTitlesApiBrowseKindGetData, BrowseTitlesApiBrowseKindGetErrors, BrowseTitlesApiBrowseKindGetResponses, GetFeaturedApiBrowseKindFeaturedGetData, GetFeaturedApiBrowseKindFeaturedGetErrors, GetFeaturedApiBrowseKindFeaturedGetResponses, GetHomeApiHomeGetData, GetHomeApiHomeGetResponses, GetLibraryItemApiMediaLibraryMediaTypeIdGetData, GetLibraryItemApiMediaLibraryMediaTypeIdGetErrors, GetLibraryItemApiMediaLibraryMediaTypeIdGetResponses, GetTitleApiTitlesTmdbIdGetData, GetTitleApiTitlesTmdbIdGetErrors, GetTitleApiTitlesTmdbIdGetResponses, GetTitleSeasonApiTitlesTmdbIdSeasonsSeasonNumberGetData, GetTitleSeasonApiTitlesTmdbIdSeasonsSeasonNumberGetErrors, GetTitleSeasonApiTitlesTmdbIdSeasonsSeasonNumberGetResponses, HealthCheckApiHealthGetData, HealthCheckApiHealthGetResponses, ListLibraryApiMediaLibraryGetData, ListLibraryApiMediaLibraryGetResponses, LoginApiAuthLoginPostData, LoginApiAuthLoginPostErrors, LoginApiAuthLoginPostResponses, LogoutApiAuthLogoutPostData, LogoutApiAuthLogoutPostResponses, ReadUsersMeApiAuthMeGetData, ReadUsersMeApiAuthMeGetResponses, RefreshApiAuthRefreshPostData, RefreshApiAuthRefreshPostResponses, RegisterApiAuthRegisterPostData, RegisterApiAuthRegisterPostErrors, RegisterApiAuthRegisterPostResponses, RemoveMediaApiMediaRemovePostData, RemoveMediaApiMediaRemovePostErrors, RemoveMediaApiMediaRemovePostResponses, RequestPasswordResetApiAuthRequestPasswordResetPostData, RequestPasswordResetApiAuthRequestPasswordResetPostErrors, RequestPasswordResetApiAuthRequestPasswordResetPostResponses, ResetPasswordApiAuthResetPasswordPostData, ResetPasswordApiAuthResetPasswordPostErrors, ResetPasswordApiAuthResetPasswordPostResponses, SearchMediaApiMediaSearchGetData, SearchMediaApiMediaSearchGetErrors, SearchMediaApiMediaSearchGetResponses } from './types.gen';
+import type { AddToMyListApiMeListTmdbIdPutData, AddToMyListApiMeListTmdbIdPutErrors, AddToMyListApiMeListTmdbIdPutResponses, BrowseTitlesApiBrowseKindGetData, BrowseTitlesApiBrowseKindGetErrors, BrowseTitlesApiBrowseKindGetResponses, ClearRatingApiMeRatingsTmdbIdDeleteData, ClearRatingApiMeRatingsTmdbIdDeleteErrors, ClearRatingApiMeRatingsTmdbIdDeleteResponses, CreateRequestApiRequestsPostData, CreateRequestApiRequestsPostErrors, CreateRequestApiRequestsPostResponses, CreateRequestsApiRequestsBatchPostData, CreateRequestsApiRequestsBatchPostErrors, CreateRequestsApiRequestsBatchPostResponses, GetFeaturedApiBrowseKindFeaturedGetData, GetFeaturedApiBrowseKindFeaturedGetErrors, GetFeaturedApiBrowseKindFeaturedGetResponses, GetHomeApiHomeGetData, GetHomeApiHomeGetResponses, GetLibraryItemApiMediaLibraryMediaTypeIdGetData, GetLibraryItemApiMediaLibraryMediaTypeIdGetErrors, GetLibraryItemApiMediaLibraryMediaTypeIdGetResponses, GetMyListApiMeListGetData, GetMyListApiMeListGetErrors, GetMyListApiMeListGetResponses, GetTitleApiTitlesTmdbIdGetData, GetTitleApiTitlesTmdbIdGetErrors, GetTitleApiTitlesTmdbIdGetResponses, GetTitleSeasonApiTitlesTmdbIdSeasonsSeasonNumberGetData, GetTitleSeasonApiTitlesTmdbIdSeasonsSeasonNumberGetErrors, GetTitleSeasonApiTitlesTmdbIdSeasonsSeasonNumberGetResponses, HealthCheckApiHealthGetData, HealthCheckApiHealthGetResponses, ListLibraryApiMediaLibraryGetData, ListLibraryApiMediaLibraryGetResponses, LoginApiAuthLoginPostData, LoginApiAuthLoginPostErrors, LoginApiAuthLoginPostResponses, LogoutApiAuthLogoutPostData, LogoutApiAuthLogoutPostResponses, RateTitleApiMeRatingsTmdbIdPutData, RateTitleApiMeRatingsTmdbIdPutErrors, RateTitleApiMeRatingsTmdbIdPutResponses, ReadUsersMeApiAuthMeGetData, ReadUsersMeApiAuthMeGetResponses, RefreshApiAuthRefreshPostData, RefreshApiAuthRefreshPostResponses, RegisterApiAuthRegisterPostData, RegisterApiAuthRegisterPostErrors, RegisterApiAuthRegisterPostResponses, RemoveFromMyListApiMeListTmdbIdDeleteData, RemoveFromMyListApiMeListTmdbIdDeleteErrors, RemoveFromMyListApiMeListTmdbIdDeleteResponses, RemoveMediaApiMediaRemovePostData, RemoveMediaApiMediaRemovePostErrors, RemoveMediaApiMediaRemovePostResponses, RequestPasswordResetApiAuthRequestPasswordResetPostData, RequestPasswordResetApiAuthRequestPasswordResetPostErrors, RequestPasswordResetApiAuthRequestPasswordResetPostResponses, ResetPasswordApiAuthResetPasswordPostData, ResetPasswordApiAuthResetPasswordPostErrors, ResetPasswordApiAuthResetPasswordPostResponses, SearchMediaApiMediaSearchGetData, SearchMediaApiMediaSearchGetErrors, SearchMediaApiMediaSearchGetResponses } from './types.gen';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -200,9 +200,9 @@ export const resetPasswordApiAuthResetPasswordPost = <ThrowOnError extends boole
  *
  * Return Home: the hero carousel and every row on the page.
  *
- * Continue watching, Your requests, and "Because you loved" come back as
- * empty rows until the slices that fill them land; the client hides any row
- * with no items.
+ * Continue watching comes back empty until the streaming slice lands, as
+ * does "Because you loved" for anyone who hasn't rated anything yet; the
+ * client hides any row with no items.
  *
  * Raises:
  * HTTPException: 502 if TMDB can't be reached.
@@ -262,6 +262,86 @@ export const browseTitlesApiBrowseKindGet = <ThrowOnError extends boolean = fals
 export const healthCheckApiHealthGet = <ThrowOnError extends boolean = false>(options?: Options<HealthCheckApiHealthGetData, ThrowOnError>) => (options?.client ?? client).get<HealthCheckApiHealthGetResponses, unknown, ThrowOnError>({ url: '/api/health', ...options });
 
 /**
+ * Get My List
+ *
+ * The My list page: the filtered grid, the arrivals rail, the chip counts,
+ * and what's still worth requesting.
+ *
+ * The last three describe the whole list rather than the current filters,
+ * because each is a statement about the list - a banner whose number changed
+ * when you pressed a chip would be answering a different question each time.
+ */
+export const getMyListApiMeListGet = <ThrowOnError extends boolean = false>(options?: Options<GetMyListApiMeListGetData, ThrowOnError>) => (options?.client ?? client).get<GetMyListApiMeListGetResponses, GetMyListApiMeListGetErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/me/list',
+    ...options
+});
+
+/**
+ * Remove From My List
+ *
+ * Remove a title from the list. Idempotent.
+ *
+ * Raises:
+ * HTTPException: 404 if TMDB has no such title, 502 if TMDB can't be
+ * reached.
+ */
+export const removeFromMyListApiMeListTmdbIdDelete = <ThrowOnError extends boolean = false>(options: Options<RemoveFromMyListApiMeListTmdbIdDeleteData, ThrowOnError>) => (options.client ?? client).delete<RemoveFromMyListApiMeListTmdbIdDeleteResponses, RemoveFromMyListApiMeListTmdbIdDeleteErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/me/list/{tmdb_id}',
+    ...options
+});
+
+/**
+ * Add To My List
+ *
+ * Save a title. Idempotent.
+ *
+ * Raises:
+ * HTTPException: 404 if TMDB has no such title, 502 if TMDB can't be
+ * reached.
+ */
+export const addToMyListApiMeListTmdbIdPut = <ThrowOnError extends boolean = false>(options: Options<AddToMyListApiMeListTmdbIdPutData, ThrowOnError>) => (options.client ?? client).put<AddToMyListApiMeListTmdbIdPutResponses, AddToMyListApiMeListTmdbIdPutErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/me/list/{tmdb_id}',
+    ...options
+});
+
+/**
+ * Clear Rating
+ *
+ * Clear a rating. Idempotent.
+ *
+ * Raises:
+ * HTTPException: 404 if TMDB has no such title, 502 if TMDB can't be
+ * reached.
+ */
+export const clearRatingApiMeRatingsTmdbIdDelete = <ThrowOnError extends boolean = false>(options: Options<ClearRatingApiMeRatingsTmdbIdDeleteData, ThrowOnError>) => (options.client ?? client).delete<ClearRatingApiMeRatingsTmdbIdDeleteResponses, ClearRatingApiMeRatingsTmdbIdDeleteErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/me/ratings/{tmdb_id}',
+    ...options
+});
+
+/**
+ * Rate Title
+ *
+ * Rate a title: Hate -2, Dislike -1, Like 1, Love 2.
+ *
+ * Raises:
+ * HTTPException: 404 if TMDB has no such title, 422 if the value isn't
+ * one of the four levels, 502 if TMDB can't be reached.
+ */
+export const rateTitleApiMeRatingsTmdbIdPut = <ThrowOnError extends boolean = false>(options: Options<RateTitleApiMeRatingsTmdbIdPutData, ThrowOnError>) => (options.client ?? client).put<RateTitleApiMeRatingsTmdbIdPutResponses, RateTitleApiMeRatingsTmdbIdPutErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/me/ratings/{tmdb_id}',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
  * Search Media
  *
  * Search Sonarr and Radarr for a title.
@@ -315,30 +395,6 @@ export const getLibraryItemApiMediaLibraryMediaTypeIdGet = <ThrowOnError extends
 });
 
 /**
- * Add Media
- *
- * Add a previously-searched title to the correct library and start
- * downloading it.
- *
- * Search results aren't cached server-side, so this re-runs the search
- * for `term` to locate the exact match by `media_type`/`external_id`
- * before adding it.
- *
- * Raises:
- * HTTPException: 404 if the match can no longer be found, 502 if the
- * backend rejects the add request.
- */
-export const addMediaApiMediaAddPost = <ThrowOnError extends boolean = false>(options: Options<AddMediaApiMediaAddPostData, ThrowOnError>) => (options.client ?? client).post<AddMediaApiMediaAddPostResponses, AddMediaApiMediaAddPostErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
-    url: '/api/media/add',
-    ...options,
-    headers: {
-        'Content-Type': 'application/json',
-        ...options.headers
-    }
-});
-
-/**
  * Remove Media
  *
  * Remove a library item from whichever backend it belongs to.
@@ -353,6 +409,52 @@ export const addMediaApiMediaAddPost = <ThrowOnError extends boolean = false>(op
 export const removeMediaApiMediaRemovePost = <ThrowOnError extends boolean = false>(options: Options<RemoveMediaApiMediaRemovePostData, ThrowOnError>) => (options.client ?? client).post<RemoveMediaApiMediaRemovePostResponses, RemoveMediaApiMediaRemovePostErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
     url: '/api/media/remove',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * Create Request
+ *
+ * Ask the server for a title, a season, or a set of episodes.
+ *
+ * Returns the request and the title's new availability, so the card that was
+ * clicked can redraw its badge without refetching the title.
+ *
+ * Raises:
+ * HTTPException: 404 if TMDB has no such title, 409 if the title can't
+ * be requested at all (a show with no TVDB id), 429 if the user is
+ * out of requests for today, 502 if TMDB can't be reached.
+ */
+export const createRequestApiRequestsPost = <ThrowOnError extends boolean = false>(options: Options<CreateRequestApiRequestsPostData, ThrowOnError>) => (options.client ?? client).post<CreateRequestApiRequestsPostResponses, CreateRequestApiRequestsPostErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/requests',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * Create Requests
+ *
+ * Request several titles at once, which is My list's "Request all".
+ *
+ * Partial by design: a list can be longer than a daily quota, so this
+ * requests what it can and reports the rest as `skipped` rather than
+ * refusing the lot. Titles that can't be requested at all count as `failed`
+ * and don't stop the others.
+ *
+ * Raises:
+ * HTTPException: 413 if the batch is implausibly large.
+ */
+export const createRequestsApiRequestsBatchPost = <ThrowOnError extends boolean = false>(options: Options<CreateRequestsApiRequestsBatchPostData, ThrowOnError>) => (options.client ?? client).post<CreateRequestsApiRequestsBatchPostResponses, CreateRequestsApiRequestsBatchPostErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/requests/batch',
     ...options,
     headers: {
         'Content-Type': 'application/json',

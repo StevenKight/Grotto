@@ -9,6 +9,10 @@ environment / .env file. Set these in your .env (see .env.example) to point
 at your Sonarr instance, then use SonarrClient to look up shows and add them
 to the library (which triggers Sonarr to start downloading them).
 
+Grotto's own requests go through the by-id calls rather than the text search:
+``lookup_by_tvdb_id`` / ``add_series_by_tvdb_id`` are exact, where matching a
+name can add the wrong show with nobody there to correct it.
+
 Example:
     from app.services.sonarr import SonarrClient
 
@@ -18,6 +22,9 @@ Example:
         print(show.tvdb_id, show.title, show.year)
 
     client.add_series(results[0])
+
+    # Or, without a search, which is what a request does:
+    client.add_series_by_tvdb_id(81189)
 
 Run this file directly for an interactive search-and-download prompt:
     python -m app.services.sonarr
@@ -151,6 +158,27 @@ class SonarrClient:
         data = self._request("GET", "/series/lookup", params={"term": term})
         return [self._to_search_result(item) for item in data]
 
+    def lookup_by_tvdb_id(self, tvdb_id: int) -> SeriesSearchResult | None:
+        """
+        Resolve a show by its TVDB id, for adding it without a text search.
+
+        Sonarr has no lookup-by-id endpoint of its own, but its term lookup
+        understands a ``tvdb:<id>`` prefix, which is exact. That matters for
+        requests: matching a title by name can pick the wrong show entirely
+        when two share one, and there is nobody to disambiguate it.
+
+        Args:
+            tvdb_id: TheTVDB id, which TMDB supplies in external_ids.
+
+        Returns:
+            The match, or None if Sonarr doesn't recognise the id.
+        """
+        data = self._request("GET", "/series/lookup", params={"term": f"tvdb:{tvdb_id}"})
+        for item in data or []:
+            if item.get("tvdbId") == tvdb_id:
+                return self._to_search_result(item)
+        return None
+
     def get_library_series(self) -> list[SeriesResult]:
         """Return all series currently in the Sonarr library, with their current download status."""
         data = self._request("GET", "/series")
@@ -263,6 +291,7 @@ class SonarrClient:
         monitored: bool = True,
         season_folder: bool = True,
         search_now: bool = True,
+        monitor: str | None = None,
     ) -> SeriesResult:
         """
         Add a series found via search_series() to the Sonarr library, which
@@ -279,6 +308,10 @@ class SonarrClient:
             season_folder: Whether to organize episodes into season subfolders.
             search_now: Whether to immediately search for and download
                 missing episodes after adding.
+            monitor: Sonarr's own monitor mode ("all", "none", "future", ...),
+                when the caller wants something other than all-or-nothing. A
+                season-scoped request adds the show with "none" and then
+                monitors the one season it was asked for.
 
         Returns:
             The series record as Sonarr created it in the library.
@@ -296,13 +329,103 @@ class SonarrClient:
         payload["monitored"] = monitored
         payload["seasonFolder"] = season_folder
         payload["addOptions"] = {
-            "monitor": "all" if monitored else "none",
+            "monitor": monitor or ("all" if monitored else "none"),
             "searchForMissingEpisodes": search_now,
             "searchForCutoffUnmetEpisodes": False,
         }
 
         data = self._request("POST", "/series", json=payload)
         return self._to_series_result(data, None)
+
+    def add_series_by_tvdb_id(
+        self,
+        tvdb_id: int,
+        quality_profile_id: int | None = None,
+        root_folder_path: str | None = None,
+        monitored: bool = True,
+        season_folder: bool = True,
+        search_now: bool = True,
+        monitor: str | None = None,
+    ) -> SeriesResult:
+        """
+        Add a show to the library by its TVDB id alone.
+
+        What a request needs, as opposed to add_series(): no search term, no
+        result to pick from, and no chance of adding the wrong show. A show
+        already in the library is returned as it stands rather than raising,
+        because two people requesting the same show is a normal thing to
+        happen and the second one shouldn't see an error.
+
+        Args:
+            tvdb_id: TheTVDB id to add.
+            quality_profile_id: Defaults to Sonarr's first profile.
+            root_folder_path: Defaults to Sonarr's first root folder. Anime
+                gets its own, which the caller passes.
+            monitored: Whether Sonarr should watch for episodes.
+            season_folder: Whether to use season subfolders.
+            search_now: Whether to search indexers immediately.
+            monitor: See add_series().
+
+        Raises:
+            SonarrError: If Sonarr doesn't recognise the id, or rejects the add.
+        """
+        existing = self.find_in_library_by_tvdb_id(tvdb_id)
+        if existing is not None:
+            return existing
+
+        match = self.lookup_by_tvdb_id(tvdb_id)
+        if match is None:
+            raise SonarrError(f"Sonarr has no series with tvdbId {tvdb_id}")
+
+        return self.add_series(
+            match,
+            quality_profile_id=quality_profile_id,
+            root_folder_path=root_folder_path,
+            monitored=monitored,
+            season_folder=season_folder,
+            search_now=search_now,
+            monitor=monitor,
+        )
+
+    # ------------------------------------------------------------------
+    # Episode-level requests
+    # ------------------------------------------------------------------
+
+    def monitor_episodes(self, episode_ids: list[int], monitored: bool = True) -> None:
+        """
+        Turn monitoring on (or off) for specific episodes.
+
+        Sonarr won't grab an episode it isn't monitoring, so this is half of
+        "Request missing episodes": the other half is search_episodes(). Both
+        are needed - monitoring alone only takes effect the next time Sonarr
+        happens to look.
+
+        Args:
+            episode_ids: Sonarr episode ids, as carried on the episode records.
+            monitored: Whether to monitor or unmonitor them.
+        """
+        if not episode_ids:
+            return
+        self._request(
+            "PUT",
+            "/episode/monitor",
+            json={"episodeIds": episode_ids, "monitored": monitored},
+        )
+
+    def search_episodes(self, episode_ids: list[int]) -> None:
+        """
+        Ask Sonarr to search indexers for specific episodes now.
+
+        Args:
+            episode_ids: Sonarr episode ids to search for.
+        """
+        if not episode_ids:
+            return
+        self._request(
+            "POST",
+            "/command",
+            json={"name": "EpisodeSearch", "episodeIds": episode_ids},
+        )
 
     # ------------------------------------------------------------------
     # Removing

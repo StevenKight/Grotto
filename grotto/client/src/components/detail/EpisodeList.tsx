@@ -3,8 +3,9 @@ import { Bell, Download, Play } from 'lucide-react'
 import {
   getTitleSeasonApiTitlesTmdbIdSeasonsSeasonNumberGet as getSeason,
 } from '@/api'
-import type { EpisodeDetail, SeasonDetail, SeasonSummary, TitleKind } from '@/api'
+import type { EpisodeDetail, SeasonDetail, TitleDetail } from '@/api'
 import { useToast } from '@/context/ToastContext'
+import { useTitleState } from '@/context/TitleStateContext'
 import { formatAirDate, tmdbImage } from '@/lib/tmdb'
 import { cn } from '@/lib/utils'
 
@@ -14,15 +15,8 @@ import { cn } from '@/lib/utils'
  * Each season is fetched on demand rather than up front: a long-running show
  * is twenty TMDB season calls, and nobody opens twenty of them.
  */
-export default function EpisodeList({
-  tmdbId,
-  kind,
-  seasons,
-}: {
-  tmdbId: number
-  kind: TitleKind
-  seasons: SeasonSummary[]
-}) {
+export default function EpisodeList({ title }: { title: TitleDetail }) {
+  const { tmdb_id: tmdbId, kind, seasons } = title
   const [selected, setSelected] = useState(seasons[0]?.season_number ?? 1)
   // Keyed by the request it answers, so switching seasons can't leave the
   // previous one's episodes on screen and nothing resets state on the way in.
@@ -80,8 +74,9 @@ export default function EpisodeList({
           </span>
         )}
         {season && (
-          <span className="ml-auto text-[13px] font-normal text-muted max-nav:ml-0 max-nav:w-full">
+          <span className="ml-auto flex items-center gap-3 text-[13px] font-normal text-muted max-nav:ml-0 max-nav:w-full">
             {season.episodes_have} of {season.episodes_total} on your server
+            <RequestMissing title={title} season={season} />
           </span>
         )}
       </h3>
@@ -102,6 +97,54 @@ export default function EpisodeList({
         </div>
       )}
     </section>
+  )
+}
+
+/**
+ * "Request missing" for the season on screen.
+ *
+ * Only shown when there is something to ask for *and* the show is already on
+ * the server. A show the server hasn't got at all has a Request button at the
+ * top of the page that covers every season, and offering both would be two
+ * buttons for one job - the prototype hides this one for exactly that reason.
+ *
+ * Once pressed it becomes a label: the episodes are monitored and searched,
+ * and pressing again would only make Sonarr repeat itself.
+ */
+function RequestMissing({
+  title,
+  season,
+}: {
+  title: TitleDetail
+  season: SeasonDetail
+}) {
+  const { resolve, requestEpisodes } = useTitleState()
+  const [requested, setRequested] = useState<number | null>(null)
+  const status = resolve(title).status
+
+  const missing = season.episodes.filter((episode) => episode.status === 'missing')
+  const onServer = status === 'ready' || status === 'partial' || status === 'downloading'
+
+  if (!missing.length || !onServer) return null
+
+  if (requested === season.season_number) {
+    return <span className="font-medium text-st-requested">Requested</span>
+  }
+
+  return (
+    <button
+      type="button"
+      onClick={() => {
+        setRequested(season.season_number)
+        requestEpisodes(
+          title,
+          missing.map((episode) => [episode.season, episode.number] as [number, number]),
+        )
+      }}
+      className="inline-flex h-7.5 items-center rounded-full border border-white/25 px-3 text-[12.5px] font-semibold text-fg transition-colors hover:border-white/60 hover:bg-white/8"
+    >
+      Request missing
+    </button>
   )
 }
 

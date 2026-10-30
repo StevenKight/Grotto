@@ -77,6 +77,11 @@ from app.services.tmdb import (
     trailer_key,
     year_of,
 )
+from app.services.user_state import (
+    EMPTY_USER_STATE,
+    UserTitleState,
+    load_user_state,
+)
 
 # How many "More like this" titles the detail page shows.
 SIMILAR_LIMIT = 12
@@ -167,15 +172,59 @@ class TitleService:
                 f"TMDB has no {namespace} with id {tmdb_id}"
             ) from None
 
+    async def resolve_title(
+        self, db: AsyncSession, tmdb_id: int, kind: TitleKind
+    ) -> Title:
+        """
+        The cached `titles` row for a (tmdb_id, kind) pair, fetching it from
+        TMDB if Grotto has never seen it.
+
+        What the per-user routes need: adding something to My list, rating it,
+        or requesting it all key off `title_id`, and the user can do any of
+        those from a card without ever having opened the title. The full
+        detail payload would be wasted on them, so this takes the summary
+        route - except for shows, which need the TVDB id from external_ids
+        before Sonarr can be reached at all.
+
+        Raises:
+            TitleNotFoundError: TMDB has no such title.
+            TmdbError: TMDB couldn't be reached.
+        """
+        namespace = await self.resolve_namespace(db, tmdb_id, kind)
+
+        cached = await db.scalar(
+            select(Title).where(
+                Title.tmdb_id == tmdb_id, Title.tmdb_namespace == namespace
+            )
+        )
+        # A show hydrated from a list entry has no TVDB id, and without one
+        # there is nothing to request against, so it is worth the detail call.
+        if cached is not None and not (cached.is_series and cached.tvdb_id is None):
+            return cached
+
+        try:
+            payload, namespace = await self._fetch_payload(tmdb_id, namespace)
+        except TitleNotFoundError:
+            if kind is not TitleKind.ANIME or namespace != NAMESPACE_TV:
+                raise
+            payload, namespace = await self._fetch_payload(tmdb_id, NAMESPACE_MOVIE)
+
+        return await self.upsert_title(db, payload, namespace)
+
     # ------------------------------------------------------------------
     # Detail
     # ------------------------------------------------------------------
 
     async def get_detail(
-        self, db: AsyncSession, tmdb_id: int, kind: TitleKind
+        self, db: AsyncSession, tmdb_id: int, kind: TitleKind, user_id: int | None = None
     ) -> TitleDetail:
         """
         The whole detail page for one title.
+
+        Args:
+            user_id: Whose list and ratings to report on this title and on
+                "More like this". Omitted, the cards come back unsaved and
+                unrated.
 
         Raises:
             TitleNotFoundError: TMDB has no such title.
@@ -196,12 +245,18 @@ class TitleService:
         availability = await self._sync_availability(db, title)
 
         recommendations = (payload.get("recommendations") or {}).get("results") or []
-        similar = await self._cards_for_recommendations(db, recommendations[:SIMILAR_LIMIT])
+        resolved = await self._resolve_recommendations(
+            db, recommendations[:SIMILAR_LIMIT]
+        )
+
+        # One load covering the page's own title and every card on it.
+        state = await self.user_state(db, user_id)
+        similar = [TitleCard(**self.card_fields(t, row, state)) for t, row in resolved]
 
         await db.commit()
 
         return TitleDetail(
-            **self.card_fields(title, availability),
+            **self.card_fields(title, availability, state),
             tvdb_id=title.tvdb_id,
             imdb_id=title.imdb_id,
             overview=title.overview,
@@ -356,15 +411,33 @@ class TitleService:
         if row is not None and row.is_fresh(self.availability_ttl):
             return row
 
-        snapshot = await self._read_availability(title)
+        # Imported here rather than at module scope: the request service
+        # resolves titles through this one, so the dependency only runs the
+        # other way at call time.
+        from app.services.requests import RequestService
+
+        # Rule 3 of the status order: a request Grotto holds but hasn't sent
+        # on yet reads as `requested`, so the badge changes the moment somebody
+        # presses the button rather than once Sonarr catches up.
+        pending = await RequestService.pending_title_ids(db)
+        snapshot = await self._read_availability(
+            title, has_pending_request=title.id in pending
+        )
         row = await self.store_snapshot(db, title, snapshot, row)
 
         if title.is_series and snapshot.episodes:
             await self._store_episode_availability(db, title.id, snapshot)
 
+        # A requested title that has turned up closes its requests out, which
+        # is what the arrival notifications in a later slice will read.
+        if snapshot.is_on_server:
+            await RequestService.mark_available(db, {title.id})
+
         return row
 
-    async def _read_availability(self, title: Title) -> AvailabilitySnapshot:
+    async def _read_availability(
+        self, title: Title, *, has_pending_request: bool = False
+    ) -> AvailabilitySnapshot:
         """
         Read Sonarr or Radarr for one title, off the event loop.
 
@@ -374,15 +447,25 @@ class TitleService:
 
         def _read() -> AvailabilitySnapshot:
             if title.is_series:
-                return self.availability.for_series(title.tvdb_id)
-            return self.availability.for_movie(title.tmdb_id)
+                return self.availability.for_series(
+                    title.tvdb_id, has_pending_request=has_pending_request
+                )
+            return self.availability.for_movie(
+                title.tmdb_id, has_pending_request=has_pending_request
+            )
 
         try:
             return await asyncio.to_thread(_read)
         except BACKEND_ERRORS:
             # A backend that's down or unconfigured means we don't know, and
-            # the honest answer is the one that offers a Request button.
-            return AvailabilitySnapshot(status=AvailabilityStatus.MISSING)
+            # the honest answer is the one that offers a Request button -
+            # unless somebody has already pressed it, in which case saying
+            # "not on your server" would invite them to press it again.
+            return AvailabilitySnapshot(
+                status=AvailabilityStatus.REQUESTED
+                if has_pending_request
+                else AvailabilityStatus.MISSING
+            )
 
     async def store_snapshot(
         self,
@@ -512,12 +595,16 @@ class TitleService:
     # Recommendations
     # ------------------------------------------------------------------
 
-    async def _cards_for_recommendations(
+    async def _resolve_recommendations(
         self, db: AsyncSession, entries: list[dict[str, Any]]
-    ) -> list[TitleCard]:
+    ) -> list[tuple[Title, TitleAvailability]]:
         """
-        Cards for "More like this", with availability from the cache where it
-        is fresh and one library read where it isn't.
+        "More like this", with availability from the cache where it is fresh
+        and one library read where it isn't.
+
+        Returns the rows rather than finished cards, so the caller can load
+        the viewer's list and ratings for these titles and its own in a single
+        query instead of one per card.
         """
         if not entries:
             return []
@@ -542,7 +629,7 @@ class TitleService:
         needs_read = any(not is_fresh(titles.get((e["id"], ns))) for e, ns in wanted)
         library = await self.library.snapshot() if needs_read else None
 
-        cards: list[TitleCard] = []
+        resolved: list[tuple[Title, TitleAvailability]] = []
         for entry, namespace in wanted:
             title = titles.get((entry["id"], namespace))
             if title is None:
@@ -561,9 +648,22 @@ class TitleService:
 
             if row is None:
                 continue
-            cards.append(TitleCard(**self.card_fields(title, row)))
+            resolved.append((title, row))
 
-        return cards
+        return resolved
+
+    @staticmethod
+    async def user_state(db: AsyncSession, user_id: int | None) -> UserTitleState:
+        """
+        One user's list and ratings, loaded once and shared by every card on
+        the page.
+
+        Without a user it is the empty state, which is what makes the user
+        argument optional everywhere else.
+        """
+        if user_id is None:
+            return EMPTY_USER_STATE
+        return await load_user_state(db, user_id)
 
     async def stored_titles(
         self, db: AsyncSession, tmdb_ids: set[int]
@@ -628,9 +728,23 @@ class TitleService:
     # ------------------------------------------------------------------
 
     @staticmethod
-    def card_fields(title: Title, availability: TitleAvailability) -> dict[str, Any]:
-        """The TitleCard fields, shared by cards and the detail payload."""
+    def card_fields(
+        title: Title,
+        availability: TitleAvailability,
+        state: UserTitleState | None = None,
+    ) -> dict[str, Any]:
+        """
+        The TitleCard fields, shared by cards and the detail payload.
+
+        Args:
+            state: The signed-in user's list and ratings, loaded once for the
+                whole page (see app/services/user_state.py). Without it the
+                card says "not on your list, not rated", which is right for
+                the places that genuinely have no user.
+        """
+        user_state = state or EMPTY_USER_STATE
         return {
+            **user_state.card_fields(title.id),
             "tmdb_id": title.tmdb_id,
             "kind": TitleKind(title.kind),
             "title": title.title,

@@ -2,6 +2,7 @@ import { Link } from 'react-router'
 import type { TitleCard } from '@/api'
 import CardOverlay from '@/components/CardOverlay'
 import StatusBadge from '@/components/StatusBadge'
+import { useTitleState } from '@/context/TitleStateContext'
 import { isOffServer } from '@/lib/availability'
 import { formatScore, tmdbImage } from '@/lib/tmdb'
 import { cn } from '@/lib/utils'
@@ -26,6 +27,8 @@ import { titlePath } from '@/lib/titlePath'
 export default function PosterCard({
   item,
   size = 'default',
+  subtitle,
+  onRemoveFromList,
 }: {
   item: TitleCard
   /**
@@ -34,16 +37,30 @@ export default function PosterCard({
    * inside the detail page.
    */
   size?: 'default' | 'rail' | 'compact'
+  /** Replaces the year/score line. My list uses it for "Arrived yesterday". */
+  subtitle?: React.ReactNode
+  /** Passed to the overlay's list button. See CardOverlay. */
+  onRemoveFromList?: () => void
 }) {
+  // Requesting a title changes its badge, and the card may be one of several
+  // copies of it on screen, so the status comes from the shared store.
+  const { resolve } = useTitleState()
+  const status = resolve(item).status
+
   const poster = tmdbImage(item.poster_path, size === 'compact' ? 'w185' : 'w342')
   const score = formatScore(item.rating)
-  const dimmed = isOffServer(item.availability.status)
-  const downloading = item.availability.status === 'downloading'
+  const dimmed = isOffServer(status)
+  const downloading = status === 'downloading'
 
   return (
     <div
       className={cn(
-        'group/card relative',
+        // Hovering scales the card up past its own box, so it has to rise
+        // above the sticky filter bar (z-40) that the grids on Browse all and
+        // My list sit under - otherwise the top of a hovered card is clipped.
+        // Still below the category bar (z-45) and the nav (z-50), which stay
+        // readable over everything.
+        'group/card relative hover:z-41 focus-within:z-41',
         size === 'rail' && 'w-[var(--poster-w)] shrink-0 snap-start',
       )}
     >
@@ -79,7 +96,10 @@ export default function PosterCard({
           className="absolute inset-0 z-1 rounded-card focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
         />
 
-        <StatusBadge availability={item.availability} className="absolute left-1.5 top-1.5 z-2" />
+        <StatusBadge
+          availability={{ ...item.availability, status }}
+          className="absolute left-1.5 top-1.5 z-2"
+        />
 
         {downloading && (
           <div className="absolute inset-x-0 bottom-0 z-2 h-[3px] bg-white/18">
@@ -92,14 +112,14 @@ export default function PosterCard({
 
         {size !== 'compact' && (
           <div className="pointer-events-none absolute inset-0 z-3 flex flex-col justify-end gap-2 bg-linear-to-t from-bg/96 via-bg/75 to-transparent p-2.5 opacity-0 transition-opacity duration-200 group-hover/card:opacity-100 group-focus-within/card:opacity-100">
-            <CardOverlay item={item} />
+            <CardOverlay item={item} onRemoveFromList={onRemoveFromList} />
           </div>
         )}
       </div>
 
       <div className="mt-2 truncate text-[13.5px] font-medium text-fg">{item.title}</div>
       <div className="truncate text-xs text-muted">
-        {[item.year, score && `★ ${score}`].filter(Boolean).join(' · ')}
+        {subtitle ?? [item.year, score && `★ ${score}`].filter(Boolean).join(' · ')}
       </div>
     </div>
   )

@@ -38,6 +38,10 @@ os.environ.update(
         "LOGIN_RATE_LIMIT": "1000",
         "REGISTER_RATE_LIMIT": "1000",
         "PASSWORD_RESET_RATE_LIMIT": "1000",
+        # Small enough that the quota tests don't have to make ten requests
+        # to reach it. The quota test asserts against this number, not the
+        # code default.
+        "REQUEST_DAILY_LIMIT": "3",
     }
 )
 
@@ -233,6 +237,9 @@ def fake_sonarr(mock_requests):
         queue: list[dict] | None = None,
         episodes: list[dict] | None = None,
         delete_status: int = 200,
+        lookup: list[dict] | None = None,
+        add_status: int = 201,
+        added: dict | None = None,
     ):
         library = SONARR_LIBRARY if library is None else library
         queue = [] if queue is None else queue
@@ -259,6 +266,44 @@ def fake_sonarr(mock_requests):
                 body="",
                 status=delete_status,
             )
+
+        # The request path: lookup by tvdb id, add, then monitor and search
+        # specific episodes. `/series/lookup` is registered after `/series`
+        # above because `responses` matches on the full path, not a prefix.
+        mock_requests.add(
+            responses_lib.GET,
+            f"{SONARR_URL}/series/lookup",
+            json=lookup if lookup is not None else [SONARR_LOOKUP],
+            status=200,
+        )
+        mock_requests.add(
+            responses_lib.POST,
+            f"{SONARR_URL}/series",
+            json=added if added is not None else {**SONARR_LOOKUP, "id": 99},
+            status=add_status,
+        )
+        mock_requests.add(
+            responses_lib.PUT, f"{SONARR_URL}/episode/monitor", body="", status=202
+        )
+        mock_requests.add(
+            responses_lib.POST, f"{SONARR_URL}/command", json={"id": 1}, status=201
+        )
+
+        # With no SONARR_QUALITY_PROFILE_ID configured - which is the default -
+        # an add falls back to whatever Sonarr's first profile is, so these
+        # have to answer or the add fails.
+        mock_requests.add(
+            responses_lib.GET,
+            f"{SONARR_URL}/qualityprofile",
+            json=QUALITY_PROFILES,
+            status=200,
+        )
+        mock_requests.add(
+            responses_lib.GET,
+            f"{SONARR_URL}/rootfolder",
+            json=[{"id": 1, "path": "/media/tvshows"}],
+            status=200,
+        )
         return mock_requests
 
     return _fake_sonarr
@@ -272,6 +317,9 @@ def fake_radarr(mock_requests):
         library: list[dict] | None = None,
         queue: list[dict] | None = None,
         delete_status: int = 200,
+        lookup: dict | None = None,
+        add_status: int = 201,
+        added: dict | None = None,
     ):
         library = RADARR_LIBRARY if library is None else library
         queue = [] if queue is None else queue
@@ -292,6 +340,32 @@ def fake_radarr(mock_requests):
                 body="",
                 status=delete_status,
             )
+
+        # The request path: lookup by tmdb id, then add.
+        mock_requests.add(
+            responses_lib.GET,
+            f"{RADARR_URL}/movie/lookup/tmdb",
+            json=lookup if lookup is not None else RADARR_LOOKUP,
+            status=200,
+        )
+        mock_requests.add(
+            responses_lib.POST,
+            f"{RADARR_URL}/movie",
+            json=added if added is not None else {**RADARR_LOOKUP, "id": 99},
+            status=add_status,
+        )
+        mock_requests.add(
+            responses_lib.GET,
+            f"{RADARR_URL}/qualityprofile",
+            json=QUALITY_PROFILES,
+            status=200,
+        )
+        mock_requests.add(
+            responses_lib.GET,
+            f"{RADARR_URL}/rootfolder",
+            json=[{"id": 1, "path": "/media/movies"}],
+            status=200,
+        )
         return mock_requests
 
     return _fake_radarr
@@ -351,6 +425,29 @@ SONARR_LIBRARY = [
         "statistics": {"episodeFileCount": 62, "episodeCount": 62},
     }
 ]
+
+# Both backends return the same shape here, and Grotto only reads the id.
+QUALITY_PROFILES = [{"id": 4, "name": "HD-1080p"}, {"id": 6, "name": "Any"}]
+
+# What Sonarr's /series/lookup returns for a show it knows but hasn't got.
+# No "id", which is how Sonarr says "not in your library".
+SONARR_LOOKUP = {
+    "tvdbId": 1399,
+    "title": "Game of Thrones",
+    "year": 2011,
+    "seasons": [{"seasonNumber": 1, "monitored": True}],
+    "images": [],
+    "genres": ["Fantasy"],
+}
+
+# Likewise Radarr's /movie/lookup/tmdb, which answers with a bare object.
+RADARR_LOOKUP = {
+    "tmdbId": 27205,
+    "title": "Inception",
+    "year": 2010,
+    "images": [],
+    "genres": ["Action"],
+}
 
 RADARR_LIBRARY = [
     {
