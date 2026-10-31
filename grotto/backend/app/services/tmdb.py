@@ -55,6 +55,25 @@ TV_APPEND = "credits,videos,content_ratings,external_ids,recommendations"
 SUMMARY_MOVIE_APPEND = "release_dates,external_ids"
 SUMMARY_TV_APPEND = "content_ratings,external_ids"
 
+# A person's own page is only ever read to list what they were in, so the
+# credits come with it rather than as a second call.
+PERSON_APPEND = "combined_credits"
+
+# How TMDB's departments read on screen. TMDB names the department a person is
+# best known for ("Acting"); the UI wants what they are ("Actor").
+DEPARTMENT_ROLES = {
+    "Acting": "Actor",
+    "Directing": "Director",
+    "Writing": "Writer",
+    "Production": "Producer",
+    "Sound": "Composer",
+    "Camera": "Cinematographer",
+    "Editing": "Editor",
+    "Art": "Art department",
+    "Visual Effects": "Visual effects",
+    "Crew": "Crew",
+}
+
 # Discover's floors on vote count.
 #
 # TMDB's catalogue goes all the way down, and a discover call with no floor
@@ -132,6 +151,7 @@ class TmdbClient:
         self.region = region or settings.TMDB_REGION
         self.ttl_seconds = settings.TMDB_DETAIL_TTL_SECONDS
         self.list_ttl_seconds = settings.TMDB_LIST_TTL_SECONDS
+        self.search_ttl_seconds = settings.TMDB_SEARCH_TTL_SECONDS
         self.timeout = timeout
         self._client: httpx.AsyncClient | None = None
 
@@ -231,6 +251,10 @@ class TmdbClient:
         """One season's episode list, with names, stills, runtimes, and air dates."""
         return await self._get(f"/tv/{tmdb_id}/season/{season_number}")
 
+    async def get_person(self, tmdb_id: int) -> dict[str, Any]:
+        """One person, with every title they are credited on."""
+        return await self._get(f"/person/{tmdb_id}", append_to_response=PERSON_APPEND)
+
     async def get_movie_summary(self, tmdb_id: int) -> dict[str, Any]:
         """
         Everything a cached title row holds for a movie, and nothing more.
@@ -266,6 +290,31 @@ class TmdbClient:
         """
         data = await self._get(
             f"/trending/{media_type}/{window}", ttl=self.list_ttl_seconds
+        )
+        return data.get("results") or []
+
+    async def search_multi(self, query: str, page: int = 1) -> list[dict[str, Any]]:
+        """
+        One page of TMDB's mixed search: movies, series, and people together.
+
+        Cached for the search TTL (10 minutes), which is short because a
+        search is typed rather than linked to - somebody refining a query
+        re-reads the same prefixes, and tomorrow's catalogue is different.
+
+        Args:
+            query: What the user typed. Sent as-is; TMDB does the matching.
+            page: TMDB's 1-based page number. Pages hold 20 entries.
+
+        Returns:
+            Raw entries in TMDB's relevance order, each carrying a
+            ``media_type`` of "movie", "tv", or "person".
+        """
+        data = await self._get(
+            "/search/multi",
+            ttl=self.search_ttl_seconds,
+            query=query,
+            page=page,
+            include_adult=False,
         )
         return data.get("results") or []
 
@@ -431,6 +480,18 @@ def trailer_key(payload: dict[str, Any]) -> str | None:
         return (type_rank, 0 if video.get("official") else 1)
 
     return min(candidates, key=rank)["key"]
+
+
+def person_role(payload: dict[str, Any]) -> str:
+    """
+    What a person is, in one word: "Actor", "Director", "Writer".
+
+    TMDB answers a different question - which department they are best known
+    for - so anything it doesn't name falls back to "Actor", which is what the
+    overwhelming majority of searched-for people are.
+    """
+    department = payload.get("known_for_department") or ""
+    return DEPARTMENT_ROLES.get(department, department or "Actor")
 
 
 def external_ids(payload: dict[str, Any]) -> dict[str, Any]:

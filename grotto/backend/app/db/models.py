@@ -6,8 +6,9 @@ SQLAlchemy database models for user authentication and account management.
 Defines the User model with password hashing, email verification, and password
 reset functionality using bcrypt for secure password storage, the RefreshToken
 model backing rotating refresh tokens, the title cache: Title (TMDB metadata),
-TitleAvailability (where a title stands on the server), and Episode; and the
-per-user state hanging off a title: Request, ListItem, and Rating.
+TitleAvailability (where a title stands on the server), and Episode; the
+per-user state hanging off a title: Request, ListItem, and Rating; and
+RecentSearch, which is per-user but hangs off nothing.
 
 Example:
     from app.db.models import User
@@ -92,6 +93,10 @@ REQUEST_OPEN_STATUSES = (REQUEST_PENDING, REQUEST_SENT)
 
 # How many dispatch attempts a request gets before it is given up on.
 REQUEST_MAX_ATTEMPTS = 3
+
+# How many recent searches one user keeps. The search start screen shows six,
+# and anything older is trimmed as the seventh is saved.
+RECENT_SEARCH_LIMIT = 6
 
 # The four thumbs levels, as the rating control reads them.
 RATING_HATE = -2
@@ -561,6 +566,37 @@ class ListItem(Base):
         Integer, ForeignKey("titles.id", ondelete="CASCADE"), nullable=False, index=True
     )
     added_at = Column(DateTime, default=func.now(), nullable=False)
+
+
+class RecentSearch(Base):
+    """
+    One search a user finished, for the search start screen.
+
+    Only *committed* searches are written: pressing Enter, or opening a result.
+    Every keystroke would otherwise end up here, and a list of prefixes of what
+    you typed is not a list of things you searched for.
+
+    The last RECENT_SEARCH_LIMIT per user are kept, newest first. Saving a
+    query that is already there moves it to the top rather than repeating it,
+    which is why the text is matched case-insensitively instead of being a
+    unique column: "the matrix" and "The Matrix" are the same search.
+
+    Attributes:
+        id: Primary key. The DELETE endpoint takes it, so the client can
+            remove one chip without sending the text back.
+        user_id: Whose history.
+        query: What they searched for, as they typed it.
+        searched_at: When they last searched it.
+    """
+
+    __tablename__ = "recent_searches"
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    query = Column(String, nullable=False)
+    searched_at = Column(DateTime, default=func.now(), nullable=False, index=True)
 
 
 class Rating(Base):

@@ -91,6 +91,10 @@ class Settings(BaseSettings):
     # How long a cached TMDB *list* response (trending, discover, genres)
     # stays usable. The plan's 1 h: these change daily, not yearly.
     TMDB_LIST_TTL_SECONDS: int = 3600
+    # How long a cached TMDB search response stays usable. The plan's 10 min:
+    # a debounced field re-reads the same prefixes within seconds, and nobody
+    # expects a search to be a day old.
+    TMDB_SEARCH_TTL_SECONDS: int = 600
 
     # Availability cache
     # A title_availability row older than this is re-read from Sonarr/Radarr

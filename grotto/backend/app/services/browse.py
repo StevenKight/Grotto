@@ -71,7 +71,6 @@ from app.services.tmdb import (
     RATED_MIN_VOTES,
     TmdbClient,
     TmdbError,
-    genre_names_from_ids,
     is_anime,
     list_entry_namespace,
 )
@@ -800,41 +799,15 @@ class BrowseService:
         state: UserTitleState | None = None,
     ) -> list[TitleCard]:
         """
-        Cards for TMDB list entries.
-
-        A list entry already carries everything a card draws, so none of these
-        costs a detail call. Only the genre *names* have to be looked up,
-        because lists carry ids - and that lookup is one cached call per
-        namespace, however many entries there are.
+        Cards for TMDB list entries, via the shared mapping in
+        app/services/titles.py - the same one the search results are built
+        from, so a trending row and a search hit can't disagree about a title.
         """
-        cards: list[TitleCard] = []
-        maps: dict[str, dict[int, str]] = {}
-
-        for entry in entries:
-            namespace = list_entry_namespace(entry)
-            if namespace not in maps:
-                maps[namespace] = await self._genre_map(namespace)
-
-            title = await self.titles.upsert_list_entry(
-                db, entry, namespace, genres=genre_names_from_ids(entry, maps[namespace])
-            )
-            stored = await self.titles.stored_availability(db, [title.id])
-            snapshot = library.snapshot_for(
-                namespace, title.tmdb_id, title.title, title.year
-            )
-            row = await self.titles.store_snapshot(
-                db, title, snapshot, stored.get(title.id)
-            )
-            cards.append(TitleCard(**TitleService.card_fields(title, row, state)))
-
-        return cards
+        return await self.titles.cards_for_entries(db, entries, library, state=state)
 
     async def _genre_map(self, namespace: str) -> dict[int, str]:
         """TMDB's genres for a namespace, or nothing if TMDB is unreachable."""
-        try:
-            return await self.tmdb.genres(namespace)
-        except TmdbError:
-            return {}
+        return await self.titles.genre_map(namespace)
 
     # ------------------------------------------------------------------
     # Library entries -> cards

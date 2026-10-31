@@ -614,16 +614,19 @@ def tmdb_list_entry(
     tv: bool = False,
     year: str = "2024-05-01",
     rating: float = 7.5,
+    votes: int = 20000,
     genre_ids: list[int] | None = None,
     language: str = "en",
     **overrides,
 ) -> dict:
     """
-    One entry as TMDB returns it in a *list* (discover, trending).
+    One entry as TMDB returns it in a *list* (discover, trending, search).
 
-    Shaped like the real thing, which matters in two places: lists carry
-    `genre_ids` rather than named genres, and only mixed lists carry
-    `media_type`.
+    Shaped like the real thing, which matters in three places: lists carry
+    `genre_ids` rather than named genres, only mixed lists carry `media_type`,
+    and `vote_count` is how search tells a well-known title from one of the
+    many obscure films sharing its name. The default is a well-known one, so
+    a test about ranking only has to say which of its titles are obscure.
     """
     entry: dict = {
         "id": tmdb_id,
@@ -631,6 +634,7 @@ def tmdb_list_entry(
         "poster_path": f"/{tmdb_id}-poster.jpg",
         "backdrop_path": f"/{tmdb_id}-backdrop.jpg",
         "vote_average": rating,
+        "vote_count": votes,
         "original_language": language,
         "genre_ids": genre_ids if genre_ids is not None else [18],
     }
@@ -647,6 +651,60 @@ def tmdb_anime_entry(tmdb_id: int, name: str, **overrides) -> dict:
     return tmdb_list_entry(
         tmdb_id, name, tv=True, genre_ids=[16, 10759], language="ja", **overrides
     )
+
+
+def tmdb_person_entry(
+    tmdb_id: int,
+    name: str,
+    *,
+    department: str = "Acting",
+    popularity: float = 20.0,
+    known_for: list[dict] | None = None,
+    **overrides,
+) -> dict:
+    """
+    One person as `search/multi` returns them, alongside titles.
+
+    TMDB scores people by popularity rather than by votes, and search ranks on
+    it, so the default is somebody well known.
+    """
+    entry: dict = {
+        "id": tmdb_id,
+        "media_type": "person",
+        "name": name,
+        "known_for_department": department,
+        "popularity": popularity,
+        "profile_path": f"/{tmdb_id}-profile.jpg",
+        "known_for": known_for if known_for is not None else [],
+    }
+    entry.update(overrides)
+    return entry
+
+
+def tmdb_person(
+    tmdb_id: int,
+    name: str,
+    *,
+    department: str = "Acting",
+    cast: list[dict] | None = None,
+    crew: list[dict] | None = None,
+    **overrides,
+) -> dict:
+    """
+    A person detail payload with combined credits.
+
+    Credit entries are list entries carrying a `media_type`, which is what
+    makes them renderable as cards without a detail call each.
+    """
+    payload: dict = {
+        "id": tmdb_id,
+        "name": name,
+        "known_for_department": department,
+        "profile_path": f"/{tmdb_id}-profile.jpg",
+        "combined_credits": {"cast": cast or [], "crew": crew or []},
+    }
+    payload.update(overrides)
+    return payload
 
 
 def tmdb_page(results: list[dict], page: int = 1, total_pages: int | None = None) -> dict:

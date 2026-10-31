@@ -2,7 +2,7 @@
 
 import type { Client, Options as Options2, TDataShape } from './client';
 import { client } from './client.gen';
-import type { AddToMyListApiMeListTmdbIdPutData, AddToMyListApiMeListTmdbIdPutErrors, AddToMyListApiMeListTmdbIdPutResponses, BrowseTitlesApiBrowseKindGetData, BrowseTitlesApiBrowseKindGetErrors, BrowseTitlesApiBrowseKindGetResponses, ClearRatingApiMeRatingsTmdbIdDeleteData, ClearRatingApiMeRatingsTmdbIdDeleteErrors, ClearRatingApiMeRatingsTmdbIdDeleteResponses, CreateRequestApiRequestsPostData, CreateRequestApiRequestsPostErrors, CreateRequestApiRequestsPostResponses, CreateRequestsApiRequestsBatchPostData, CreateRequestsApiRequestsBatchPostErrors, CreateRequestsApiRequestsBatchPostResponses, GetFeaturedApiBrowseKindFeaturedGetData, GetFeaturedApiBrowseKindFeaturedGetErrors, GetFeaturedApiBrowseKindFeaturedGetResponses, GetHomeApiHomeGetData, GetHomeApiHomeGetResponses, GetLibraryItemApiMediaLibraryMediaTypeIdGetData, GetLibraryItemApiMediaLibraryMediaTypeIdGetErrors, GetLibraryItemApiMediaLibraryMediaTypeIdGetResponses, GetMyListApiMeListGetData, GetMyListApiMeListGetErrors, GetMyListApiMeListGetResponses, GetTitleApiTitlesTmdbIdGetData, GetTitleApiTitlesTmdbIdGetErrors, GetTitleApiTitlesTmdbIdGetResponses, GetTitleSeasonApiTitlesTmdbIdSeasonsSeasonNumberGetData, GetTitleSeasonApiTitlesTmdbIdSeasonsSeasonNumberGetErrors, GetTitleSeasonApiTitlesTmdbIdSeasonsSeasonNumberGetResponses, HealthCheckApiHealthGetData, HealthCheckApiHealthGetResponses, ListLibraryApiMediaLibraryGetData, ListLibraryApiMediaLibraryGetResponses, LoginApiAuthLoginPostData, LoginApiAuthLoginPostErrors, LoginApiAuthLoginPostResponses, LogoutApiAuthLogoutPostData, LogoutApiAuthLogoutPostResponses, RateTitleApiMeRatingsTmdbIdPutData, RateTitleApiMeRatingsTmdbIdPutErrors, RateTitleApiMeRatingsTmdbIdPutResponses, ReadUsersMeApiAuthMeGetData, ReadUsersMeApiAuthMeGetResponses, RefreshApiAuthRefreshPostData, RefreshApiAuthRefreshPostResponses, RegisterApiAuthRegisterPostData, RegisterApiAuthRegisterPostErrors, RegisterApiAuthRegisterPostResponses, RemoveFromMyListApiMeListTmdbIdDeleteData, RemoveFromMyListApiMeListTmdbIdDeleteErrors, RemoveFromMyListApiMeListTmdbIdDeleteResponses, RemoveMediaApiMediaRemovePostData, RemoveMediaApiMediaRemovePostErrors, RemoveMediaApiMediaRemovePostResponses, RequestPasswordResetApiAuthRequestPasswordResetPostData, RequestPasswordResetApiAuthRequestPasswordResetPostErrors, RequestPasswordResetApiAuthRequestPasswordResetPostResponses, ResetPasswordApiAuthResetPasswordPostData, ResetPasswordApiAuthResetPasswordPostErrors, ResetPasswordApiAuthResetPasswordPostResponses, SearchMediaApiMediaSearchGetData, SearchMediaApiMediaSearchGetErrors, SearchMediaApiMediaSearchGetResponses } from './types.gen';
+import type { AddToMyListApiMeListTmdbIdPutData, AddToMyListApiMeListTmdbIdPutErrors, AddToMyListApiMeListTmdbIdPutResponses, BrowseTitlesApiBrowseKindGetData, BrowseTitlesApiBrowseKindGetErrors, BrowseTitlesApiBrowseKindGetResponses, ClearRatingApiMeRatingsTmdbIdDeleteData, ClearRatingApiMeRatingsTmdbIdDeleteErrors, ClearRatingApiMeRatingsTmdbIdDeleteResponses, ClearSearchesApiMeSearchesDeleteData, ClearSearchesApiMeSearchesDeleteResponses, CreateRequestApiRequestsPostData, CreateRequestApiRequestsPostErrors, CreateRequestApiRequestsPostResponses, CreateRequestsApiRequestsBatchPostData, CreateRequestsApiRequestsBatchPostErrors, CreateRequestsApiRequestsBatchPostResponses, ForgetSearchApiMeSearchesSearchIdDeleteData, ForgetSearchApiMeSearchesSearchIdDeleteErrors, ForgetSearchApiMeSearchesSearchIdDeleteResponses, GetFeaturedApiBrowseKindFeaturedGetData, GetFeaturedApiBrowseKindFeaturedGetErrors, GetFeaturedApiBrowseKindFeaturedGetResponses, GetHomeApiHomeGetData, GetHomeApiHomeGetResponses, GetLibraryItemApiMediaLibraryMediaTypeIdGetData, GetLibraryItemApiMediaLibraryMediaTypeIdGetErrors, GetLibraryItemApiMediaLibraryMediaTypeIdGetResponses, GetMyListApiMeListGetData, GetMyListApiMeListGetErrors, GetMyListApiMeListGetResponses, GetPersonApiPeopleTmdbIdGetData, GetPersonApiPeopleTmdbIdGetErrors, GetPersonApiPeopleTmdbIdGetResponses, GetTitleApiTitlesTmdbIdGetData, GetTitleApiTitlesTmdbIdGetErrors, GetTitleApiTitlesTmdbIdGetResponses, GetTitleSeasonApiTitlesTmdbIdSeasonsSeasonNumberGetData, GetTitleSeasonApiTitlesTmdbIdSeasonsSeasonNumberGetErrors, GetTitleSeasonApiTitlesTmdbIdSeasonsSeasonNumberGetResponses, HealthCheckApiHealthGetData, HealthCheckApiHealthGetResponses, ListLibraryApiMediaLibraryGetData, ListLibraryApiMediaLibraryGetResponses, LoginApiAuthLoginPostData, LoginApiAuthLoginPostErrors, LoginApiAuthLoginPostResponses, LogoutApiAuthLogoutPostData, LogoutApiAuthLogoutPostResponses, RateTitleApiMeRatingsTmdbIdPutData, RateTitleApiMeRatingsTmdbIdPutErrors, RateTitleApiMeRatingsTmdbIdPutResponses, ReadUsersMeApiAuthMeGetData, ReadUsersMeApiAuthMeGetResponses, RefreshApiAuthRefreshPostData, RefreshApiAuthRefreshPostResponses, RegisterApiAuthRegisterPostData, RegisterApiAuthRegisterPostErrors, RegisterApiAuthRegisterPostResponses, RemoveFromMyListApiMeListTmdbIdDeleteData, RemoveFromMyListApiMeListTmdbIdDeleteErrors, RemoveFromMyListApiMeListTmdbIdDeleteResponses, RemoveMediaApiMediaRemovePostData, RemoveMediaApiMediaRemovePostErrors, RemoveMediaApiMediaRemovePostResponses, RequestPasswordResetApiAuthRequestPasswordResetPostData, RequestPasswordResetApiAuthRequestPasswordResetPostErrors, RequestPasswordResetApiAuthRequestPasswordResetPostResponses, ResetPasswordApiAuthResetPasswordPostData, ResetPasswordApiAuthResetPasswordPostErrors, ResetPasswordApiAuthResetPasswordPostResponses, SaveSearchApiMeSearchesPostData, SaveSearchApiMeSearchesPostErrors, SaveSearchApiMeSearchesPostResponses, SearchApiSearchGetData, SearchApiSearchGetErrors, SearchApiSearchGetResponses, SearchMediaApiMediaSearchGetData, SearchMediaApiMediaSearchGetErrors, SearchMediaApiMediaSearchGetResponses, SearchSuggestionsApiSearchSuggestionsGetData, SearchSuggestionsApiSearchSuggestionsGetResponses } from './types.gen';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -342,6 +342,48 @@ export const rateTitleApiMeRatingsTmdbIdPut = <ThrowOnError extends boolean = fa
 });
 
 /**
+ * Clear Searches
+ *
+ * Forget every remembered search. Idempotent.
+ */
+export const clearSearchesApiMeSearchesDelete = <ThrowOnError extends boolean = false>(options?: Options<ClearSearchesApiMeSearchesDeleteData, ThrowOnError>) => (options?.client ?? client).delete<ClearSearchesApiMeSearchesDeleteResponses, unknown, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/me/searches',
+    ...options
+});
+
+/**
+ * Save Search
+ *
+ * Remember a finished search - Enter was pressed, or a result was opened.
+ *
+ * Not every keystroke: the client only calls this when a search is actually
+ * committed, because a list of the prefixes somebody typed is not a list of
+ * what they searched for. Saving a query that's already remembered moves it
+ * to the top rather than repeating it.
+ */
+export const saveSearchApiMeSearchesPost = <ThrowOnError extends boolean = false>(options: Options<SaveSearchApiMeSearchesPostData, ThrowOnError>) => (options.client ?? client).post<SaveSearchApiMeSearchesPostResponses, SaveSearchApiMeSearchesPostErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/me/searches',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * Forget Search
+ *
+ * Forget one remembered search. Idempotent.
+ */
+export const forgetSearchApiMeSearchesSearchIdDelete = <ThrowOnError extends boolean = false>(options: Options<ForgetSearchApiMeSearchesSearchIdDeleteData, ThrowOnError>) => (options.client ?? client).delete<ForgetSearchApiMeSearchesSearchIdDeleteResponses, ForgetSearchApiMeSearchesSearchIdDeleteErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/me/searches/{search_id}',
+    ...options
+});
+
+/**
  * Search Media
  *
  * Search Sonarr and Radarr for a title.
@@ -460,6 +502,56 @@ export const createRequestsApiRequestsBatchPost = <ThrowOnError extends boolean 
         'Content-Type': 'application/json',
         ...options.headers
     }
+});
+
+/**
+ * Search
+ *
+ * Search titles, people, and genres.
+ *
+ * The counts are taken before `kind` is applied, so the type chips say what
+ * pressing each of them would show rather than what the current one does.
+ *
+ * Raises:
+ * HTTPException: 502 if TMDB can't be reached.
+ */
+export const searchApiSearchGet = <ThrowOnError extends boolean = false>(options: Options<SearchApiSearchGetData, ThrowOnError>) => (options.client ?? client).get<SearchApiSearchGetResponses, SearchApiSearchGetErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/search',
+    ...options
+});
+
+/**
+ * Search Suggestions
+ *
+ * Return the search start screen: this user's recent searches, what's
+ * popular on TMDB this week, and the genre tiles.
+ *
+ * Raises:
+ * HTTPException: 502 if TMDB can't be reached.
+ */
+export const searchSuggestionsApiSearchSuggestionsGet = <ThrowOnError extends boolean = false>(options?: Options<SearchSuggestionsApiSearchSuggestionsGetData, ThrowOnError>) => (options?.client ?? client).get<SearchSuggestionsApiSearchSuggestionsGetResponses, unknown, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/search/suggestions',
+    ...options
+});
+
+/**
+ * Get Person
+ *
+ * Return one person, their role, and their titles with availability.
+ *
+ * No `kind` here, unlike the title routes: TMDB numbers people in their own
+ * namespace, so the id is unambiguous on its own.
+ *
+ * Raises:
+ * HTTPException: 404 if TMDB has no such person, 502 if TMDB can't be
+ * reached.
+ */
+export const getPersonApiPeopleTmdbIdGet = <ThrowOnError extends boolean = false>(options: Options<GetPersonApiPeopleTmdbIdGetData, ThrowOnError>) => (options.client ?? client).get<GetPersonApiPeopleTmdbIdGetResponses, GetPersonApiPeopleTmdbIdGetErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/people/{tmdb_id}',
+    ...options
 });
 
 /**

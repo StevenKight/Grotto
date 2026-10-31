@@ -93,13 +93,20 @@ export default function TopNav() {
       </nav>
 
       <div className="relative ml-auto flex items-center gap-1" ref={menuRef}>
-        <Link
+        {/* Teal while you're on the search page, like a nav link's underline:
+            the icon is the only thing marking that destination up here. */}
+        <NavLink
           to="/search"
           aria-label="Search"
-          className="grid size-10 place-items-center rounded-full text-fg-2 transition-colors hover:bg-white/8 hover:text-fg"
+          className={({ isActive }) =>
+            cn(
+              'grid size-10 place-items-center rounded-full transition-colors hover:bg-white/8',
+              isActive ? 'text-accent' : 'text-fg-2 hover:text-fg',
+            )
+          }
         >
           <Search className="size-5" aria-hidden="true" />
-        </Link>
+        </NavLink>
 
         {/* Notifications arrive with the calendar slice; the bell holds its
             place in the shell until then. */}

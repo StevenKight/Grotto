@@ -14,7 +14,7 @@ Example:
 
 from fastapi import APIRouter
 
-from app.routes import auth, browse, health, me, media, titles
+from app.routes import auth, browse, health, me, media, search, titles
 from app.routes import requests as requests_routes
 
 # Create root router and include all sub-routers
@@ -25,6 +25,7 @@ router.include_router(health.router)
 router.include_router(me.router)
 router.include_router(media.router)
 router.include_router(requests_routes.router)
+router.include_router(search.router)
 router.include_router(titles.router)
 
 __all__ = ["router"]

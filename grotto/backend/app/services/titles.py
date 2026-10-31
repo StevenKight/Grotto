@@ -63,13 +63,15 @@ from app.services.availability import (
     EpisodeStatus,
     first_ready_at,
 )
-from app.services.library import BACKEND_ERRORS, ServerLibrary
+from app.services.library import BACKEND_ERRORS, LibrarySnapshot, ServerLibrary
 from app.services.tmdb import (
     TmdbClient,
+    TmdbError,
     TmdbNotFoundError,
     certification_of,
     external_ids,
     genre_names,
+    genre_names_from_ids,
     is_anime,
     list_entry_namespace,
     runtime_of,
@@ -722,6 +724,57 @@ class TitleService:
             tmdb_namespace=namespace,
         )
         return title
+
+    # ------------------------------------------------------------------
+    # TMDB list entries -> cards
+    # ------------------------------------------------------------------
+
+    async def genre_map(self, namespace: str) -> dict[int, str]:
+        """TMDB's genres for a namespace, or nothing if TMDB is unreachable."""
+        try:
+            return await self.tmdb.genres(namespace)
+        except TmdbError:
+            return {}
+
+    async def cards_for_entries(
+        self,
+        db: AsyncSession,
+        entries: list[dict[str, Any]],
+        library: LibrarySnapshot,
+        state: UserTitleState | None = None,
+    ) -> list[TitleCard]:
+        """
+        Cards for TMDB list entries - a discovery row, a search result page, a
+        person's credits.
+
+        A list entry already carries everything a card draws, so none of these
+        costs a detail call. Only the genre *names* have to be looked up,
+        because lists carry ids - and that lookup is one cached call per
+        namespace, however many entries there are.
+
+        Availability comes from the caller's library snapshot rather than a
+        lookup per title, which is what keeps a page of fifty results to one
+        Sonarr/Radarr read (see app/services/library.py).
+        """
+        cards: list[TitleCard] = []
+        maps: dict[str, dict[int, str]] = {}
+
+        for entry in entries:
+            namespace = list_entry_namespace(entry)
+            if namespace not in maps:
+                maps[namespace] = await self.genre_map(namespace)
+
+            title = await self.upsert_list_entry(
+                db, entry, namespace, genres=genre_names_from_ids(entry, maps[namespace])
+            )
+            stored = await self.stored_availability(db, [title.id])
+            snapshot = library.snapshot_for(
+                namespace, title.tmdb_id, title.title, title.year
+            )
+            row = await self.store_snapshot(db, title, snapshot, stored.get(title.id))
+            cards.append(TitleCard(**self.card_fields(title, row, state)))
+
+        return cards
 
     # ------------------------------------------------------------------
     # Mapping

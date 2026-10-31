@@ -18,6 +18,7 @@ import PosterCard from '@/components/PosterCard'
 import Rail from '@/components/Rail'
 import { useToast } from '@/context/ToastContext'
 import { useTitleState } from '@/context/TitleStateContext'
+import { KIND_LABEL } from '@/lib/kindLabel'
 import { formatAgo, tmdbImage } from '@/lib/tmdb'
 import { cn } from '@/lib/utils'
 
@@ -415,12 +416,6 @@ function Arrived({ entry }: { entry: MyListEntry }) {
       Arrived {formatAgo(entry.arrived_at)}
     </span>
   )
-}
-
-const KIND_LABEL: Record<TitleKind, string> = {
-  movie: 'Movie',
-  show: 'Show',
-  anime: 'Anime',
 }
 
 function EmptyList() {

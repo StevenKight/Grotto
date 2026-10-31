@@ -153,6 +153,25 @@ class ListItemResponse(BaseModel):
     added_at: datetime | None = None
 
 
+class SaveSearchRequest(BaseModel):
+    """
+    A search worth remembering.
+
+    In the body rather than the query string, because it is what somebody
+    typed and search terms have no business in an access log.
+    """
+
+    query: str = Field(min_length=1, max_length=200)
+
+    @field_validator("query")
+    @classmethod
+    def _not_blank(cls, value: str) -> str:
+        term = value.strip()
+        if not term:
+            raise ValueError("query must not be blank")
+        return term
+
+
 class RequestScope(BaseModel):
     """
     What a request asks for.

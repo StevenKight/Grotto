@@ -9,8 +9,11 @@ Endpoints:
     DELETE /me/list/{tmdb_id}     - Remove a title
     PUT    /me/ratings/{tmdb_id}  - Rate a title
     DELETE /me/ratings/{tmdb_id}  - Clear a rating
+    POST   /me/searches           - Remember a finished search
+    DELETE /me/searches/{id}      - Forget one search
+    DELETE /me/searches           - Forget all of them
 
-Every one of these takes a required `kind`, for the same reason the title
+The title routes all take a required `kind`, for the same reason the title
 endpoints do: TMDB numbers movies and TV separately, so an id alone doesn't
 identify a title. The caller always knows which it has, because the card it
 came from said so.
@@ -38,8 +41,11 @@ from app.schemas.me import (
     MyListPage,
     RatingRequest,
     RatingResponse,
+    SaveSearchRequest,
 )
+from app.schemas.search import RecentSearchEntry
 from app.schemas.titles import TitleKind
+from app.services.search import RecentSearchService
 from app.services.titles import TitleNotFoundError, TitleService
 from app.services.tmdb import TmdbError
 from app.services.user_state import ListService, RatingService
@@ -218,3 +224,48 @@ async def clear_rating(
     await service.clear(db, current_user.id, title)
     await db.commit()
     return RatingResponse(tmdb_id=title.tmdb_id, kind=title.kind, value=None)
+
+
+# ---------------------------------------------------------------------------
+# Recent searches
+# ---------------------------------------------------------------------------
+
+
+@router.post("/searches", response_model=RecentSearchEntry)
+async def save_search(
+    body: SaveSearchRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Remember a finished search - Enter was pressed, or a result was opened.
+
+    Not every keystroke: the client only calls this when a search is actually
+    committed, because a list of the prefixes somebody typed is not a list of
+    what they searched for. Saving a query that's already remembered moves it
+    to the top rather than repeating it.
+    """
+    row = await RecentSearchService.save(db, current_user.id, body.query)
+    await db.commit()
+    return RecentSearchEntry(id=row.id, query=row.query, searched_at=row.searched_at)
+
+
+@router.delete("/searches/{search_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def forget_search(
+    search_id: int,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Forget one remembered search. Idempotent."""
+    await RecentSearchService.forget(db, current_user.id, search_id)
+    await db.commit()
+
+
+@router.delete("/searches", status_code=status.HTTP_204_NO_CONTENT)
+async def clear_searches(
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Forget every remembered search. Idempotent."""
+    await RecentSearchService.clear(db, current_user.id)
+    await db.commit()

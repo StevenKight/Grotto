@@ -731,6 +731,61 @@ export type PasswordResetTokenRequest = {
 };
 
 /**
+ * PersonDetail
+ *
+ * Everything the person view shows: who they are and what they were in.
+ *
+ * Their titles arrive in the same three groups the search results use, so
+ * the person view is the results page with a different heading rather than a
+ * second layout - and "what of theirs can I actually watch" is answered the
+ * same way everywhere else in the app answers it.
+ */
+export type PersonDetail = {
+    /**
+     * Tmdb Id
+     */
+    tmdb_id: number;
+    /**
+     * Name
+     */
+    name: string;
+    /**
+     * Role
+     *
+     * What they are, e.g. "Actor" or "Director".
+     */
+    role: string;
+    /**
+     * Profile Path
+     */
+    profile_path?: string | null;
+    /**
+     * Known For
+     *
+     * A couple of titles TMDB knows them for.
+     */
+    known_for?: Array<string>;
+    /**
+     * Groups
+     *
+     * Their titles, grouped by where each stands on the server.
+     */
+    groups: Array<TitleRow>;
+    /**
+     * Title Count
+     *
+     * How many of their titles are listed.
+     */
+    title_count: number;
+    /**
+     * On Server
+     *
+     * How many of those the server has.
+     */
+    on_server: number;
+};
+
+/**
  * RatingRequest
  *
  * A thumbs rating: Hate -2, Dislike -1, Like 1, Love 2.
@@ -763,6 +818,26 @@ export type RatingResponse = {
      * Value
      */
     value: number | null;
+};
+
+/**
+ * RecentSearchEntry
+ *
+ * One remembered query. The id is what the remove button sends.
+ */
+export type RecentSearchEntry = {
+    /**
+     * Id
+     */
+    id: number;
+    /**
+     * Query
+     */
+    query: string;
+    /**
+     * Searched At
+     */
+    searched_at: string;
 };
 
 /**
@@ -893,6 +968,228 @@ export type RowsPage = {
      * Rows
      */
     rows: Array<TitleRow>;
+};
+
+/**
+ * SaveSearchRequest
+ *
+ * A search worth remembering.
+ *
+ * In the body rather than the query string, because it is what somebody
+ * typed and search terms have no business in an access log.
+ */
+export type SaveSearchRequest = {
+    /**
+     * Query
+     */
+    query: string;
+};
+
+/**
+ * SearchCounts
+ *
+ * What each type chip says next to its label.
+ *
+ * Counted after the "On my server only" switch and before the type chip, so
+ * each number is what pressing that chip would show. `all` includes the
+ * people, because the All chip shows them too.
+ */
+export type SearchCounts = {
+    /**
+     * All
+     */
+    all: number;
+    /**
+     * Movie
+     */
+    movie: number;
+    /**
+     * Show
+     */
+    show: number;
+    /**
+     * Anime
+     */
+    anime: number;
+    /**
+     * People
+     */
+    people: number;
+};
+
+/**
+ * SearchGenre
+ *
+ * A genre the query matched, as a link into Browse all.
+ *
+ * `kind` is which category page to open it on, so the link lands on
+ * `/movies?view=browse&genre=Horror` rather than a genre with no home.
+ */
+export type SearchGenre = {
+    kind: TitleKind;
+    /**
+     * Genre
+     */
+    genre: string;
+};
+
+/**
+ * SearchPerson
+ *
+ * One person in the results, or at the head of the person view.
+ *
+ * ``known_for`` stands in for the title count the design shows under a
+ * person's name. A count would mean reading every result's full credits -
+ * six extra TMDB calls per keystroke-worth of search - and the two titles
+ * TMDB already sends with a search hit say more about who this is anyway.
+ * The person *view* does know the real count, because it has the credits.
+ */
+export type SearchPerson = {
+    /**
+     * Tmdb Id
+     */
+    tmdb_id: number;
+    /**
+     * Name
+     */
+    name: string;
+    /**
+     * Role
+     *
+     * What they are, e.g. "Actor" or "Director".
+     */
+    role: string;
+    /**
+     * Profile Path
+     */
+    profile_path?: string | null;
+    /**
+     * Known For
+     *
+     * A couple of titles TMDB knows them for.
+     */
+    known_for?: Array<string>;
+};
+
+/**
+ * SearchResults
+ *
+ * One search: the best answer, the people, the genres, and everything else
+ * grouped by where it stands on the server.
+ *
+ * `via_person` is set when the query matched nobody's title but exactly one
+ * person's name - "weir" finds no film called that, so the results are what
+ * Peter Weir directed, and the client says so.
+ */
+export type SearchResults = {
+    /**
+     * Query
+     */
+    query: string;
+    /**
+     * The one title the query most likely meant.
+     */
+    top_result?: SearchTopResult | null;
+    /**
+     * People
+     */
+    people: Array<SearchPerson>;
+    /**
+     * Genres
+     */
+    genres: Array<SearchGenre>;
+    /**
+     * Groups
+     *
+     * On your server, on the way, and not on your server yet.
+     */
+    groups: Array<TitleRow>;
+    counts: SearchCounts;
+    via_person?: SearchPerson | null;
+};
+
+/**
+ * SearchSuggestions
+ *
+ * The search start screen: what you searched for, what everyone is
+ * searching for, and somewhere to go if neither helps.
+ *
+ * `popular` is TMDB's trending list joined with this server's availability,
+ * which is why it is cards rather than strings - the point of the list is
+ * that you can see what you already have.
+ */
+export type SearchSuggestions = {
+    /**
+     * Recent
+     */
+    recent: Array<RecentSearchEntry>;
+    /**
+     * Popular
+     */
+    popular: Array<TitleCard>;
+    /**
+     * Genres
+     *
+     * Genre tiles, strongest on this server first.
+     */
+    genres: Array<SearchGenre>;
+};
+
+/**
+ * SearchTopResult
+ *
+ * The one card that leads the page.
+ *
+ * A TitleCard with the synopsis added, because the top result is given the
+ * room to say what the title actually is - the same reason a hero slide
+ * carries one. Everything else about it is the card the groups below show,
+ * so the two can't disagree.
+ */
+export type SearchTopResult = {
+    /**
+     * Tmdb Id
+     */
+    tmdb_id: number;
+    kind: TitleKind;
+    /**
+     * Title
+     */
+    title: string;
+    /**
+     * Year
+     */
+    year?: number | null;
+    /**
+     * Poster Path
+     */
+    poster_path?: string | null;
+    /**
+     * Backdrop Path
+     */
+    backdrop_path?: string | null;
+    /**
+     * Genres
+     */
+    genres: Array<string>;
+    /**
+     * Rating
+     *
+     * TMDB vote average, 0-10.
+     */
+    rating?: number | null;
+    availability: Availability;
+    /**
+     * In My List
+     */
+    in_my_list?: boolean;
+    /**
+     * My Rating
+     */
+    my_rating?: number | null;
+    /**
+     * Overview
+     */
+    overview?: string | null;
 };
 
 /**
@@ -1707,6 +2004,77 @@ export type RateTitleApiMeRatingsTmdbIdPutResponses = {
 
 export type RateTitleApiMeRatingsTmdbIdPutResponse = RateTitleApiMeRatingsTmdbIdPutResponses[keyof RateTitleApiMeRatingsTmdbIdPutResponses];
 
+export type ClearSearchesApiMeSearchesDeleteData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/me/searches';
+};
+
+export type ClearSearchesApiMeSearchesDeleteResponses = {
+    /**
+     * Successful Response
+     */
+    204: void;
+};
+
+export type ClearSearchesApiMeSearchesDeleteResponse = ClearSearchesApiMeSearchesDeleteResponses[keyof ClearSearchesApiMeSearchesDeleteResponses];
+
+export type SaveSearchApiMeSearchesPostData = {
+    body: SaveSearchRequest;
+    path?: never;
+    query?: never;
+    url: '/api/me/searches';
+};
+
+export type SaveSearchApiMeSearchesPostErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type SaveSearchApiMeSearchesPostError = SaveSearchApiMeSearchesPostErrors[keyof SaveSearchApiMeSearchesPostErrors];
+
+export type SaveSearchApiMeSearchesPostResponses = {
+    /**
+     * Successful Response
+     */
+    200: RecentSearchEntry;
+};
+
+export type SaveSearchApiMeSearchesPostResponse = SaveSearchApiMeSearchesPostResponses[keyof SaveSearchApiMeSearchesPostResponses];
+
+export type ForgetSearchApiMeSearchesSearchIdDeleteData = {
+    body?: never;
+    path: {
+        /**
+         * Search Id
+         */
+        search_id: number;
+    };
+    query?: never;
+    url: '/api/me/searches/{search_id}';
+};
+
+export type ForgetSearchApiMeSearchesSearchIdDeleteErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type ForgetSearchApiMeSearchesSearchIdDeleteError = ForgetSearchApiMeSearchesSearchIdDeleteErrors[keyof ForgetSearchApiMeSearchesSearchIdDeleteErrors];
+
+export type ForgetSearchApiMeSearchesSearchIdDeleteResponses = {
+    /**
+     * Successful Response
+     */
+    204: void;
+};
+
+export type ForgetSearchApiMeSearchesSearchIdDeleteResponse = ForgetSearchApiMeSearchesSearchIdDeleteResponses[keyof ForgetSearchApiMeSearchesSearchIdDeleteResponses];
+
 export type SearchMediaApiMediaSearchGetData = {
     body?: never;
     path?: never;
@@ -1860,6 +2228,96 @@ export type CreateRequestsApiRequestsBatchPostResponses = {
 };
 
 export type CreateRequestsApiRequestsBatchPostResponse = CreateRequestsApiRequestsBatchPostResponses[keyof CreateRequestsApiRequestsBatchPostResponses];
+
+export type SearchApiSearchGetData = {
+    body?: never;
+    path?: never;
+    query: {
+        /**
+         * Q
+         *
+         * What the user typed.
+         */
+        q: string;
+        /**
+         * Kind
+         *
+         * Narrow the titles to one kind. Omit for all.
+         */
+        kind?: TitleKind | null;
+        /**
+         * On Server
+         *
+         * The "On my server only" switch. People are unaffected.
+         */
+        on_server?: boolean;
+    };
+    url: '/api/search';
+};
+
+export type SearchApiSearchGetErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type SearchApiSearchGetError = SearchApiSearchGetErrors[keyof SearchApiSearchGetErrors];
+
+export type SearchApiSearchGetResponses = {
+    /**
+     * Successful Response
+     */
+    200: SearchResults;
+};
+
+export type SearchApiSearchGetResponse = SearchApiSearchGetResponses[keyof SearchApiSearchGetResponses];
+
+export type SearchSuggestionsApiSearchSuggestionsGetData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/search/suggestions';
+};
+
+export type SearchSuggestionsApiSearchSuggestionsGetResponses = {
+    /**
+     * Successful Response
+     */
+    200: SearchSuggestions;
+};
+
+export type SearchSuggestionsApiSearchSuggestionsGetResponse = SearchSuggestionsApiSearchSuggestionsGetResponses[keyof SearchSuggestionsApiSearchSuggestionsGetResponses];
+
+export type GetPersonApiPeopleTmdbIdGetData = {
+    body?: never;
+    path: {
+        /**
+         * Tmdb Id
+         */
+        tmdb_id: number;
+    };
+    query?: never;
+    url: '/api/people/{tmdb_id}';
+};
+
+export type GetPersonApiPeopleTmdbIdGetErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type GetPersonApiPeopleTmdbIdGetError = GetPersonApiPeopleTmdbIdGetErrors[keyof GetPersonApiPeopleTmdbIdGetErrors];
+
+export type GetPersonApiPeopleTmdbIdGetResponses = {
+    /**
+     * Successful Response
+     */
+    200: PersonDetail;
+};
+
+export type GetPersonApiPeopleTmdbIdGetResponse = GetPersonApiPeopleTmdbIdGetResponses[keyof GetPersonApiPeopleTmdbIdGetResponses];
 
 export type GetTitleApiTitlesTmdbIdGetData = {
     body?: never;

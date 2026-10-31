@@ -560,6 +560,80 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /api/me/searches:
+    post:
+      tags:
+      - me
+      summary: Save Search
+      description: 'Remember a finished search - Enter was pressed, or a result was
+        opened.
+
+
+        Not every keystroke: the client only calls this when a search is actually
+
+        committed, because a list of the prefixes somebody typed is not a list of
+
+        what they searched for. Saving a query that''s already remembered moves it
+
+        to the top rather than repeating it.'
+      operationId: save_search_api_me_searches_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SaveSearchRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RecentSearchEntry'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - OAuth2PasswordBearer: []
+    delete:
+      tags:
+      - me
+      summary: Clear Searches
+      description: Forget every remembered search. Idempotent.
+      operationId: clear_searches_api_me_searches_delete
+      responses:
+        '204':
+          description: Successful Response
+      security:
+      - OAuth2PasswordBearer: []
+  /api/me/searches/{search_id}:
+    delete:
+      tags:
+      - me
+      summary: Forget Search
+      description: Forget one remembered search. Idempotent.
+      operationId: forget_search_api_me_searches__search_id__delete
+      security:
+      - OAuth2PasswordBearer: []
+      parameters:
+      - name: search_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          title: Search Id
+      responses:
+        '204':
+          description: Successful Response
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /api/media/search:
     get:
       tags:
@@ -749,6 +823,110 @@ paths:
                 $ref: '#/components/schemas/HTTPValidationError'
       security:
       - OAuth2PasswordBearer: []
+  /api/search:
+    get:
+      tags:
+      - search
+      summary: Search
+      description: "Search titles, people, and genres.\n\nThe counts are taken before\
+        \ `kind` is applied, so the type chips say what\npressing each of them would\
+        \ show rather than what the current one does.\n\nRaises:\n    HTTPException:\
+        \ 502 if TMDB can't be reached."
+      operationId: search_api_search_get
+      security:
+      - OAuth2PasswordBearer: []
+      parameters:
+      - name: q
+        in: query
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          description: What the user typed.
+          title: Q
+        description: What the user typed.
+      - name: kind
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - $ref: '#/components/schemas/TitleKind'
+          - type: 'null'
+          description: Narrow the titles to one kind. Omit for all.
+          title: Kind
+        description: Narrow the titles to one kind. Omit for all.
+      - name: on_server
+        in: query
+        required: false
+        schema:
+          type: boolean
+          description: The "On my server only" switch. People are unaffected.
+          default: false
+          title: On Server
+        description: The "On my server only" switch. People are unaffected.
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SearchResults'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/search/suggestions:
+    get:
+      tags:
+      - search
+      summary: Search Suggestions
+      description: "Return the search start screen: this user's recent searches, what's\n\
+        popular on TMDB this week, and the genre tiles.\n\nRaises:\n    HTTPException:\
+        \ 502 if TMDB can't be reached."
+      operationId: search_suggestions_api_search_suggestions_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SearchSuggestions'
+      security:
+      - OAuth2PasswordBearer: []
+  /api/people/{tmdb_id}:
+    get:
+      tags:
+      - search
+      summary: Get Person
+      description: "Return one person, their role, and their titles with availability.\n\
+        \nNo `kind` here, unlike the title routes: TMDB numbers people in their own\n\
+        namespace, so the id is unambiguous on its own.\n\nRaises:\n    HTTPException:\
+        \ 404 if TMDB has no such person, 502 if TMDB can't be\n        reached."
+      operationId: get_person_api_people__tmdb_id__get
+      security:
+      - OAuth2PasswordBearer: []
+      parameters:
+      - name: tmdb_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          title: Tmdb Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PersonDetail'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /api/titles/{tmdb_id}:
     get:
       tags:
@@ -1703,6 +1881,63 @@ components:
       - email
       title: PasswordResetTokenRequest
       description: Request a reset token for an email address.
+    PersonDetail:
+      properties:
+        tmdb_id:
+          type: integer
+          title: Tmdb Id
+        name:
+          type: string
+          title: Name
+        role:
+          type: string
+          title: Role
+          description: What they are, e.g. "Actor" or "Director".
+        profile_path:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Profile Path
+        known_for:
+          items:
+            type: string
+          type: array
+          title: Known For
+          description: A couple of titles TMDB knows them for.
+        groups:
+          items:
+            $ref: '#/components/schemas/TitleRow'
+          type: array
+          title: Groups
+          description: Their titles, grouped by where each stands on the server.
+        title_count:
+          type: integer
+          title: Title Count
+          description: How many of their titles are listed.
+        on_server:
+          type: integer
+          title: On Server
+          description: How many of those the server has.
+      type: object
+      required:
+      - tmdb_id
+      - name
+      - role
+      - groups
+      - title_count
+      - on_server
+      title: PersonDetail
+      description: 'Everything the person view shows: who they are and what they were
+        in.
+
+
+        Their titles arrive in the same three groups the search results use, so
+
+        the person view is the results page with a different heading rather than a
+
+        second layout - and "what of theirs can I actually watch" is answered the
+
+        same way everywhere else in the app answers it.'
     RatingRequest:
       properties:
         value:
@@ -1740,6 +1975,25 @@ components:
       - value
       title: RatingResponse
       description: The rating as it now stands, or null once cleared.
+    RecentSearchEntry:
+      properties:
+        id:
+          type: integer
+          title: Id
+        query:
+          type: string
+          title: Query
+        searched_at:
+          type: string
+          format: date-time
+          title: Searched At
+      type: object
+      required:
+      - id
+      - query
+      - searched_at
+      title: RecentSearchEntry
+      description: One remembered query. The id is what the remove button sends.
     RemoveMediaRequest:
       properties:
         media_type:
@@ -1889,6 +2143,271 @@ components:
       title: RowsPage
       description: 'A hero carousel over a stack of rows: Home, and each Featured
         view.'
+    SaveSearchRequest:
+      properties:
+        query:
+          type: string
+          maxLength: 200
+          minLength: 1
+          title: Query
+      type: object
+      required:
+      - query
+      title: SaveSearchRequest
+      description: 'A search worth remembering.
+
+
+        In the body rather than the query string, because it is what somebody
+
+        typed and search terms have no business in an access log.'
+    SearchCounts:
+      properties:
+        all:
+          type: integer
+          title: All
+        movie:
+          type: integer
+          title: Movie
+        show:
+          type: integer
+          title: Show
+        anime:
+          type: integer
+          title: Anime
+        people:
+          type: integer
+          title: People
+      type: object
+      required:
+      - all
+      - movie
+      - show
+      - anime
+      - people
+      title: SearchCounts
+      description: 'What each type chip says next to its label.
+
+
+        Counted after the "On my server only" switch and before the type chip, so
+
+        each number is what pressing that chip would show. `all` includes the
+
+        people, because the All chip shows them too.'
+    SearchGenre:
+      properties:
+        kind:
+          $ref: '#/components/schemas/TitleKind'
+        genre:
+          type: string
+          title: Genre
+      type: object
+      required:
+      - kind
+      - genre
+      title: SearchGenre
+      description: 'A genre the query matched, as a link into Browse all.
+
+
+        `kind` is which category page to open it on, so the link lands on
+
+        `/movies?view=browse&genre=Horror` rather than a genre with no home.'
+    SearchPerson:
+      properties:
+        tmdb_id:
+          type: integer
+          title: Tmdb Id
+        name:
+          type: string
+          title: Name
+        role:
+          type: string
+          title: Role
+          description: What they are, e.g. "Actor" or "Director".
+        profile_path:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Profile Path
+        known_for:
+          items:
+            type: string
+          type: array
+          title: Known For
+          description: A couple of titles TMDB knows them for.
+      type: object
+      required:
+      - tmdb_id
+      - name
+      - role
+      title: SearchPerson
+      description: 'One person in the results, or at the head of the person view.
+
+
+        ``known_for`` stands in for the title count the design shows under a
+
+        person''s name. A count would mean reading every result''s full credits -
+
+        six extra TMDB calls per keystroke-worth of search - and the two titles
+
+        TMDB already sends with a search hit say more about who this is anyway.
+
+        The person *view* does know the real count, because it has the credits.'
+    SearchResults:
+      properties:
+        query:
+          type: string
+          title: Query
+        top_result:
+          anyOf:
+          - $ref: '#/components/schemas/SearchTopResult'
+          - type: 'null'
+          description: The one title the query most likely meant.
+        people:
+          items:
+            $ref: '#/components/schemas/SearchPerson'
+          type: array
+          title: People
+        genres:
+          items:
+            $ref: '#/components/schemas/SearchGenre'
+          type: array
+          title: Genres
+        groups:
+          items:
+            $ref: '#/components/schemas/TitleRow'
+          type: array
+          title: Groups
+          description: On your server, on the way, and not on your server yet.
+        counts:
+          $ref: '#/components/schemas/SearchCounts'
+        via_person:
+          anyOf:
+          - $ref: '#/components/schemas/SearchPerson'
+          - type: 'null'
+      type: object
+      required:
+      - query
+      - people
+      - genres
+      - groups
+      - counts
+      title: SearchResults
+      description: 'One search: the best answer, the people, the genres, and everything
+        else
+
+        grouped by where it stands on the server.
+
+
+        `via_person` is set when the query matched nobody''s title but exactly one
+
+        person''s name - "weir" finds no film called that, so the results are what
+
+        Peter Weir directed, and the client says so.'
+    SearchSuggestions:
+      properties:
+        recent:
+          items:
+            $ref: '#/components/schemas/RecentSearchEntry'
+          type: array
+          title: Recent
+        popular:
+          items:
+            $ref: '#/components/schemas/TitleCard'
+          type: array
+          title: Popular
+        genres:
+          items:
+            $ref: '#/components/schemas/SearchGenre'
+          type: array
+          title: Genres
+          description: Genre tiles, strongest on this server first.
+      type: object
+      required:
+      - recent
+      - popular
+      - genres
+      title: SearchSuggestions
+      description: 'The search start screen: what you searched for, what everyone
+        is
+
+        searching for, and somewhere to go if neither helps.
+
+
+        `popular` is TMDB''s trending list joined with this server''s availability,
+
+        which is why it is cards rather than strings - the point of the list is
+
+        that you can see what you already have.'
+    SearchTopResult:
+      properties:
+        tmdb_id:
+          type: integer
+          title: Tmdb Id
+        kind:
+          $ref: '#/components/schemas/TitleKind'
+        title:
+          type: string
+          title: Title
+        year:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Year
+        poster_path:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Poster Path
+        backdrop_path:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Backdrop Path
+        genres:
+          items:
+            type: string
+          type: array
+          title: Genres
+        rating:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Rating
+          description: TMDB vote average, 0-10.
+        availability:
+          $ref: '#/components/schemas/Availability'
+        in_my_list:
+          type: boolean
+          title: In My List
+          default: false
+        my_rating:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: My Rating
+        overview:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Overview
+      type: object
+      required:
+      - tmdb_id
+      - kind
+      - title
+      - genres
+      - availability
+      title: SearchTopResult
+      description: 'The one card that leads the page.
+
+
+        A TitleCard with the synopsis added, because the top result is given the
+
+        room to say what the title actually is - the same reason a hero slide
+
+        carries one. Everything else about it is the card the groups below show,
+
+        so the two can''t disagree.'
     SeasonDetail:
       properties:
         season_number:
