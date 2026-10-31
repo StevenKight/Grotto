@@ -61,7 +61,9 @@ wait_for() {
     local max=30
 
     info "Waiting for $name..."
-    until curl -sf -o /dev/null -w "%{http_code}" "$url" 2>/dev/null \
+    # No -f: curl suppresses the body and exits non-zero on 4xx, so with -f the
+    # 401/403 cases below could never match even though they mean "up".
+    until curl -s -o /dev/null -w "%{http_code}" "$url" 2>/dev/null \
           | grep -qE '^(200|401|403)$'; do
         attempts=$((attempts + 1))
         [ "$attempts" -ge "$max" ] && error "$name did not respond. Check: docker logs ${name,,}"

@@ -55,7 +55,9 @@ wait_for() {
     local max=30
 
     info "Waiting for $name..."
-    until curl -sf -o /dev/null -w "%{http_code}" "$url" 2>/dev/null \
+    # No -f: curl suppresses the body and exits non-zero on 4xx, so with -f the
+    # 401/403 cases below could never match even though they mean "up".
+    until curl -s -o /dev/null -w "%{http_code}" "$url" 2>/dev/null \
           | grep -qE '^(200|401|403)$'; do
         attempts=$((attempts + 1))
         [ "$attempts" -ge "$max" ] && error "$name did not respond. Check: docker logs ${name,,}"
@@ -101,46 +103,159 @@ wait_for "qBittorrent" "http://${SERVER_IP}:${QBIT_PORT}"
 wait_for "Bazarr"      "http://${SERVER_IP}:${BAZARR_PORT}"
 
 # ------------------------------------------------------------------------------
-#  Resolve qBittorrent password
+#  Authenticate against qBittorrent
+#
+#  qBittorrent only prints a temporary password when no permanent one is set,
+#  and that password dies with the container. So we try QBIT_PASS first (the
+#  steady state on re-runs) and fall back to scraping the log (first run).
 # ------------------------------------------------------------------------------
 
 echo ""
-info "Resolving qBittorrent password..."
+info "Authenticating against qBittorrent..."
 
-info "QBIT_PASS not set — reading temporary password from container logs..."
+QBIT_COOKIES=$(mktemp)
+trap 'rm -f "$QBIT_COOKIES"' EXIT
 
-attempts=0
-max=20
-QBIT_PASS=""
-until [ -n "$QBIT_PASS" ]; do
-    QBIT_PASS=$(docker logs qbittorrent 2>&1 \
+qbit_login() {
+    # Echoes the HTTP status. No -f, so 4xx still reports its real code.
+    curl -s \
+        -o /dev/null \
+        -w "%{http_code}" \
+        -c "$QBIT_COOKIES" \
+        -H "Referer: http://${SERVER_IP}:${QBIT_PORT}" \
+        -H "Origin: http://${SERVER_IP}:${QBIT_PORT}" \
+        --data-urlencode "username=${QBIT_USER}" \
+        --data-urlencode "password=$1" \
+        "http://${SERVER_IP}:${QBIT_PORT}/api/v2/auth/login" 2>/dev/null || echo "000"
+}
+
+read_temp_password() {
+    docker logs qbittorrent 2>&1 \
         | grep -oP '(?<=temporary password is provided for this session: )\S+' \
-        | tail -1 || true)
-    attempts=$((attempts + 1))
-    [ "$attempts" -ge "$max" ] && error "Could not find temporary password in qBittorrent logs."
-    [ -z "$QBIT_PASS" ] && sleep 3
-done
+        | tail -1 || true
+}
 
-success "Temporary password found: ${QBIT_PASS}"
+# A previous run may have left this host's IP banned after failed attempts.
+# The ban list is in-memory, so a restart clears it.
+clear_qbit_ban() {
+    warn "qBittorrent has banned this IP after failed auth attempts — restarting it to clear the ban"
+    docker restart qbittorrent > /dev/null
+    wait_for "qBittorrent" "http://${SERVER_IP}:${QBIT_PORT}"
+}
 
-QB_STATUS=$(curl -sf \
-    -o /dev/null \
-    -w "%{http_code}" \
-    -c /tmp/qbit_cookies.txt \
-    -H "Referer: http://${SERVER_IP}:${QBIT_PORT}" \
-    -H "Origin: http://${SERVER_IP}:${QBIT_PORT}" \
-    --data-urlencode "username=${QBIT_USER}" \
-    --data-urlencode "password=${QBIT_PASS}" \
-    "http://${SERVER_IP}:${QBIT_PORT}/api/v2/auth/login" || echo "000")
+qbit_authenticate() {
+    local status
 
-if [[ "$QB_STATUS" != "200" && "$QB_STATUS" != "204" ]]; then
+    # 1. The permanent password from .env — the expected path on any re-run.
+    if [ -n "${QBIT_PASS:-}" ]; then
+        status=$(qbit_login "$QBIT_PASS")
+        if [[ "$status" == "200" || "$status" == "204" ]]; then
+            success "Authenticated with QBIT_PASS from .env"
+            return 0
+        fi
+        [ "$status" = "403" ] && clear_qbit_ban
+    fi
+
+    # 2. The temporary password from the container log — first run only.
+    local temp_pass
+    temp_pass=$(read_temp_password)
+    if [ -n "$temp_pass" ]; then
+        info "Falling back to the temporary password from the container log"
+        status=$(qbit_login "$temp_pass")
+        if [[ "$status" == "200" || "$status" == "204" ]]; then
+            success "Authenticated with the temporary password"
+            return 0
+        fi
+        if [ "$status" = "403" ]; then
+            clear_qbit_ban
+            # The restart minted a fresh temporary password — re-read and retry.
+            temp_pass=$(read_temp_password)
+            status=$(qbit_login "$temp_pass")
+            if [[ "$status" == "200" || "$status" == "204" ]]; then
+                success "Authenticated with the temporary password"
+                return 0
+            fi
+        fi
+    fi
+
     echo ""
-    warn "qBittorrent returned HTTP ${QB_STATUS} (expected 200 or 204)"
-    [ "$QB_STATUS" = "401" ] && warn "IP may be temporarily banned. Restart qbittorrent container and try again."
+    warn "qBittorrent returned HTTP ${status:-000} (expected 200 or 204)"
     error "qBittorrent authentication failed. Check QBIT_USER and QBIT_PASS in .env"
-fi
+}
 
-success "qBittorrent authenticated"
+qbit_authenticate
+
+# ------------------------------------------------------------------------------
+#  Harden qBittorrent WebUI auth
+#
+#  Two changes, both of which stop the *arrs from ever being locked out:
+#
+#    1. Set QBIT_PASS as the permanent password. Until one is set, qBittorrent
+#       regenerates a temporary password on every restart, which silently
+#       invalidates the credentials stored in Sonarr/Radarr/Prowlarr.
+#    2. Whitelist the Docker subnet so the *arrs bypass WebUI auth entirely.
+#       Without this, a rotated password means repeated 401s, and qBittorrent
+#       eventually IP-bans the container.
+#
+#  setPreferences takes the password in the clear and hashes it itself, so we
+#  never have to generate a PBKDF2 digest here.
+# ------------------------------------------------------------------------------
+
+echo ""
+info "Hardening qBittorrent WebUI auth..."
+
+if [ -z "${QBIT_PASS:-}" ]; then
+    warn "QBIT_PASS is not set in .env — skipping"
+    warn "qBittorrent will keep regenerating a temporary password on each restart,"
+    warn "which will break the download client connections below."
+else
+    AUTH_SUBNET="${QBIT_AUTH_SUBNET:-}"
+
+    if [ -z "$AUTH_SUBNET" ]; then
+        QBIT_NETWORK=$(docker inspect qbittorrent \
+            --format '{{range $name, $_ := .NetworkSettings.Networks}}{{$name}}{{"\n"}}{{end}}' \
+            2>/dev/null | head -1)
+        if [ -n "$QBIT_NETWORK" ]; then
+            AUTH_SUBNET=$(docker network inspect "$QBIT_NETWORK" \
+                --format '{{range .IPAM.Config}}{{.Subnet}}{{"\n"}}{{end}}' \
+                2>/dev/null | head -1)
+        fi
+    fi
+
+    if [ -z "$AUTH_SUBNET" ]; then
+        warn "Could not auto-detect the Docker subnet — set QBIT_AUTH_SUBNET in .env"
+        warn "Proceeding with the permanent password only"
+        QBIT_PREFS=$(jq -n \
+            --arg pass "$QBIT_PASS" \
+            '{web_ui_password: $pass}')
+    else
+        info "Docker subnet: ${AUTH_SUBNET}"
+        QBIT_PREFS=$(jq -n \
+            --arg pass "$QBIT_PASS" \
+            --arg subnet "$AUTH_SUBNET" \
+            '{
+                web_ui_password: $pass,
+                bypass_auth_subnet_whitelist_enabled: true,
+                bypass_auth_subnet_whitelist: $subnet
+            }')
+    fi
+
+    QB_STATUS=$(curl -s \
+        -o /dev/null \
+        -w "%{http_code}" \
+        -b "$QBIT_COOKIES" \
+        -H "Referer: http://${SERVER_IP}:${QBIT_PORT}" \
+        --data-urlencode "json=${QBIT_PREFS}" \
+        "http://${SERVER_IP}:${QBIT_PORT}/api/v2/app/setPreferences" \
+        2>/dev/null || echo "000")
+
+    if [[ "$QB_STATUS" == "200" || "$QB_STATUS" == "204" ]]; then
+        success "Permanent password set — it now survives container restarts"
+        [ -n "$AUTH_SUBNET" ] && success "Auth bypass enabled for ${AUTH_SUBNET}"
+    else
+        warn "setPreferences returned HTTP ${QB_STATUS} — WebUI auth left unchanged"
+    fi
+fi
 
 # ------------------------------------------------------------------------------
 #  Read *arr API keys
@@ -180,7 +295,7 @@ RESULT=$(curl -sf -X POST \
             {\"name\": \"host\",       \"value\": \"qbittorrent\"},
             {\"name\": \"port\",       \"value\": ${QBIT_PORT}},
             {\"name\": \"username\",   \"value\": \"${QBIT_USER}\"},
-            {\"name\": \"password\",   \"value\": \"${QBIT_PASS}\"},
+            {\"name\": \"password\",   \"value\": \"${QBIT_PASS:-}\"},
             {\"name\": \"tvCategory\", \"value\": \"tv-sonarr\"}
         ]
     }" 2>/dev/null || echo "")
@@ -213,7 +328,7 @@ RESULT=$(curl -sf -X POST \
             {\"name\": \"host\",          \"value\": \"qbittorrent\"},
             {\"name\": \"port\",          \"value\": ${QBIT_PORT}},
             {\"name\": \"username\",      \"value\": \"${QBIT_USER}\"},
-            {\"name\": \"password\",      \"value\": \"${QBIT_PASS}\"},
+            {\"name\": \"password\",      \"value\": \"${QBIT_PASS:-}\"},
             {\"name\": \"movieCategory\", \"value\": \"radarr\"}
         ]
     }" 2>/dev/null || echo "")
@@ -222,6 +337,45 @@ if echo "$RESULT" | jq -e '.id' &>/dev/null; then
     success "qBittorrent connected to Radarr"
 else
     warn "qBittorrent may already be connected to Radarr — skipping"
+fi
+
+# ------------------------------------------------------------------------------
+#  Connect qBittorrent to Prowlarr
+#
+#  Sonarr and Radarr each hand their own grabs to qBittorrent, so this is not
+#  on the automated path. It is what makes the "Search" tab in Prowlarr's own
+#  UI able to grab a release directly, which is the main way to test an
+#  indexer in isolation.
+# ------------------------------------------------------------------------------
+
+echo ""
+info "Connecting qBittorrent to Prowlarr..."
+
+RESULT=$(curl -sf -X POST \
+    "http://${SERVER_IP}:${PROWLARR_PORT}/api/v1/downloadclient" \
+    -H "X-Api-Key: ${PROWLARR_KEY}" \
+    -H "Content-Type: application/json" \
+    -d "{
+        \"name\": \"qBittorrent\",
+        \"implementation\": \"QBittorrent\",
+        \"configContract\": \"QBittorrentSettings\",
+        \"enable\": true,
+        \"protocol\": \"torrent\",
+        \"priority\": 1,
+        \"categories\": [],
+        \"fields\": [
+            {\"name\": \"host\",     \"value\": \"qbittorrent\"},
+            {\"name\": \"port\",     \"value\": ${QBIT_PORT}},
+            {\"name\": \"username\", \"value\": \"${QBIT_USER}\"},
+            {\"name\": \"password\", \"value\": \"${QBIT_PASS:-}\"},
+            {\"name\": \"category\", \"value\": \"prowlarr\"}
+        ]
+    }" 2>/dev/null || echo "")
+
+if echo "$RESULT" | jq -e '.id' &>/dev/null; then
+    success "qBittorrent connected to Prowlarr"
+else
+    warn "qBittorrent may already be connected to Prowlarr — skipping"
 fi
 
 # ------------------------------------------------------------------------------
@@ -371,9 +525,14 @@ echo "======================================"
 echo "  Configuration Complete"
 echo "======================================"
 echo ""
+echo "  qBittorrent WebUI:"
+echo ""
+echo "    User: ${QBIT_USER}"
+echo "    Pass: QBIT_PASS from .env (now set permanently)"
+echo ""
 echo "  Remaining manual steps:"
 echo ""
-echo "  1. Add indexers in Prowlarr"
+echo "  1. Add indexers in Prowlarr — they sync to Sonarr"
 echo "     and Radarr automatically:"
 echo "     http://${SERVER_IP}:${PROWLARR_PORT} > Indexers > Add Indexer"
 echo ""
