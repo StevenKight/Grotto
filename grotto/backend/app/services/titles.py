@@ -47,6 +47,7 @@ from app.db.models import (
 )
 from app.schemas.titles import (
     Availability,
+    AvailabilityEntry,
     CastMember,
     CrewCredit,
     EpisodeDetail,
@@ -55,6 +56,7 @@ from app.schemas.titles import (
     TitleCard,
     TitleDetail,
     TitleKind,
+    TitleRef,
 )
 from app.services.availability import (
     AvailabilityService,
@@ -274,6 +276,77 @@ class TitleService:
             similar=similar,
         )
 
+    async def availability_for(
+        self, db: AsyncSession, refs: list[TitleRef]
+    ) -> list[AvailabilityEntry]:
+        """
+        Where each of these titles stands right now, read rather than cached.
+
+        What the UI polls while something is downloading. Everything else in
+        here is happy with a snapshot up to a minute old; a progress bar isn't,
+        which is why this is the one caller that asks the library to read again
+        (see ServerLibrary.fresh_snapshot).
+
+        One library read answers the whole batch, so polling three downloads
+        costs the same as polling one. The fresh snapshot is written through to
+        `title_availability` as well, so closing a detail page and landing back
+        on a card shows the same number rather than an older one.
+
+        Titles TMDB can't place are dropped: the caller is redrawing badges it
+        already has, and one bad id shouldn't cost it the rest.
+        """
+        if not refs:
+            return []
+
+        library = await self.library.fresh_snapshot()
+        # Imported here rather than at module scope: the request service
+        # resolves titles through this one, so the dependency only runs the
+        # other way at call time.
+        from app.services.requests import RequestService
+
+        pending = await RequestService.pending_title_ids(db)
+
+        entries: list[AvailabilityEntry] = []
+        # Collected rather than settled per title, so one pass of the request
+        # bookkeeping covers the whole batch.
+        snapshots: dict[int, AvailabilitySnapshot] = {}
+
+        for ref in refs:
+            try:
+                title = await self.resolve_title(db, ref.tmdb_id, ref.kind)
+            except (TitleNotFoundError, TmdbError):
+                continue
+
+            snapshot = library.snapshot_for(
+                title.tmdb_namespace,
+                title.tmdb_id,
+                title.title,
+                title.year,
+                has_pending_request=title.id in pending,
+            )
+            row = await self.store_snapshot(
+                db,
+                title,
+                snapshot,
+                (await self.stored_availability(db, [title.id])).get(title.id),
+            )
+            snapshots[title.id] = snapshot
+
+            entries.append(
+                AvailabilityEntry(
+                    tmdb_id=title.tmdb_id,
+                    kind=TitleKind(title.kind),
+                    availability=_availability_of(row),
+                )
+            )
+
+        # This read is fresh, so it can be trusted to say a title has gone and
+        # not merely that the snapshot in hand predates it.
+        await RequestService.reconcile(db, snapshots)
+
+        await db.commit()
+        return entries
+
     async def get_season(
         self, db: AsyncSession, tmdb_id: int, kind: TitleKind, season_number: int
     ) -> SeasonDetail:
@@ -430,10 +503,12 @@ class TitleService:
         if title.is_series and snapshot.episodes:
             await self._store_episode_availability(db, title.id, snapshot)
 
-        # A requested title that has turned up closes its requests out, which
-        # is what the arrival notifications in a later slice will read.
-        if snapshot.is_on_server:
-            await RequestService.mark_available(db, {title.id})
+        # A requested title that has turned up - or that has since been pulled
+        # out of Sonarr/Radarr - closes its requests out, which is what the
+        # arrival notifications in a later slice will read. This read is the
+        # title's own rather than a shared snapshot, so it can be trusted to
+        # say which.
+        await RequestService.reconcile(db, {title.id: snapshot})
 
         return row
 
@@ -463,10 +538,13 @@ class TitleService:
             # the honest answer is the one that offers a Request button -
             # unless somebody has already pressed it, in which case saying
             # "not on your server" would invite them to press it again.
+            # `reachable` is what keeps that guess from being read as a fact
+            # about the title by anything that acts on one.
             return AvailabilitySnapshot(
                 status=AvailabilityStatus.REQUESTED
                 if has_pending_request
-                else AvailabilityStatus.MISSING
+                else AvailabilityStatus.MISSING,
+                reachable=False,
             )
 
     async def store_snapshot(
@@ -498,12 +576,13 @@ class TitleService:
         row.episodes_have = snapshot.episodes_have
         row.episodes_total = snapshot.episodes_total
         row.progress_pct = snapshot.progress_pct
-        row.quality = snapshot.quality
-        # Sonarr reports a file's languages per *episode*, so a library read -
-        # which is per series - never carries them; only opening a title,
-        # which reads its episodes, learns them. Keep what we already know
-        # rather than letting a browse page's refresh erase it, because
+        # Sonarr reports a file's quality and languages per *episode*, so a
+        # library read - which is per series - never carries them; only opening
+        # a title, which reads its episodes, learns them. Keep what we already
+        # know rather than letting a browse page's refresh erase it, because
         # nothing would ever put it back until someone opened the title again.
+        if snapshot.quality or not row.quality:
+            row.quality = snapshot.quality
         if snapshot.audio_languages or not row.audio_languages:
             row.audio_languages = list(snapshot.audio_languages)
         if snapshot.subtitle_languages or not row.subtitle_languages:
@@ -755,9 +834,33 @@ class TitleService:
         Availability comes from the caller's library snapshot rather than a
         lookup per title, which is what keeps a page of fifty results to one
         Sonarr/Radarr read (see app/services/library.py).
+
+        A snapshot the cache already holds and still considers fresh wins over
+        the library's view of the same title, because the library snapshot can
+        be up to LIBRARY_TTL_SECONDS old while a stored row is at most
+        AVAILABILITY_TTL_SECONDS old. Writing it anyway is what made a download
+        that had just been watched to 100% on the detail page fall back to the
+        percentage the last library read happened to catch.
+
+        A title somebody has an open request for is also never written *down*
+        to missing from here, however stale its row. A request deliberately
+        backdates the row it writes so the next real read refreshes it, and
+        this is not a real read - it is a snapshot that can predate the add.
+        Letting it win left the title reading "Not on server" with a request
+        still open behind it, which is a card that can't recover: nothing
+        would call it transient again, so nothing would ever look it up and
+        settle the request either way. Only the per-title read and the
+        availability poll are allowed to reach that conclusion.
         """
         cards: list[TitleCard] = []
         maps: dict[str, dict[int, str]] = {}
+
+        # Imported here rather than at module scope: the request service
+        # resolves titles through this one, so the dependency only runs the
+        # other way at call time.
+        from app.services.requests import RequestService
+
+        awaited = await RequestService.open_title_ids(db)
 
         for entry in entries:
             namespace = list_entry_namespace(entry)
@@ -767,11 +870,13 @@ class TitleService:
             title = await self.upsert_list_entry(
                 db, entry, namespace, genres=genre_names_from_ids(entry, maps[namespace])
             )
-            stored = await self.stored_availability(db, [title.id])
-            snapshot = library.snapshot_for(
-                namespace, title.tmdb_id, title.title, title.year
-            )
-            row = await self.store_snapshot(db, title, snapshot, stored.get(title.id))
+            row = (await self.stored_availability(db, [title.id])).get(title.id)
+            if row is None or not row.is_fresh(self.availability_ttl):
+                snapshot = library.snapshot_for(
+                    namespace, title.tmdb_id, title.title, title.year
+                )
+                if not (row is not None and title.id in awaited and snapshot.is_off_server):
+                    row = await self.store_snapshot(db, title, snapshot, row)
             cards.append(TitleCard(**self.card_fields(title, row, state)))
 
         return cards
@@ -806,14 +911,7 @@ class TitleService:
             "backdrop_path": title.backdrop_path,
             "genres": list(title.genres or []),
             "rating": title.tmdb_rating,
-            "availability": Availability(
-                status=AvailabilityStatus(availability.status),
-                episodes_have=availability.episodes_have,
-                episodes_total=availability.episodes_total,
-                progress_pct=availability.progress_pct,
-                quality=availability.quality,
-                available_at=availability.available_at,
-            ),
+            "availability": _availability_of(availability),
         }
 
 
@@ -874,6 +972,18 @@ async def get_or_create(
 # ---------------------------------------------------------------------------
 # Payload helpers
 # ---------------------------------------------------------------------------
+
+
+def _availability_of(row: TitleAvailability) -> Availability:
+    """The stored availability row as the API reports it."""
+    return Availability(
+        status=AvailabilityStatus(row.status),
+        episodes_have=row.episodes_have,
+        episodes_total=row.episodes_total,
+        progress_pct=row.progress_pct,
+        quality=row.quality,
+        available_at=row.available_at,
+    )
 
 
 def _kind_for(payload: dict[str, Any], namespace: str, sonarr_series_type: str | None) -> str:

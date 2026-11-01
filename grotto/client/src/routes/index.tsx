@@ -10,7 +10,6 @@ import Shows from '@/routes/pages/Shows'
 import Anime from '@/routes/pages/Anime'
 import MyList from '@/routes/pages/MyList'
 import Search from '@/routes/pages/Search'
-import TitleDetail from '@/routes/pages/TitleDetail'
 
 export const router = createBrowserRouter([
   {
@@ -29,9 +28,8 @@ export const router = createBrowserRouter([
       { path: '/anime', element: <Anime /> },
       { path: '/my-list', element: <MyList /> },
       { path: '/search', element: <Search /> },
-      // The detail page is a modal with its own URL, so Back closes it and
-      // a title can be linked to. `kind` rides along as a query parameter.
-      { path: '/title/:tmdbId', element: <TitleDetail /> },
+      // There is no route for a title: the detail modal covers whichever of
+      // these is underneath rather than replacing it. See TitleModalContext.
     ],
   },
 ])

@@ -137,7 +137,7 @@ function RequestMissing({
       onClick={() => {
         setRequested(season.season_number)
         requestEpisodes(
-          title,
+          { ...title, status },
           missing.map((episode) => [episode.season, episode.number] as [number, number]),
         )
       }}

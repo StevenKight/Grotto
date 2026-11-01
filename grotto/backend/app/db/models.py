@@ -81,10 +81,16 @@ SCOPE_EPISODES = "episodes"
 
 # Where a request stands. PENDING has not reached Sonarr/Radarr yet, which is
 # the one state that shows as "Requested" on a title the server doesn't have.
+# FAILED and CANCELLED are both dead ends but mean different things, and the
+# difference is whose fault it is: FAILED is Grotto never getting the ask
+# through, CANCELLED is the ask having arrived and then been undone on the
+# server - the title removed from Sonarr/Radarr, or unmonitored so nothing is
+# looking for it any more.
 REQUEST_PENDING = "pending"
 REQUEST_SENT = "sent"
 REQUEST_AVAILABLE = "available"
 REQUEST_FAILED = "failed"
+REQUEST_CANCELLED = "cancelled"
 
 # Statuses a request can still move out of on its own. Used by the dispatch
 # loop to find its work, and by availability to decide what counts as
@@ -507,7 +513,9 @@ class Request(Base):
         next_attempt_at: The earliest the dispatch loop should try again.
             Backoff is expressed as a time rather than a sleep so it survives
             a restart.
-        dispatched_at: When Sonarr/Radarr accepted it.
+        dispatched_at: When Sonarr/Radarr accepted it. Also what decides
+            whether a request is old enough to be judged gone rather than
+            merely not showing up in the library yet.
         fulfilled_at: When the title became watchable.
     """
 

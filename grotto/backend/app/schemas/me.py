@@ -25,19 +25,8 @@ from app.db.models import (
     SCOPE_SEASON,
     SCOPE_TITLE,
 )
-from app.schemas.titles import TitleCard, TitleKind
+from app.schemas.titles import TitleCard, TitleKind, TitleRef
 from app.services.availability import AvailabilityStatus
-
-
-class TitleRef(BaseModel):
-    """
-    The smallest way to name a title: an id plus which namespace it's in.
-
-    A TMDB id alone is ambiguous, so every per-user write takes both.
-    """
-
-    tmdb_id: int
-    kind: TitleKind
 
 
 class RequestableTitle(TitleRef):

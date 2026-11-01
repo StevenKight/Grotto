@@ -1,12 +1,12 @@
 import { Link } from 'react-router'
 import { Clock, X } from 'lucide-react'
 import type { RecentSearchEntry, SearchSuggestions, TitleCard } from '@/api'
-import { useTitleState } from '@/context/TitleStateContext'
+import { useTitleModal } from '@/context/TitleModalContext'
+import { useAvailabilityWatch, useTitleState } from '@/context/TitleStateContext'
 import { availabilityLine, STATUS_DOT } from '@/lib/availability'
 import { browseAllPath } from '@/lib/categoryPath'
 import { KIND_LABEL, KIND_PAGE_LABEL } from '@/lib/kindLabel'
 import { tmdbImage } from '@/lib/tmdb'
-import { titlePath } from '@/lib/titlePath'
 import { cn } from '@/lib/utils'
 
 /**
@@ -123,13 +123,16 @@ export default function SearchStart({
  */
 function PopularItem({ item, rank }: { item: TitleCard; rank: number }) {
   const { resolve } = useTitleState()
-  const status = resolve(item).status
+  const { availability, status } = resolve(item)
+  useAvailabilityWatch(item)
+  const { open } = useTitleModal()
   const art = tmdbImage(item.backdrop_path, 'w300') ?? tmdbImage(item.poster_path, 'w185')
 
   return (
-    <Link
-      to={titlePath(item.tmdb_id, item.kind)}
-      className="-ml-2 flex items-center gap-3 rounded-lg p-2 transition-colors hover:bg-white/4"
+    <button
+      type="button"
+      onClick={() => open(item.tmdb_id, item.kind)}
+      className="-ml-2 flex w-full items-center gap-3 rounded-lg p-2 text-left transition-colors hover:bg-white/4"
     >
       <span className="w-6.5 shrink-0 text-center font-display text-[22px] font-bold text-faint tabular-nums">
         {rank}
@@ -150,11 +153,11 @@ function PopularItem({ item, rank }: { item: TitleCard; rank: number }) {
             className={cn('size-1.5 shrink-0 rounded-full', STATUS_DOT[status])}
           />
           <span className="truncate">
-            {availabilityLine({ ...item.availability, status }, item.kind !== 'movie')}
+            {availabilityLine(availability, item.kind !== 'movie')}
           </span>
         </span>
       </span>
-    </Link>
+    </button>
   )
 }
 

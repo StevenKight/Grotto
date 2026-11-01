@@ -123,6 +123,23 @@ class LibrarySnapshot:
     series_by_title_year: dict[tuple[str, int | None], SeriesResult] = field(
         default_factory=dict
     )
+    # Whether each library answered. A backend that didn't leaves its half of
+    # the snapshot empty, which looks exactly like a library with nothing in
+    # it, and the two have to be told apart by anything concluding a title is
+    # gone rather than just drawing a badge. See AvailabilitySnapshot.reachable.
+    radarr_read: bool = False
+    sonarr_read: bool = False
+    # When the libraries were actually read. A snapshot is reused for
+    # LIBRARY_TTL_SECONDS, so "this title isn't here" can be minutes old - old
+    # enough to predate the add that put it there. Anything acting on an
+    # absence has to know how stale the absence is; see
+    # RequestService.reconcile.
+    built_at: float = field(default_factory=time.monotonic)
+
+    @property
+    def age_seconds(self) -> float:
+        """How long ago the libraries were read."""
+        return max(0.0, time.monotonic() - self.built_at)
 
     def entries_for_namespace(self, namespace: str) -> list[LibraryEntry]:
         """Entries in one TMDB namespace that can be matched to TMDB at all."""
@@ -139,11 +156,31 @@ class LibrarySnapshot:
         }
 
     def snapshot_for(
-        self, namespace: str, tmdb_id: int, title: str, year: int | None
+        self,
+        namespace: str,
+        tmdb_id: int,
+        title: str,
+        year: int | None,
+        *,
+        has_pending_request: bool = False,
     ) -> AvailabilitySnapshot:
-        """Best-effort availability for a title we only know from TMDB."""
+        """
+        Best-effort availability for a title we only know from TMDB.
+
+        Args:
+            has_pending_request: Whether Grotto holds a request for this title
+                that it hasn't dispatched yet. Rule 3 of the status order, and
+                the difference between a just-pressed Request reading as
+                "Requested" and flickering back to "Not on server" until
+                Sonarr/Radarr catches up.
+        """
         if namespace == NAMESPACE_MOVIE:
-            return resolve_movie(self.movies_by_tmdb.get(tmdb_id))
+            snapshot = resolve_movie(
+                self.movies_by_tmdb.get(tmdb_id),
+                has_pending_request=has_pending_request,
+            )
+            snapshot.reachable = self.radarr_read
+            return snapshot
 
         series = self.series_by_tmdb.get(tmdb_id) or self.series_by_title_year.get(
             (title.casefold(), year)
@@ -152,8 +189,17 @@ class LibrarySnapshot:
             # Without a TVDB id we can't tell "not added yet" from "can't be
             # added", and claiming the second would hide a Request button
             # that works. Missing is the safe answer.
-            return AvailabilitySnapshot(status=AvailabilityStatus.MISSING)
-        return resolve_series(series, tvdb_id=series.tvdb_id)
+            return AvailabilitySnapshot(
+                status=AvailabilityStatus.REQUESTED
+                if has_pending_request
+                else AvailabilityStatus.MISSING,
+                reachable=self.sonarr_read,
+            )
+        snapshot = resolve_series(
+            series, tvdb_id=series.tvdb_id, has_pending_request=has_pending_request
+        )
+        snapshot.reachable = self.sonarr_read
+        return snapshot
 
 
 def build_snapshot(sonarr: SonarrClient, radarr: RadarrClient) -> LibrarySnapshot:
@@ -181,6 +227,7 @@ def build_snapshot(sonarr: SonarrClient, radarr: RadarrClient) -> LibrarySnapsho
                     snapshot=resolve_movie(movie),
                 )
             )
+        snapshot.radarr_read = True
     except BACKEND_ERRORS:
         pass
 
@@ -202,6 +249,7 @@ def build_snapshot(sonarr: SonarrClient, radarr: RadarrClient) -> LibrarySnapsho
                     snapshot=resolve_series(series, tvdb_id=series.tvdb_id),
                 )
             )
+        snapshot.sonarr_read = True
     except BACKEND_ERRORS:
         pass
 
@@ -236,6 +284,7 @@ class _SnapshotCache:
     """
 
     def __init__(self) -> None:
+        self._built_at = 0.0
         self._expires_at = 0.0
         self._value: LibrarySnapshot | None = None
         self._lock = asyncio.Lock()
@@ -244,13 +293,42 @@ class _SnapshotCache:
         async with self._lock:
             if self._value is not None and self._expires_at > time.monotonic():
                 return self._value
-            value = await build()
-            self._value = value
-            self._expires_at = time.monotonic() + ttl_seconds
-            return value
+            return await self._build(build, ttl_seconds)
+
+    async def refresh(
+        self, build, ttl_seconds: int, min_age_seconds: float
+    ) -> LibrarySnapshot:
+        """
+        Read the libraries again now, rather than waiting for the TTL.
+
+        What the availability poll needs: somebody is watching a download, and
+        a five-minute-old snapshot is the thing they're complaining about. The
+        new snapshot replaces the cached one, so the work also makes every
+        other surface current.
+
+        ``min_age_seconds`` is a floor, not a TTL: it stops several open tabs -
+        or one page polling a few titles at once - from each triggering their
+        own library read seconds apart.
+        """
+        async with self._lock:
+            if (
+                self._value is not None
+                and time.monotonic() - self._built_at < min_age_seconds
+            ):
+                return self._value
+            return await self._build(build, ttl_seconds)
+
+    async def _build(self, build, ttl_seconds: int) -> LibrarySnapshot:
+        value = await build()
+        now = time.monotonic()
+        self._value = value
+        self._built_at = now
+        self._expires_at = now + ttl_seconds
+        return value
 
     def clear(self) -> None:
         self._value = None
+        self._built_at = 0.0
         self._expires_at = 0.0
 
 
@@ -268,7 +346,9 @@ class ServerLibrary:
     ) -> None:
         self._sonarr = sonarr
         self._radarr = radarr
-        self.ttl_seconds = get_settings().LIBRARY_TTL_SECONDS
+        settings = get_settings()
+        self.ttl_seconds = settings.LIBRARY_TTL_SECONDS
+        self.poll_min_seconds = settings.LIBRARY_POLL_MIN_SECONDS
 
     @property
     def sonarr(self) -> SonarrClient:
@@ -285,6 +365,17 @@ class ServerLibrary:
     async def snapshot(self) -> LibrarySnapshot:
         """The current snapshot, reading the libraries only if it has aged out."""
         return await snapshot_cache.get(self._build, self.ttl_seconds)
+
+    async def fresh_snapshot(self) -> LibrarySnapshot:
+        """
+        A snapshot read now, for callers that can't accept a stale one.
+
+        The availability poll is the only one: a progress bar that is up to
+        LIBRARY_TTL_SECONDS behind is exactly the lag it exists to remove.
+        """
+        return await snapshot_cache.refresh(
+            self._build, self.ttl_seconds, self.poll_min_seconds
+        )
 
     async def _build(self) -> LibrarySnapshot:
         """

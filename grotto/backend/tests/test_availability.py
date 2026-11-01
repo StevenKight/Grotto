@@ -66,8 +66,11 @@ def series_result(**overrides):
     return SonarrClient._to_series_result(raw, None)
 
 
-def download_status(size: float = 1000.0, left: float = 400.0):
-    return RadarrClient._to_download_status({"status": "downloading", "size": size, "sizeleft": left})
+def download_status(size: float = 1000.0, left: float = 400.0, state: str | None = None):
+    record = {"status": "downloading", "size": size, "sizeleft": left}
+    if state is not None:
+        record["trackedDownloadState"] = state
+    return RadarrClient._to_download_status(record)
 
 
 # ---------------------------------------------------------------------------
@@ -107,6 +110,39 @@ class TestMovieRules:
         snapshot = resolve_movie(movie)
         assert snapshot.status is AvailabilityStatus.DOWNLOADING
         assert snapshot.progress_pct == 75
+
+    def test_importing_entry_over_a_file_is_ready(self):
+        """
+        A download Radarr is importing, with the file already there, is done.
+
+        Radarr keeps the queue entry while it moves the file into the library
+        and for a while after. Reading it as progress is what used to hold a
+        watchable movie at "Downloading 100%" minutes after it arrived.
+        """
+        movie = movie_result()
+        movie.download_status = download_status(size=1000, left=0, state="importing")
+        snapshot = resolve_movie(movie)
+        assert snapshot.status is AvailabilityStatus.READY
+        assert snapshot.progress_pct is None
+
+    def test_finished_entry_over_a_file_is_ready(self):
+        """A zero remainder says the transfer is over a moment before the state does."""
+        movie = movie_result()
+        movie.download_status = download_status(size=1000, left=0)
+        assert resolve_movie(movie).status is AvailabilityStatus.READY
+
+    def test_importing_entry_without_a_file_is_still_downloading(self):
+        """
+        Importing, with nothing on disk yet, is still something to wait for.
+
+        "Downloading 100%" is the honest answer here: the bytes are in, the
+        file isn't, and there is nothing to play.
+        """
+        movie = movie_result(hasFile=False, movieFile=None)
+        movie.download_status = download_status(size=1000, left=0, state="importing")
+        snapshot = resolve_movie(movie)
+        assert snapshot.status is AvailabilityStatus.DOWNLOADING
+        assert snapshot.progress_pct == 100
 
     def test_monitored_without_file_is_searching(self):
         snapshot = resolve_movie(movie_result(hasFile=False, monitored=True, movieFile=None))
@@ -276,6 +312,30 @@ class TestSeriesRules:
         snapshot = resolve_series(series, [], {}, tvdb_id=81189)
         assert snapshot.status is AvailabilityStatus.DOWNLOADING
         assert snapshot.progress_pct == 50
+
+    def test_series_level_entry_that_already_landed_is_ready(self):
+        """
+        The same entry, once Sonarr has every episode, is history not progress.
+
+        Sonarr leaves a finished download in the queue while it imports, so
+        without this a complete show would read as downloading from a card
+        until the entry aged out. The movie rule is the same; see
+        has_handed_over.
+        """
+        series = SonarrClient._to_series_result(
+            {
+                "id": 12,
+                "tvdbId": 81189,
+                "title": "Breaking Bad",
+                "monitored": True,
+                "genres": [],
+                "ratings": {},
+                "statistics": {"episodeFileCount": 2, "episodeCount": 2},
+            },
+            download_status(size=1000, left=0, state="importing"),
+        )
+        snapshot = resolve_series(series, [], {}, tvdb_id=81189)
+        assert snapshot.status is AvailabilityStatus.READY
 
 
 # ---------------------------------------------------------------------------

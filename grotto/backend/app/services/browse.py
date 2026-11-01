@@ -46,6 +46,7 @@ from app.config import get_settings
 from app.db.models import (
     NAMESPACE_MOVIE,
     NAMESPACE_TV,
+    Request,
     Title,
     TitleAvailability,
 )
@@ -221,7 +222,7 @@ class BrowseService:
         library = await self.library.snapshot()
         on_server = await self._resolve(db, _by_added(_on_server(library.entries)))
         trending = await self._trending_cards(db, "all", library, state=state)
-        requested = await self._requested_cards(db, user_id, state)
+        requested = await self._requested_cards(db, user_id, library, state)
         loved_title, loved = await self._loved_cards(db, user_id, library, state)
 
         rows = [
@@ -260,7 +261,11 @@ class BrowseService:
         return RowsPage(hero=hero, rows=rows)
 
     async def _requested_cards(
-        self, db: AsyncSession, user_id: int | None, state: UserTitleState
+        self,
+        db: AsyncSession,
+        user_id: int | None,
+        library: LibrarySnapshot,
+        state: UserTitleState,
     ) -> list[TitleCard]:
         """
         What this user has asked for and not yet got, newest first.
@@ -268,6 +273,13 @@ class BrowseService:
         Only their own: unlike availability, which is a fact about the server,
         "Your requests" is the row you check to see whether the thing *you*
         asked for is on its way.
+
+        This is also where requests get swept. Everywhere else settles a
+        request as a side effect of reading its title, which only happens while
+        the title still looks like it is coming - so a request whose title had
+        already been written off was never looked at again and stayed in this
+        row for good. The row that shows them is the one place guaranteed to
+        see every one, so it checks them against the library itself.
         """
         if user_id is None:
             return []
@@ -276,27 +288,60 @@ class BrowseService:
         if not requests:
             return []
 
-        # Several requests can name the same title - a season, then another
-        # season - and it should still be one card.
+        titles = await self._request_titles(db, requests)
+        await RequestService.reconcile(
+            db,
+            {
+                title.id: library.snapshot_for(
+                    title.tmdb_namespace, title.tmdb_id, title.title, title.year
+                )
+                for title in titles.values()
+            },
+            # The snapshot is shared and can be minutes old, which reconcile
+            # needs to know before it believes an absence.
+            evidence_age_seconds=library.age_seconds,
+        )
+
+        # Re-read, because the sweep may well have closed some of these out,
+        # and a row that still listed them would be the whole bug again.
+        requests = await RequestService.open_for_user(db, user_id)
+        titles = await self._request_titles(db, requests)
+        rows = await self.titles.stored_availability(db, list(titles))
+
+        cards: list[TitleCard] = []
+        for title_id in titles:
+            title, row = titles[title_id], rows.get(title_id)
+            if row is not None:
+                cards.append(TitleCard(**TitleService.card_fields(title, row, state)))
+        return cards
+
+    async def _request_titles(
+        self, db: AsyncSession, requests: list[Request]
+    ) -> dict[int, Title]:
+        """
+        The titles a list of requests names, newest request first.
+
+        Several requests can name the same title - a season, then another
+        season - and it should still be one card.
+        """
         title_ids: list[int] = []
         for request in requests:
             if request.title_id not in title_ids:
                 title_ids.append(request.title_id)
 
-        titles = {
+        found = {
             title.id: title
             for title in await db.scalars(
                 select(Title).where(Title.id.in_(title_ids[:ROW_LIMIT]))
             )
         }
-        rows = await self.titles.stored_availability(db, list(titles))
-
-        cards: list[TitleCard] = []
-        for title_id in title_ids[:ROW_LIMIT]:
-            title, row = titles.get(title_id), rows.get(title_id)
-            if title is not None and row is not None:
-                cards.append(TitleCard(**TitleService.card_fields(title, row, state)))
-        return cards
+        # Rebuilt in request order: the query above doesn't preserve it, and
+        # the row is newest first.
+        return {
+            title_id: found[title_id]
+            for title_id in title_ids[:ROW_LIMIT]
+            if title_id in found
+        }
 
     async def _loved_cards(
         self,

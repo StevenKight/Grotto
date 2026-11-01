@@ -2,7 +2,9 @@ import {
   createContext,
   useCallback,
   useContext,
+  useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react'
@@ -10,10 +12,11 @@ import {
   addToMyListApiMeListTmdbIdPut as addToList,
   clearRatingApiMeRatingsTmdbIdDelete as clearRatingCall,
   createRequestApiRequestsPost as createRequest,
+  getAvailabilityApiTitlesAvailabilityPost as getAvailability,
   rateTitleApiMeRatingsTmdbIdPut as rateTitle,
   removeFromMyListApiMeListTmdbIdDelete as removeFromList,
 } from '@/api'
-import type { AvailabilityStatus, TitleCard, TitleKind } from '@/api'
+import type { Availability, AvailabilityStatus, TitleCard, TitleKind } from '@/api'
 import { useToast } from '@/context/ToastContext'
 
 /**
@@ -32,6 +35,12 @@ import { useToast } from '@/context/ToastContext'
  * Nothing is pre-loaded: a card arrives from the API already carrying
  * `in_my_list` and `my_rating`, so this only holds what has *changed* since
  * the page loaded. `resolve` is what merges the two.
+ *
+ * Availability is the one thing in here that changes without anybody pressing
+ * anything, so the store also polls it - see useAvailabilityPoll at the
+ * bottom. That makes the store the newest thing on the page by definition,
+ * which is why every surface should read availability through `resolve`
+ * rather than off the card it was handed.
  */
 
 /** A title's identity. The same TMDB id can be both a film and a series. */
@@ -45,7 +54,12 @@ export function titleKey(tmdbId: number, kind: TitleKind): TitleKey {
 interface TitleOverride {
   in_my_list?: boolean
   my_rating?: number | null
-  status?: AvailabilityStatus
+  /**
+   * Availability fields that have changed since the card was fetched - the
+   * status a Request just set, or everything the poll last read. Partial
+   * because a request knows the new status and nothing else.
+   */
+  availability?: Partial<Availability>
   /** The save date, kept so Undo can restore it rather than inventing now. */
   added_at?: string | null
 }
@@ -54,6 +68,13 @@ interface TitleOverride {
 export interface ResolvedTitle {
   in_my_list: boolean
   my_rating: number | null
+  /**
+   * The card's availability with anything newer merged in. Read this rather
+   * than the card's own `availability`: a card is only as current as the page
+   * load that fetched it, and a download moves.
+   */
+  availability: Availability
+  /** `availability.status`, which is all most callers want. */
   status: AvailabilityStatus
 }
 
@@ -66,6 +87,11 @@ interface TitleStateContextValue {
   rate: (item: RateTarget, value: number) => Promise<void>
   /** Applies state the page fetched itself, e.g. after a Request all. */
   apply: (tmdbId: number, kind: TitleKind, override: TitleOverride) => void
+  /**
+   * Adds a title to the availability poll until the returned function is
+   * called. Use the `useAvailabilityWatch` hook rather than this directly.
+   */
+  watch: (tmdbId: number, kind: TitleKind) => () => void
 }
 
 interface ListTarget {
@@ -83,7 +109,7 @@ interface RequestTarget {
   kind: TitleKind
   title: string
   /** The badge's current status, so a failed request can put it back. */
-  status?: AvailabilityStatus
+  status: AvailabilityStatus
 }
 
 interface RateTarget {
@@ -124,6 +150,7 @@ export function TitleStateProvider({ children }: { children: ReactNode }) {
   const resolve = useCallback<TitleStateContextValue['resolve']>(
     (item) => {
       const override = overrides[titleKey(item.tmdb_id, item.kind)] ?? {}
+      const availability = { ...item.availability, ...override.availability }
       return {
         in_my_list: override.in_my_list ?? item.in_my_list ?? false,
         // Key presence rather than ??, because a cleared rating is stored as
@@ -131,7 +158,8 @@ export function TitleStateProvider({ children }: { children: ReactNode }) {
         // card was rendered with.
         my_rating:
           'my_rating' in override ? (override.my_rating ?? null) : (item.my_rating ?? null),
-        status: override.status ?? item.availability.status,
+        availability,
+        status: availability.status,
       }
     },
     [overrides],
@@ -209,7 +237,7 @@ export function TitleStateProvider({ children }: { children: ReactNode }) {
       // Only a whole-title request changes the title's own badge. Asking for
       // missing episodes of a show that is already partly here doesn't make
       // the show "requested" - it is still partly here.
-      if (body.scope === 'title') merge(key, { status: 'requested' })
+      if (body.scope === 'title') merge(key, { availability: { status: 'requested' } })
 
       try {
         const { data } = await createRequest({
@@ -222,10 +250,10 @@ export function TitleStateProvider({ children }: { children: ReactNode }) {
           },
           throwOnError: true,
         })
-        if (data) merge(key, { status: data.availability })
+        if (data) merge(key, { availability: { status: data.availability } })
         showToast(successMessage)
       } catch (error) {
-        if (body.scope === 'title') merge(key, { status: previous })
+        if (body.scope === 'title') merge(key, { availability: { status: previous } })
         showToast(requestErrorMessage(error, item.title))
         throw error
       }
@@ -298,9 +326,11 @@ export function TitleStateProvider({ children }: { children: ReactNode }) {
     [merge, showToast],
   )
 
+  const { watch } = useAvailabilityPoll(merge)
+
   const value = useMemo(
-    () => ({ resolve, toggleList, request, requestEpisodes, rate, apply }),
-    [resolve, toggleList, request, requestEpisodes, rate, apply],
+    () => ({ resolve, toggleList, request, requestEpisodes, rate, apply, watch }),
+    [resolve, toggleList, request, requestEpisodes, rate, apply, watch],
   )
 
   return <TitleStateContext.Provider value={value}>{children}</TitleStateContext.Provider>
@@ -310,6 +340,158 @@ export function useTitleState(): TitleStateContextValue {
   const ctx = useContext(TitleStateContext)
   if (!ctx) throw new Error('useTitleState must be used inside <TitleStateProvider>')
   return ctx
+}
+
+/* -------------------------------------------------------------------------
+   Keeping a download's progress current
+   ------------------------------------------------------------------------- */
+
+/**
+ * Statuses that are going to change on their own, so they're worth watching.
+ *
+ * `searching` is in here even though it can last days - a show nobody has
+ * seeded yet sits there indefinitely - because it is also the state a request
+ * passes through on its way to downloading, and a badge that froze on
+ * "Searching" until you reloaded would be the same complaint again. The cost
+ * of watching one that never moves is one request every POLL_MS while the tab
+ * is in front of you, which the server's own LIBRARY_POLL_MIN_SECONDS floor
+ * keeps from turning into Sonarr/Radarr traffic.
+ */
+const TRANSIENT_STATUSES: AvailabilityStatus[] = ['downloading', 'requested', 'searching']
+
+/**
+ * How often the watched titles are re-read.
+ *
+ * Fast enough that a progress bar reads as movement, slow enough that one
+ * open page isn't hammering Sonarr and Radarr. The server also won't re-read
+ * the libraries more than once every LIBRARY_POLL_MIN_SECONDS however often
+ * it is asked, so a tighter interval here would buy nothing.
+ */
+const POLL_MS = 8000
+
+/** The server's AVAILABILITY_BATCH_LIMIT. Over it, the poll is refused. */
+const POLL_BATCH_LIMIT = 24
+
+/**
+ * Keeps whatever is mid-flight on screen up to date.
+ *
+ * The problem this solves: a card is only as current as the page load that
+ * fetched it, so a download would sit at whatever percentage it happened to
+ * be at when you arrived until you reloaded. Availability is also the one
+ * thing on a card that changes without anybody touching it.
+ *
+ * It polls what is both **on screen** and **not finished** - registered by
+ * `useAvailabilityWatch` from the components that draw availability - and
+ * stops the moment that set empties, which it does as soon as everything has
+ * arrived. One request covers every watched title, so three downloads cost
+ * the same as one; the results go into the same override store as everything
+ * else, so a poll updates the hero, the rails, and the open detail modal
+ * together.
+ */
+function useAvailabilityPoll(merge: (key: TitleKey, override: TitleOverride) => void) {
+  // Ref-counted: the same title is often on screen two or three times, and it
+  // should stay watched until the last of them is gone. The count lives in a
+  // ref and the *key list* in state, so mounting a second card for a title
+  // already being watched doesn't restart the loop.
+  const counts = useRef(new Map<TitleKey, { count: number; tmdb_id: number; kind: TitleKind }>())
+  const [watching, setWatching] = useState<TitleKey[]>([])
+
+  const watch = useCallback((tmdbId: number, kind: TitleKind) => {
+    const key = titleKey(tmdbId, kind)
+    const entry = counts.current.get(key)
+    if (entry) entry.count += 1
+    else {
+      counts.current.set(key, { count: 1, tmdb_id: tmdbId, kind })
+      setWatching((current) => [...current, key])
+    }
+
+    return () => {
+      const current = counts.current.get(key)
+      if (!current) return
+      current.count -= 1
+      if (current.count > 0) return
+      counts.current.delete(key)
+      setWatching((keys) => keys.filter((k) => k !== key))
+    }
+  }, [])
+
+  // The joined key list rather than the array, so a re-render with the same
+  // titles in it doesn't restart the timer and push the next read out.
+  const pollKey = watching.join(',')
+
+  useEffect(() => {
+    if (!pollKey) return
+
+    let stopped = false
+    let reading = false
+    let timer = 0
+
+    const read = async () => {
+      const titles = [...counts.current.values()]
+        .slice(0, POLL_BATCH_LIMIT)
+        .map(({ tmdb_id, kind }) => ({ tmdb_id, kind }))
+      if (!titles.length) return
+
+      const { data } = await getAvailability({ body: { titles } })
+      if (stopped || !data) return
+      for (const entry of data.items) {
+        merge(titleKey(entry.tmdb_id, entry.kind), { availability: entry.availability })
+      }
+    }
+
+    const tick = async () => {
+      reading = true
+      // Nothing on screen needs updating while the tab is in the background,
+      // so a page left open overnight costs nothing until it is looked at.
+      // A failed read is not worth saying anything about either: the card
+      // still shows the last thing we knew and the next pass is seconds away.
+      if (!document.hidden) await read().catch(() => {})
+      reading = false
+      if (!stopped) timer = window.setTimeout(tick, POLL_MS)
+    }
+
+    // The first read waits a beat: whatever is on screen was just fetched.
+    timer = window.setTimeout(tick, POLL_MS)
+
+    // Coming back to the tab is the one moment the cards are certainly stale,
+    // so it reads straight away rather than after another whole interval. A
+    // read already in flight is left to schedule the next one itself, or this
+    // would end up with two chains of timers running.
+    const onVisible = () => {
+      if (document.hidden || stopped || reading) return
+      window.clearTimeout(timer)
+      tick()
+    }
+    document.addEventListener('visibilitychange', onVisible)
+
+    return () => {
+      stopped = true
+      window.clearTimeout(timer)
+      document.removeEventListener('visibilitychange', onVisible)
+    }
+  }, [pollKey, merge])
+
+  return { watch }
+}
+
+/**
+ * Keeps one title's availability current for as long as it isn't settled.
+ *
+ * Call it from anything that draws availability. It is a no-op for a title
+ * that is on the server or can't be requested - which is almost all of them -
+ * so the cost is one effect per card rather than any traffic.
+ */
+export function useAvailabilityWatch(
+  item: Pick<TitleCard, 'tmdb_id' | 'kind' | 'in_my_list' | 'my_rating' | 'availability'>,
+): void {
+  const { resolve, watch } = useTitleState()
+  const { tmdb_id, kind } = item
+  const transient = TRANSIENT_STATUSES.includes(resolve(item).status)
+
+  useEffect(() => {
+    if (!transient) return
+    return watch(tmdb_id, kind)
+  }, [transient, tmdb_id, kind, watch])
 }
 
 /**

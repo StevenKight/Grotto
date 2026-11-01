@@ -1,12 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
-import { Link } from 'react-router'
 import { Check, Clock, Download, Info, Play, Plus, Sparkles } from 'lucide-react'
 import type { HeroSlide } from '@/api'
+import { useTitleModal } from '@/context/TitleModalContext'
 import { useToast } from '@/context/ToastContext'
-import { useTitleState } from '@/context/TitleStateContext'
+import { useAvailabilityWatch, useTitleState } from '@/context/TitleStateContext'
 import { isPlayable } from '@/lib/availability'
 import { formatRuntime, formatScore, tmdbImage } from '@/lib/tmdb'
-import { titlePath } from '@/lib/titlePath'
 import { cn } from '@/lib/utils'
 
 /**
@@ -128,11 +127,13 @@ function Slide({
 }) {
   const { showToast } = useToast()
   const { resolve, toggleList, request } = useTitleState()
+  const { open } = useTitleModal()
   const state = resolve(slide)
+  useAvailabilityWatch(slide)
   const soon = () => showToast('Coming soon.')
 
   const backdrop = tmdbImage(slide.backdrop_path, 'w1280')
-  const playable = isPlayable({ ...slide.availability, status: state.status })
+  const playable = isPlayable(state.availability)
   const Kicker = slide.kicker_icon === 'check' ? Check : Sparkles
 
   return (
@@ -194,10 +195,14 @@ function Slide({
             </span>
           ) : null}
 
-          <Link to={titlePath(slide.tmdb_id, slide.kind)} className={SECONDARY_BUTTON}>
+          <button
+            type="button"
+            onClick={() => open(slide.tmdb_id, slide.kind)}
+            className={SECONDARY_BUTTON}
+          >
             <Info className="size-5" aria-hidden="true" />
             More info
-          </Link>
+          </button>
 
           <button
             type="button"

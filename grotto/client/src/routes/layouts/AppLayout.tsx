@@ -2,7 +2,9 @@
 import { useEffect } from 'react'
 import { Navigate, Outlet, useLocation, useNavigate } from 'react-router'
 import { useAuth } from '@/context/AuthContext'
+import { TitleModalProvider } from '@/context/TitleModalContext'
 import { TitleStateProvider } from '@/context/TitleStateContext'
+import TitleModal from '@/components/detail/TitleModal'
 import TopNav from '@/components/TopNav'
 import TabBar from '@/components/TabBar'
 import SiteFooter from '@/components/SiteFooter'
@@ -15,6 +17,10 @@ import SiteFooter from '@/components/SiteFooter'
  * title shows up on several surfaces at once and pressing + on one of them has
  * to change all of them - including the detail modal, which renders over
  * whichever page is underneath.
+ *
+ * The modal is a sibling of <Outlet /> for the same reason: it covers the
+ * page rather than replacing it, so the page it was opened from is still
+ * mounted and still has its data when it closes.
  */
 export default function AppLayout() {
   const { isAuthenticated, loading } = useAuth()
@@ -45,14 +51,17 @@ export default function AppLayout() {
 
   return (
     <TitleStateProvider>
-      <div className="flex min-h-svh flex-col">
-        <TopNav />
-        <main className="flex-1 pt-[var(--nav-h)]">
-          <Outlet />
-        </main>
-        <SiteFooter />
-        <TabBar />
-      </div>
+      <TitleModalProvider>
+        <div className="flex min-h-svh flex-col">
+          <TopNav />
+          <main className="flex-1 pt-[var(--nav-h)]">
+            <Outlet />
+          </main>
+          <SiteFooter />
+          <TabBar />
+        </div>
+        <TitleModal />
+      </TitleModalProvider>
     </TitleStateProvider>
   )
 }

@@ -90,6 +90,18 @@
     outline: 2px solid var(--color-focus);
     outline-offset: 2px;
   }
+
+  /* Tailwind v4's preflight leaves buttons on `cursor: default`, which is the
+     browser default but not what anything in this app means: every button
+     here is a thing you click. Put the pointer back once, rather than as a
+     utility class on each of the hundred-odd buttons that would need it.
+     `:not(:disabled)` keeps the disabled ones - the bell, Upcoming - reading
+     as unavailable, which several of them already say with
+     `disabled:cursor-default`. */
+  button:not(:disabled),
+  select:not(:disabled) {
+    cursor: pointer;
+  }
 }
 
 /* The page gutter, so the nav, rows, and footer all line up. */

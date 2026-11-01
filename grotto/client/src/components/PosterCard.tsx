@@ -1,12 +1,11 @@
-import { Link } from 'react-router'
 import type { TitleCard } from '@/api'
 import CardOverlay from '@/components/CardOverlay'
 import StatusBadge from '@/components/StatusBadge'
-import { useTitleState } from '@/context/TitleStateContext'
+import { useTitleModal } from '@/context/TitleModalContext'
+import { useAvailabilityWatch, useTitleState } from '@/context/TitleStateContext'
 import { isOffServer } from '@/lib/availability'
 import { formatScore, tmdbImage } from '@/lib/tmdb'
 import { cn } from '@/lib/utils'
-import { titlePath } from '@/lib/titlePath'
 
 /**
  * One title as a poster tile.
@@ -19,10 +18,10 @@ import { titlePath } from '@/lib/titlePath'
  * Titles that aren't on the server are dimmed rather than hidden - the point
  * of Grotto is that you can see them and ask for them.
  *
- * The whole artwork is one link into the detail page, sitting *under* the
- * hover overlay's buttons. That way clicking anywhere on the card opens the
- * title, the buttons still get their own clicks, and nothing ends up as a
- * button nested inside a link.
+ * The whole artwork is one button that opens the detail modal, sitting *under*
+ * the hover overlay's own buttons. That way clicking anywhere on the card
+ * opens the title, the overlay's buttons still get their own clicks, and
+ * nothing ends up nested inside anything.
  */
 export default function PosterCard({
   item,
@@ -43,9 +42,12 @@ export default function PosterCard({
   onRemoveFromList?: () => void
 }) {
   // Requesting a title changes its badge, and the card may be one of several
-  // copies of it on screen, so the status comes from the shared store.
+  // copies of it on screen, so availability comes from the shared store - which
+  // is also where a download's progress stays current.
   const { resolve } = useTitleState()
-  const status = resolve(item).status
+  const { availability, status } = resolve(item)
+  useAvailabilityWatch(item)
+  const { open } = useTitleModal()
 
   const poster = tmdbImage(item.poster_path, size === 'compact' ? 'w185' : 'w342')
   const score = formatScore(item.rating)
@@ -90,22 +92,20 @@ export default function PosterCard({
           </div>
         )}
 
-        <Link
-          to={titlePath(item.tmdb_id, item.kind)}
+        <button
+          type="button"
+          onClick={() => open(item.tmdb_id, item.kind)}
           aria-label={item.title}
           className="absolute inset-0 z-1 rounded-card focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
         />
 
-        <StatusBadge
-          availability={{ ...item.availability, status }}
-          className="absolute left-1.5 top-1.5 z-2"
-        />
+        <StatusBadge availability={availability} className="absolute left-1.5 top-1.5 z-2" />
 
         {downloading && (
           <div className="absolute inset-x-0 bottom-0 z-2 h-[3px] bg-white/18">
             <span
-              className="block h-full bg-st-downloading"
-              style={{ width: `${item.availability.progress_pct ?? 0}%` }}
+              className="block h-full bg-st-downloading transition-[width] duration-500"
+              style={{ width: `${availability.progress_pct ?? 0}%` }}
             />
           </div>
         )}

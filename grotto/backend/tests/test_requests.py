@@ -16,24 +16,32 @@ What these guard, beyond "it returns 200":
   than a daily quota.
 """
 
+from datetime import timedelta
 from urllib.parse import parse_qs, urlparse
 
 import pytest
 from sqlalchemy import select
 
+from app.config import get_settings
 from app.db.models import (
+    REQUEST_CANCELLED,
     REQUEST_FAILED,
     REQUEST_MAX_ATTEMPTS,
     REQUEST_PENDING,
     REQUEST_SENT,
     Request,
     Title,
+    TitleAvailability,
     utcnow,
 )
+from app.services.library import ServerLibrary, snapshot_cache
 from app.services.requests import RequestService
+from app.services.titles import TitleService
 from tests.conftest import (
     SONARR_LOOKUP,
     sonarr_episode,
+    sonarr_series,
+    tmdb_list_entry,
     tmdb_movie,
     tmdb_show,
 )
@@ -576,25 +584,26 @@ class TestBatch:
 # ---------------------------------------------------------------------------
 
 
+@pytest.fixture
+def quiet_home(fake_tmdb):
+    """
+    Everything Home reads other than the rows under test.
+
+    The faked Radarr and Sonarr libraries hold The Matrix and Breaking Bad,
+    which Home hydrates for its "New on Grotto" row and hero, so those have to
+    answer even when the test is about something else.
+    """
+    fake_tmdb.get(path="/movie/603").respond(json=tmdb_movie())
+    fake_tmdb.get(path="/tv/1396").respond(json=tmdb_show())
+    fake_tmdb.get(path="/trending/all/week").respond(json={"results": []})
+    fake_tmdb.get(path="/genre/movie/list").respond(json={"genres": []})
+    fake_tmdb.get(path="/genre/tv/list").respond(json={"genres": []})
+    fake_tmdb.get(path="/discover/movie").respond(json={"results": []})
+    fake_tmdb.get(path="/discover/tv").respond(json={"results": []})
+    return fake_tmdb
+
+
 class TestAvailabilityIntegration:
-    @pytest.fixture
-    def quiet_home(self, fake_tmdb):
-        """
-        Everything Home reads other than the rows under test.
-
-        The faked Radarr and Sonarr libraries hold The Matrix and Breaking
-        Bad, which Home hydrates for its "New on Grotto" row and hero, so
-        those have to answer even when the test is about something else.
-        """
-        fake_tmdb.get(path="/movie/603").respond(json=tmdb_movie())
-        fake_tmdb.get(path="/tv/1396").respond(json=tmdb_show())
-        fake_tmdb.get(path="/trending/all/week").respond(json={"results": []})
-        fake_tmdb.get(path="/genre/movie/list").respond(json={"genres": []})
-        fake_tmdb.get(path="/genre/tv/list").respond(json={"genres": []})
-        fake_tmdb.get(path="/discover/movie").respond(json={"results": []})
-        fake_tmdb.get(path="/discover/tv").respond(json={"results": []})
-        return fake_tmdb
-
     async def test_a_pending_request_makes_a_title_read_as_requested(
         self, client, user_headers, db, fake_tmdb, fake_sonarr, fake_radarr
     ):
@@ -687,3 +696,305 @@ class TestAvailabilityIntegration:
         row = await db.scalar(select(Request).where(Request.title_id == title.id))
         assert row.status == "available"
         assert row.fulfilled_at is not None
+
+
+# ---------------------------------------------------------------------------
+# Leaving "Your requests"
+# ---------------------------------------------------------------------------
+
+
+GRACE = get_settings().REQUEST_CANCELLED_AFTER_SECONDS
+
+
+class TestRequestsThatGoAway:
+    """
+    The other way out of "Your requests": the title left the server.
+
+    Arriving used to be the only one, so a title removed from Radarr or
+    Sonarr - or unmonitored, so nothing was looking for it any more - left its
+    request open and sitting in that row for good.
+
+    The faked Radarr library holds The Matrix and nothing else, so 27205 is a
+    title it accepts an add for and then doesn't have, which is exactly the
+    shape of a removal.
+    """
+
+    @pytest.fixture(autouse=True)
+    def _fakes(self, fake_tmdb):
+        fake_tmdb.get(path="/movie/27205").respond(json=tmdb_movie(id=27205))
+
+    async def ask(self, client, headers):
+        response = await client.post(
+            "/api/requests", json={"tmdb_id": 27205, "kind": "movie"}, headers=headers
+        )
+        assert response.status_code == 200, response.text
+
+    async def age_the_dispatch(self, db, seconds: float) -> Request:
+        """Move the request's dispatch into the past, and stale its snapshot."""
+        request = await db.scalar(select(Request))
+        request.dispatched_at = utcnow() - timedelta(seconds=seconds)
+        row = await db.scalar(select(TitleAvailability))
+        row.synced_at = utcnow() - timedelta(hours=1)
+        await db.commit()
+        return request
+
+    async def test_a_title_no_longer_in_radarr_cancels_the_request(
+        self, client, db, user_headers, fake_radarr, fake_sonarr
+    ):
+        fake_radarr()
+        fake_sonarr()
+        await self.ask(client, user_headers)
+        request = await self.age_the_dispatch(db, GRACE + 60)
+        snapshot_cache.clear()
+
+        # Opening the title is a per-title read, which is authoritative.
+        await client.get(
+            "/api/titles/27205", params={"kind": "movie"}, headers=user_headers
+        )
+
+        await db.refresh(request)
+        assert request.status == REQUEST_CANCELLED
+        assert request.fulfilled_at is None
+
+    async def test_a_cancelled_request_leaves_your_requests(
+        self, client, db, user_headers, quiet_home, fake_radarr, fake_sonarr
+    ):
+        """The row this whole state exists for."""
+        fake_radarr()
+        fake_sonarr()
+        await self.ask(client, user_headers)
+
+        home = await client.get("/api/home", headers=user_headers)
+        row = next(r for r in home.json()["rows"] if r["id"] == "requests")
+        assert [item["tmdb_id"] for item in row["items"]] == [27205]
+
+        await self.age_the_dispatch(db, GRACE + 60)
+        snapshot_cache.clear()
+        await client.get(
+            "/api/titles/27205", params={"kind": "movie"}, headers=user_headers
+        )
+
+        home = await client.get("/api/home", headers=user_headers)
+        row = next(r for r in home.json()["rows"] if r["id"] == "requests")
+        assert row["items"] == []
+
+    async def test_a_request_dispatched_a_moment_ago_is_left_alone(
+        self, client, db, user_headers, fake_radarr, fake_sonarr
+    ):
+        """
+        A title can legitimately be absent from the library for a beat after
+        the add that put it there, so a fresh dispatch is not judged.
+        """
+        fake_radarr()
+        fake_sonarr()
+        await self.ask(client, user_headers)
+        request = await self.age_the_dispatch(db, 5)
+        snapshot_cache.clear()
+
+        await client.get(
+            "/api/titles/27205", params={"kind": "movie"}, headers=user_headers
+        )
+
+        await db.refresh(request)
+        assert request.status == REQUEST_SENT
+
+    async def test_an_unreachable_radarr_cancels_nothing(
+        self, client, db, user_headers, fake_radarr, fake_sonarr, mock_requests
+    ):
+        """
+        "We asked and it isn't there" and "we couldn't ask" are not the same
+        fact. Closing everybody's requests out because Radarr was restarting
+        would be a spectacular way to lose them.
+        """
+        fake_radarr()
+        fake_sonarr()
+        await self.ask(client, user_headers)
+        request = await self.age_the_dispatch(db, GRACE + 60)
+        snapshot_cache.clear()
+
+        # Radarr stops answering: every registered response is dropped, so the
+        # next call raises rather than reporting an empty library.
+        mock_requests.reset()
+        await client.get(
+            "/api/titles/27205", params={"kind": "movie"}, headers=user_headers
+        )
+
+        await db.refresh(request)
+        assert request.status == REQUEST_SENT
+
+    async def test_a_pending_request_is_never_cancelled(
+        self, client, db, user_headers, fake_radarr, fake_sonarr
+    ):
+        """
+        Nothing has been sent anywhere yet, so there is nothing on the server
+        to have been removed. The dispatch loop owns this one until it goes
+        through or runs out of attempts.
+        """
+        fake_sonarr()
+        fake_radarr(add_status=500, added={"message": "nope"})
+        await self.ask(client, user_headers)
+
+        request = await db.scalar(select(Request))
+        assert request.status == REQUEST_PENDING
+        assert request.dispatched_at is None
+
+        row = await db.scalar(select(TitleAvailability))
+        row.synced_at = utcnow() - timedelta(hours=1)
+        await db.commit()
+        snapshot_cache.clear()
+
+        await client.get(
+            "/api/titles/27205", params={"kind": "movie"}, headers=user_headers
+        )
+
+        await db.refresh(request)
+        assert request.status == REQUEST_PENDING
+
+    async def test_your_requests_sweeps_a_title_already_written_off(
+        self, client, db, user_headers, quiet_home, fake_radarr, fake_sonarr
+    ):
+        """
+        The case the first attempt at this missed entirely.
+
+        Settling a request used to happen only as a side effect of reading its
+        title, and a title is only read while it still looks like it is
+        coming. Once something had written the card down to "missing" - which
+        every request made before the stranding guard existed had already had
+        happen to it - nothing called it mid-flight, so nothing looked it up,
+        so the request was never settled and sat in the row forever.
+
+        The row itself now checks, which is the one place guaranteed to see
+        every open request.
+        """
+        fake_radarr()
+        fake_sonarr()
+        await self.ask(client, user_headers)
+
+        # The stranded state: written off, with the request still open.
+        title = await db.scalar(select(Title).where(Title.tmdb_id == 27205))
+        row = await db.scalar(
+            select(TitleAvailability).where(TitleAvailability.title_id == title.id)
+        )
+        row.status = "missing"
+        request = await db.scalar(select(Request))
+        request.dispatched_at = utcnow() - timedelta(seconds=GRACE + 60)
+        await db.commit()
+
+        home = await client.get("/api/home", headers=user_headers)
+        assert home.status_code == 200, home.text
+        row = next(r for r in home.json()["rows"] if r["id"] == "requests")
+        assert row["items"] == []
+
+        await db.refresh(request)
+        assert request.status == REQUEST_CANCELLED
+
+    async def test_a_show_left_unmonitored_in_sonarr_is_cancelled(
+        self, client, db, user_headers, quiet_home, fake_tmdb, fake_radarr, fake_sonarr
+    ):
+        """
+        Stopping a show in Sonarr without deleting it.
+
+        The series is still in the library, so it is found - but with no files
+        and nothing looking for them, which is rule 8 rather than rule 7. That
+        reads as missing, and a missing title nobody is searching for is one
+        whose request has been undone, not one still on its way.
+        """
+        fake_tmdb.get(path=f"/tv/{GOT_TMDB}").respond(
+            json=tmdb_show(id=GOT_TMDB, external_ids={"tvdb_id": GOT_TVDB})
+        )
+        fake_radarr()
+        fake_sonarr()
+
+        response = await client.post(
+            "/api/requests",
+            json={"tmdb_id": GOT_TMDB, "kind": "show"},
+            headers=user_headers,
+        )
+        assert response.status_code == 200, response.text
+
+        # Sonarr now reports it present, unmonitored, and empty.
+        snapshot_cache.clear()
+        mock = fake_sonarr(
+            library=[
+                sonarr_series(
+                    99, GOT_TVDB, SONARR_LOOKUP["title"], monitored=False, have=0, total=10
+                )
+            ]
+        )
+        assert mock is not None
+
+        request = await db.scalar(select(Request))
+        request.dispatched_at = utcnow() - timedelta(seconds=GRACE + 60)
+        await db.commit()
+
+        home = await client.get("/api/home", headers=user_headers)
+        assert home.status_code == 200, home.text
+        row = next(r for r in home.json()["rows"] if r["id"] == "requests")
+        assert row["items"] == []
+
+        await db.refresh(request)
+        assert request.status == REQUEST_CANCELLED
+
+    async def test_a_reading_older_than_the_request_is_not_believed(self, db, make_user):
+        """
+        A shared library snapshot can be minutes old - old enough to predate
+        the add that put the title there. Age is passed in rather than assumed
+        so the sweep can use one without cancelling what it can't know about.
+        """
+        user = await make_user()
+        title = Title(
+            tmdb_id=27205, tmdb_namespace="movie", kind="movie", title="Inception"
+        )
+        db.add(title)
+        await db.flush()
+        request = Request(
+            user_id=user.id,
+            title_id=title.id,
+            status=REQUEST_SENT,
+            dispatched_at=utcnow() - timedelta(seconds=GRACE + 60),
+        )
+        db.add(request)
+        await db.commit()
+
+        # Evidence older than the dispatch: it knows nothing about this add.
+        await RequestService.mark_cancelled(
+            db, {title.id}, evidence_age_seconds=GRACE + 600
+        )
+        await db.refresh(request)
+        assert request.status == REQUEST_SENT
+
+        # The same evidence, taken now.
+        await RequestService.mark_cancelled(db, {title.id}, evidence_age_seconds=0)
+        await db.refresh(request)
+        assert request.status == REQUEST_CANCELLED
+
+    async def test_a_browse_card_cannot_strand_an_open_request(
+        self, client, db, user_headers, fake_tmdb, fake_radarr, fake_sonarr
+    ):
+        """
+        The way these used to get stuck for good.
+
+        A request backdates the snapshot it writes so the next real read
+        refreshes it - but a browse card is not a real read, it is a library
+        snapshot that can predate the add. Letting it win wrote the title down
+        to "missing", and a card that isn't mid-flight is a card nothing ever
+        looks up again, so the request could never be settled either way.
+        """
+        fake_radarr()
+        fake_sonarr()
+        fake_tmdb.get(path="/genre/movie/list").respond(json={"genres": []})
+        await self.ask(client, user_headers)
+
+        # Radarr answered and does not have 27205, which is the reading that
+        # used to overwrite the request's own.
+        library = await ServerLibrary().snapshot()
+        await TitleService().cards_for_entries(
+            db, [tmdb_list_entry(27205, "Inception")], library
+        )
+        await db.commit()
+
+        title = await db.scalar(select(Title).where(Title.tmdb_id == 27205))
+        row = await db.scalar(
+            select(TitleAvailability).where(TitleAvailability.title_id == title.id)
+        )
+        assert row.status == "searching"

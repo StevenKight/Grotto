@@ -35,6 +35,17 @@ class TitleKind(StrEnum):
     ANIME = "anime"
 
 
+class TitleRef(BaseModel):
+    """
+    The smallest way to name a title: an id plus which namespace it's in.
+
+    A TMDB id alone is ambiguous, so everything that names a title takes both.
+    """
+
+    tmdb_id: int
+    kind: TitleKind
+
+
 class Availability(BaseModel):
     """Where a title stands on the server, as every badge and chip reads it."""
 
@@ -147,3 +158,30 @@ class TitleDetail(TitleCard):
     subtitle_languages: list[str]
     seasons: list[SeasonSummary]
     similar: list[TitleCard]
+
+
+class AvailabilityBody(BaseModel):
+    """Which titles the caller wants the current availability of."""
+
+    titles: list[TitleRef] = Field(
+        default_factory=list,
+        description="The titles to re-read, at most AVAILABILITY_BATCH_LIMIT of them.",
+    )
+
+
+class AvailabilityEntry(TitleRef):
+    """One title's availability, as the poll endpoint reports it."""
+
+    availability: Availability
+
+
+class AvailabilityPage(BaseModel):
+    """
+    Availability for a batch of titles, read fresh.
+
+    Titles TMDB no longer recognises are simply absent rather than reported as
+    errors: the caller is redrawing badges, and one id it can't place is not a
+    reason to leave the rest stale.
+    """
+
+    items: list[AvailabilityEntry]

@@ -330,7 +330,9 @@ function RequestAllBanner({
       })
 
       for (const request of data?.requested ?? []) {
-        apply(request.tmdb_id, request.kind, { status: request.availability })
+        apply(request.tmdb_id, request.kind, {
+          availability: { status: request.availability },
+        })
       }
       showToast(summarise(data?.requested.length ?? 0, data?.skipped ?? 0, data?.failed ?? 0))
       onRequested()

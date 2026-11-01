@@ -43,6 +43,7 @@ from app.config import get_settings
 from app.db.models import (
     KIND_ANIME,
     REQUEST_AVAILABLE,
+    REQUEST_CANCELLED,
     REQUEST_FAILED,
     REQUEST_MAX_ATTEMPTS,
     REQUEST_OPEN_STATUSES,
@@ -58,7 +59,7 @@ from app.db.models import (
     utcnow,
 )
 from app.schemas.titles import TitleKind
-from app.services.availability import AvailabilityStatus
+from app.services.availability import AvailabilitySnapshot, AvailabilityStatus
 from app.services.library import BACKEND_ERRORS
 from app.services.radarr import RadarrClient
 from app.services.sonarr import SonarrClient
@@ -498,6 +499,21 @@ class RequestService:
         return set(result)
 
     @staticmethod
+    async def open_title_ids(db: AsyncSession) -> set[int]:
+        """
+        Titles somebody is still waiting on, sent or not.
+
+        Wider than ``pending_title_ids``, which is only the ones that haven't
+        reached Sonarr/Radarr. This is what the browse surfaces read to know
+        which titles they must not quietly write off as missing - see
+        TitleService.cards_for_entries.
+        """
+        result = await db.scalars(
+            select(Request.title_id).where(Request.status.in_(REQUEST_OPEN_STATUSES))
+        )
+        return set(result)
+
+    @staticmethod
     async def open_for_user(db: AsyncSession, user_id: int) -> list[Request]:
         """
         A user's live requests, newest first, for Home's "Your requests" row.
@@ -522,8 +538,8 @@ class RequestService:
         Close out requests for titles that have arrived.
 
         Called when a snapshot shows a requested title is now on the server.
-        The notification that goes with it is slice 7's; this is the state
-        change it will read.
+        The notification that goes with it is a later slice's; this is the
+        state change it will read.
         """
         if not title_ids:
             return
@@ -538,3 +554,79 @@ class RequestService:
             request.status = REQUEST_AVAILABLE
             request.fulfilled_at = now
         await db.flush()
+
+    @staticmethod
+    async def mark_cancelled(
+        db: AsyncSession, title_ids: set[int], evidence_age_seconds: float = 0.0
+    ) -> None:
+        """
+        Close out requests for titles that have gone from Sonarr/Radarr.
+
+        Until this existed, arriving was the only way out of "Your requests":
+        a title removed from Radarr, or unmonitored so nothing was looking for
+        it any more, left a request open forever and sat in that row for good.
+
+        Only *dispatched* requests are closed this way. A pending one hasn't
+        been sent anywhere yet, so there is nothing on the server to have
+        removed - the dispatch loop owns that one until it either goes through
+        or runs out of attempts.
+
+        Args:
+            evidence_age_seconds: How long ago the reading was taken. The
+                request has to have been dispatched before that, or the
+                reading predates the add and knows nothing about it - see
+                ``reconcile``.
+        """
+        if not title_ids:
+            return
+        grace = get_settings().REQUEST_CANCELLED_AFTER_SECONDS
+        cutoff = utcnow() - timedelta(seconds=max(grace, evidence_age_seconds))
+        requests = await db.scalars(
+            select(Request).where(
+                Request.title_id.in_(title_ids),
+                Request.status == REQUEST_SENT,
+                Request.dispatched_at.is_not(None),
+                Request.dispatched_at <= cutoff,
+            )
+        )
+        for request in requests:
+            request.status = REQUEST_CANCELLED
+        await db.flush()
+
+    @staticmethod
+    async def reconcile(
+        db: AsyncSession,
+        snapshots: dict[int, AvailabilitySnapshot],
+        evidence_age_seconds: float = 0.0,
+    ) -> None:
+        """
+        Settle open requests against what the server now says about their titles.
+
+        The two ends a request can reach on its own: the title turned up, or it
+        went away. Everything in between - searching, downloading, requested -
+        leaves the request open, which is most of its life.
+
+        "Went away" is the careful half, and two things have to hold before an
+        absence is believed:
+
+        - The backend answered. ``is_off_server`` is not "not on the server":
+          a Radarr that is restarting reports every title as missing, and
+          cancelling the lot would be a spectacular way to lose them.
+        - The reading is newer than the request. A title is legitimately absent
+          from the library for a moment after the add that put it there, and a
+          cached library snapshot can be minutes older than that.
+
+        Args:
+            snapshots: Availability keyed by title id.
+            evidence_age_seconds: How old that availability is. Zero for a read
+                taken now; ``LibrarySnapshot.age_seconds`` for a shared
+                snapshot, which is what lets one be passed here safely at all.
+        """
+        arrived = {
+            title_id for title_id, snapshot in snapshots.items() if snapshot.is_on_server
+        }
+        gone = {
+            title_id for title_id, snapshot in snapshots.items() if snapshot.is_off_server
+        }
+        await RequestService.mark_available(db, arrived)
+        await RequestService.mark_cancelled(db, gone, evidence_age_seconds)

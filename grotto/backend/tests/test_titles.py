@@ -20,13 +20,18 @@ import pytest
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
+from app.config import get_settings
 from app.db.models import Title, TitleAvailability, utcnow
-from app.services.titles import get_or_create
+from app.services.library import ServerLibrary, snapshot_cache
+from app.services.titles import TitleService, get_or_create
 from app.services.tmdb import detail_cache
 from tests.conftest import (
+    MOVIE_GENRES,
     SONARR_LIBRARY,
+    radarr_movie,
     sonarr_episode,
     sonarr_queue_entry,
+    tmdb_list_entry,
     tmdb_movie,
     tmdb_season,
     tmdb_show,
@@ -455,6 +460,237 @@ class TestCaching:
         assert response.status_code == 200
         assert response.json()["title"] == "The Matrix"
         assert response.json()["availability"]["status"] == "missing"
+
+
+class TestCardsAndTheStoredSnapshot:
+    """
+    Which of two disagreeing snapshots a card is built from.
+
+    A library snapshot can be LIBRARY_TTL_SECONDS old while a stored row is at
+    most AVAILABILITY_TTL_SECONDS old, so the two can genuinely disagree about
+    a download in flight. Cards used to write the library's answer over the
+    stored one regardless, which is what made a download watched to 100% on
+    the detail page fall back to an older percentage on the way out.
+    """
+
+    @pytest.fixture(autouse=True)
+    def _genres(self, fake_tmdb):
+        fake_tmdb.get(path="/genre/movie/list").respond(json=MOVIE_GENRES)
+
+    async def test_a_fresh_stored_row_beats_the_library_snapshot(
+        self, db, fake_tmdb, fake_radarr, fake_sonarr
+    ):
+        fake_radarr(
+            library=[radarr_movie(2, 102, "Downloading Film", has_file=False)],
+            queue=[
+                {
+                    "movieId": 2,
+                    "status": "downloading",
+                    "size": 1000.0,
+                    "sizeleft": 400.0,
+                    "title": "Downloading Film",
+                }
+            ],
+        )
+        fake_sonarr(library=[])
+
+        service = TitleService()
+        entries = [tmdb_list_entry(102, "Downloading Film")]
+        library = await ServerLibrary().snapshot()
+
+        # The first pass has nothing stored, so the library's 60% is written.
+        cards = await service.cards_for_entries(db, entries, library)
+        await db.commit()
+        assert cards[0].availability.progress_pct == 60
+
+        # Something newer - a poll, or an opened detail page - then records 95%.
+        row = await db.scalar(select(TitleAvailability))
+        row.progress_pct = 95
+        row.synced_at = utcnow()
+        await db.commit()
+
+        # The same stale library snapshot must not undo that.
+        cards = await service.cards_for_entries(db, entries, library)
+        assert cards[0].availability.progress_pct == 95
+
+    async def test_a_stale_stored_row_is_refreshed_from_the_library(
+        self, db, fake_tmdb, fake_radarr, fake_sonarr
+    ):
+        """
+        The guard is about which snapshot is newer, not about never writing.
+
+        A row that has aged out is exactly what the library read is for.
+        """
+        fake_radarr(
+            library=[radarr_movie(2, 102, "Downloading Film", has_file=False)],
+            queue=[
+                {
+                    "movieId": 2,
+                    "status": "downloading",
+                    "size": 1000.0,
+                    "sizeleft": 400.0,
+                    "title": "Downloading Film",
+                }
+            ],
+        )
+        fake_sonarr(library=[])
+
+        service = TitleService()
+        entries = [tmdb_list_entry(102, "Downloading Film")]
+        library = await ServerLibrary().snapshot()
+
+        await service.cards_for_entries(db, entries, library)
+        await db.commit()
+
+        row = await db.scalar(select(TitleAvailability))
+        row.progress_pct = 95
+        row.synced_at = utcnow() - timedelta(hours=1)
+        await db.commit()
+
+        cards = await service.cards_for_entries(db, entries, library)
+        assert cards[0].availability.progress_pct == 60
+
+
+# ---------------------------------------------------------------------------
+# The availability poll
+# ---------------------------------------------------------------------------
+
+
+class TestAvailabilityPoll:
+    """
+    POST /titles/availability, which drives the progress bars.
+
+    The one endpoint that is allowed to ignore both caches, because it exists
+    to answer "how far along is this *now*".
+    """
+
+    @pytest.fixture
+    def downloading(self, fake_tmdb, fake_radarr, fake_sonarr):
+        """A film Radarr is 60% through."""
+        fake_tmdb.get(path="/movie/102").respond(
+            json=tmdb_movie(id=102, title="Downloading Film")
+        )
+        fake_radarr(
+            library=[radarr_movie(2, 102, "Downloading Film", has_file=False)],
+            queue=[
+                {
+                    "movieId": 2,
+                    "status": "downloading",
+                    "size": 1000.0,
+                    "sizeleft": 400.0,
+                    "title": "Downloading Film",
+                }
+            ],
+        )
+        fake_sonarr(library=[])
+
+    async def test_requires_a_token(self, client):
+        response = await client.post("/api/titles/availability", json={"titles": []})
+        assert response.status_code == 401
+
+    async def test_reports_progress_for_each_title(
+        self, client, user_headers, downloading
+    ):
+        response = await client.post(
+            "/api/titles/availability",
+            json={"titles": [{"tmdb_id": 102, "kind": "movie"}]},
+            headers=user_headers,
+        )
+        assert response.status_code == 200
+        items = response.json()["items"]
+        assert len(items) == 1
+        assert items[0]["tmdb_id"] == 102
+        assert items[0]["kind"] == "movie"
+        assert items[0]["availability"]["status"] == "downloading"
+        assert items[0]["availability"]["progress_pct"] == 60
+
+    async def test_re_reads_radarr_even_when_the_cache_is_fresh(
+        self, client, user_headers, downloading, mock_requests
+    ):
+        """
+        The whole point: a cached snapshot is what the bar is lagging behind.
+
+        Every other reader is happy with a snapshot up to a minute old, which
+        is why polling the detail endpoint instead would just return the same
+        percentage until the TTL expired.
+        """
+        body = {"titles": [{"tmdb_id": 102, "kind": "movie"}]}
+        await client.post("/api/titles/availability", json=body, headers=user_headers)
+        after_first = backend_calls(mock_requests, "/movie")
+
+        snapshot_cache.clear()  # Stands in for the poll floor having passed.
+        await client.post("/api/titles/availability", json=body, headers=user_headers)
+
+        assert after_first > 0
+        assert backend_calls(mock_requests, "/movie") > after_first
+
+    async def test_an_empty_batch_reads_nothing(
+        self, client, user_headers, downloading, mock_requests
+    ):
+        """Nothing downloading on screen means nothing to ask either backend."""
+        response = await client.post(
+            "/api/titles/availability", json={"titles": []}, headers=user_headers
+        )
+        assert response.status_code == 200
+        assert response.json()["items"] == []
+        assert backend_calls(mock_requests, "/movie") == 0
+
+    async def test_a_title_tmdb_cannot_place_is_skipped(
+        self, client, user_headers, downloading, fake_tmdb
+    ):
+        """
+        One bad id shouldn't cost the caller the rest of its badges.
+
+        The client polls ids it already has cards for, so this is a title that
+        has gone away rather than a typo - and the right answer is to leave
+        that one card alone, not to fail the batch.
+        """
+        fake_tmdb.get(path="/movie/999999").respond(
+            status_code=404, json={"status_code": 34}
+        )
+        response = await client.post(
+            "/api/titles/availability",
+            json={
+                "titles": [
+                    {"tmdb_id": 999999, "kind": "movie"},
+                    {"tmdb_id": 102, "kind": "movie"},
+                ]
+            },
+            headers=user_headers,
+        )
+        assert response.status_code == 200
+        assert [item["tmdb_id"] for item in response.json()["items"]] == [102]
+
+    async def test_an_oversized_batch_is_refused(self, client, user_headers):
+        limit = get_settings().AVAILABILITY_BATCH_LIMIT
+        response = await client.post(
+            "/api/titles/availability",
+            json={
+                "titles": [
+                    {"tmdb_id": 100 + n, "kind": "movie"} for n in range(limit + 1)
+                ]
+            },
+            headers=user_headers,
+        )
+        assert response.status_code == 413
+
+    async def test_the_fresh_snapshot_is_written_through(
+        self, client, db, user_headers, downloading
+    ):
+        """
+        A poll updates the stored row, not just its own response.
+
+        Otherwise closing the detail page and landing back on the card would
+        show the percentage the last library read happened to catch.
+        """
+        await client.post(
+            "/api/titles/availability",
+            json={"titles": [{"tmdb_id": 102, "kind": "movie"}]},
+            headers=user_headers,
+        )
+        row = await db.scalar(select(TitleAvailability))
+        assert row.status == "downloading"
+        assert row.progress_pct == 60
 
 
 # ---------------------------------------------------------------------------

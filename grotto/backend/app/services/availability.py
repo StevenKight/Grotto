@@ -106,16 +106,65 @@ class AvailabilitySnapshot:
     subtitle_languages: list[str] = field(default_factory=list)
     monitored: bool = False
     episodes: list[EpisodeAvailability] = field(default_factory=list)
+    reachable: bool = True
+    """
+    Whether the backend that owns this title actually answered.
+
+    A snapshot built after Sonarr or Radarr refused to talk reads `missing`,
+    because the honest thing to show is a Request button. But "we asked and
+    it isn't there" and "we couldn't ask" are not the same fact, and anything
+    drawing a *conclusion* from an absence has to tell them apart - closing
+    somebody's requests out because Radarr was restarting would be a
+    spectacular way to lose them.
+    """
 
     @property
     def is_on_server(self) -> bool:
         """True when at least one file exists."""
         return self.status in (AvailabilityStatus.READY, AvailabilityStatus.PARTIAL)
 
+    @property
+    def is_off_server(self) -> bool:
+        """
+        True when the backend was asked and does not have this title.
+
+        Deliberately not `not is_on_server`: a download in progress is neither,
+        and an unreachable backend is an unknown rather than an absence.
+        """
+        return self.reachable and self.status in (
+            AvailabilityStatus.MISSING,
+            AvailabilityStatus.UNAVAILABLE,
+        )
+
 
 # ---------------------------------------------------------------------------
 # Reading Sonarr / Radarr records
 # ---------------------------------------------------------------------------
+
+
+# Sonarr/Radarr trackedDownloadState values that mean the transfer is over and
+# the file is on its way into the library. The queue entry outlives the
+# download itself by design, so these are how a caller tells "still coming" from
+# "already here".
+HANDED_OVER_STATES = frozenset({"importpending", "importing", "imported"})
+
+
+def has_handed_over(status: DownloadStatus) -> bool:
+    """
+    Whether a queue entry has all its bytes and nothing left to transfer.
+
+    Sonarr and Radarr keep a finished download in the queue while they move it
+    into the library and for a while after it has landed. Paired with a file on
+    disk, such an entry describes a download that is over, which is what stops
+    a watchable title from reading as "Downloading 100%".
+
+    Either signal is enough: the tracked state says so outright once importing
+    starts, and a zero remainder says so a moment earlier.
+    """
+    if (status.tracked_download_state or "").casefold() in HANDED_OVER_STATES:
+        return True
+    remaining = status.size_remaining
+    return (status.size or 0) > 0 and remaining is not None and remaining <= 0
 
 
 def download_percent(status: DownloadStatus | None) -> int | None:
@@ -195,10 +244,19 @@ def resolve_movie(
         1. Not in Radarr -> missing. (A movie always has a TMDB id, which is
            all Radarr needs, so there is no unavailable case for movies.)
         2. A Grotto request is pending but not yet sent -> requested.
-        3. A queue entry -> downloading, with a percentage.
+        3. A queue entry, unless it has already handed its file over ->
+           downloading, with a percentage.
         4. Has the file -> ready.
         5. Monitored, no file, nothing queued -> searching.
         6. Otherwise -> missing.
+
+    Rule 3's exception is the reason a finished download used to sit at
+    "Downloading 100%" for a while after it was watchable: Radarr keeps the
+    queue entry while it imports the file and for a spell afterwards, and the
+    rules read the queue before the file. An entry that has all its bytes
+    *and* a file on disk to show for it is history rather than progress. An
+    upgrade still downloading over an existing file is not, and still reads as
+    downloading - which is the point of the order.
 
     Args:
         movie: The Radarr library record, or None when Radarr doesn't have it.
@@ -214,6 +272,7 @@ def resolve_movie(
         )
 
     file_record = movie.raw.get("movieFile")
+    has_file = bool(movie.raw.get("hasFile"))
     audio, subtitles = _media_languages(file_record)
     snapshot = AvailabilitySnapshot(
         status=AvailabilityStatus.MISSING,
@@ -229,12 +288,14 @@ def resolve_movie(
         snapshot.status = AvailabilityStatus.REQUESTED
         return snapshot
 
-    if movie.download_status is not None:
+    if movie.download_status is not None and not (
+        has_file and has_handed_over(movie.download_status)
+    ):
         snapshot.status = AvailabilityStatus.DOWNLOADING
         snapshot.progress_pct = download_percent(movie.download_status)
         return snapshot
 
-    if movie.raw.get("hasFile"):
+    if has_file:
         snapshot.status = AvailabilityStatus.READY
         return snapshot
 
@@ -262,7 +323,10 @@ def resolve_series(
         2. Not in Sonarr -> missing.
         3. A Grotto request is pending but not yet sent -> requested.
         4. Any episode downloading -> downloading, with that episode's
-           percentage.
+           percentage. Without per-episode records, the series' own queue
+           entry stands in - unless it has already handed its file over for a
+           series that is complete, which is a download that is over rather
+           than one in progress (see has_handed_over).
         5. Every aired episode has a file -> ready.
         6. Some episodes have files -> partial.
         7. Monitored, no files, nothing queued -> searching.
@@ -334,14 +398,23 @@ def resolve_series(
         snapshot.progress_pct = max(e.progress_pct or 0 for e in downloading)
         return snapshot
 
-    if not episodes and series.download_status is not None:
+    complete = bool(total) and have >= total
+
+    if (
+        not episodes
+        and series.download_status is not None
+        # A queue entry that has handed its file over, for a series Sonarr
+        # already counts as complete, describes a download that is over. See
+        # has_handed_over, and resolve_movie's rule 3.
+        and not (complete and has_handed_over(series.download_status))
+    ):
         # Cards are built from the library read alone, without the
         # per-episode call, so the series' own queue entry is all there is.
         snapshot.status = AvailabilityStatus.DOWNLOADING
         snapshot.progress_pct = download_percent(series.download_status)
         return snapshot
 
-    if total and have >= total:
+    if complete:
         snapshot.status = AvailabilityStatus.READY
         return snapshot
 

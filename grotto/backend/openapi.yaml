@@ -927,6 +927,42 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /api/titles/availability:
+    post:
+      tags:
+      - titles
+      summary: Get Availability
+      description: "Return where each of the named titles stands on the server, right\
+        \ now.\n\nA POST because the batch is a list of (id, kind) pairs rather than\
+        \ one id,\nand it is still a read: nothing is created, and calling it twice\
+        \ says the\nsame thing. What it writes is the availability cache, which is\
+        \ a cache.\n\nThis is the one endpoint that re-reads Sonarr and Radarr rather\
+        \ than\nanswering from the library snapshot, because it exists to drive a\
+        \ progress\nbar. The client only asks about titles that are both on screen\
+        \ and\nmid-flight, so there is nothing to poll once everything has arrived.\n\
+        \nRaises:\n    HTTPException: 413 if the batch is over AVAILABILITY_BATCH_LIMIT."
+      operationId: get_availability_api_titles_availability_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AvailabilityBody'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AvailabilityPage'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - OAuth2PasswordBearer: []
   /api/titles/{tmdb_id}:
     get:
       tags:
@@ -1054,6 +1090,18 @@ components:
       title: Availability
       description: Where a title stands on the server, as every badge and chip reads
         it.
+    AvailabilityBody:
+      properties:
+        titles:
+          items:
+            $ref: '#/components/schemas/TitleRef'
+          type: array
+          title: Titles
+          description: The titles to re-read, at most AVAILABILITY_BATCH_LIMIT of
+            them.
+      type: object
+      title: AvailabilityBody
+      description: Which titles the caller wants the current availability of.
     AvailabilityCounts:
       properties:
         all:
@@ -1081,6 +1129,42 @@ components:
         Counted after the type filter and before the availability one, so the
 
         numbers describe what pressing each chip would show you.'
+    AvailabilityEntry:
+      properties:
+        tmdb_id:
+          type: integer
+          title: Tmdb Id
+        kind:
+          $ref: '#/components/schemas/TitleKind'
+        availability:
+          $ref: '#/components/schemas/Availability'
+      type: object
+      required:
+      - tmdb_id
+      - kind
+      - availability
+      title: AvailabilityEntry
+      description: One title's availability, as the poll endpoint reports it.
+    AvailabilityPage:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/AvailabilityEntry'
+          type: array
+          title: Items
+      type: object
+      required:
+      - items
+      title: AvailabilityPage
+      description: 'Availability for a batch of titles, read fresh.
+
+
+        Titles TMDB no longer recognises are simply absent rather than reported as
+
+        errors: the caller is redrawing badges, and one id it can''t place is not
+        a
+
+        reason to leave the rest stale.'
     AvailabilityStatus:
       type: string
       enum:
@@ -2699,7 +2783,7 @@ components:
         in.
 
 
-        A TMDB id alone is ambiguous, so every per-user write takes both.'
+        A TMDB id alone is ambiguous, so everything that names a title takes both.'
     TitleRow:
       properties:
         id:

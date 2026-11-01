@@ -36,6 +36,20 @@ export type Availability = {
 };
 
 /**
+ * AvailabilityBody
+ *
+ * Which titles the caller wants the current availability of.
+ */
+export type AvailabilityBody = {
+    /**
+     * Titles
+     *
+     * The titles to re-read, at most AVAILABILITY_BATCH_LIMIT of them.
+     */
+    titles?: Array<TitleRef>;
+};
+
+/**
  * AvailabilityCounts
  *
  * How many saved titles sit under each availability chip.
@@ -60,6 +74,36 @@ export type AvailabilityCounts = {
      * Not On Server
      */
     not_on_server: number;
+};
+
+/**
+ * AvailabilityEntry
+ *
+ * One title's availability, as the poll endpoint reports it.
+ */
+export type AvailabilityEntry = {
+    /**
+     * Tmdb Id
+     */
+    tmdb_id: number;
+    kind: TitleKind;
+    availability: Availability;
+};
+
+/**
+ * AvailabilityPage
+ *
+ * Availability for a batch of titles, read fresh.
+ *
+ * Titles TMDB no longer recognises are simply absent rather than reported as
+ * errors: the caller is redrawing badges, and one id it can't place is not a
+ * reason to leave the rest stale.
+ */
+export type AvailabilityPage = {
+    /**
+     * Items
+     */
+    items: Array<AvailabilityEntry>;
 };
 
 /**
@@ -1426,7 +1470,7 @@ export type TitleKind = 'movie' | 'show' | 'anime';
  *
  * The smallest way to name a title: an id plus which namespace it's in.
  *
- * A TMDB id alone is ambiguous, so every per-user write takes both.
+ * A TMDB id alone is ambiguous, so everything that names a title takes both.
  */
 export type TitleRef = {
     /**
@@ -2318,6 +2362,31 @@ export type GetPersonApiPeopleTmdbIdGetResponses = {
 };
 
 export type GetPersonApiPeopleTmdbIdGetResponse = GetPersonApiPeopleTmdbIdGetResponses[keyof GetPersonApiPeopleTmdbIdGetResponses];
+
+export type GetAvailabilityApiTitlesAvailabilityPostData = {
+    body: AvailabilityBody;
+    path?: never;
+    query?: never;
+    url: '/api/titles/availability';
+};
+
+export type GetAvailabilityApiTitlesAvailabilityPostErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type GetAvailabilityApiTitlesAvailabilityPostError = GetAvailabilityApiTitlesAvailabilityPostErrors[keyof GetAvailabilityApiTitlesAvailabilityPostErrors];
+
+export type GetAvailabilityApiTitlesAvailabilityPostResponses = {
+    /**
+     * Successful Response
+     */
+    200: AvailabilityPage;
+};
+
+export type GetAvailabilityApiTitlesAvailabilityPostResponse = GetAvailabilityApiTitlesAvailabilityPostResponses[keyof GetAvailabilityApiTitlesAvailabilityPostResponses];
 
 export type GetTitleApiTitlesTmdbIdGetData = {
     body?: never;

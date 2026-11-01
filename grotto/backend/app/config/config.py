@@ -105,6 +105,14 @@ class Settings(BaseSettings):
     # browse surfaces need every title's availability at once, which is one
     # library read rather than one call per card.
     LIBRARY_TTL_SECONDS: int = 300
+    # The floor between two forced library reads. The availability poll asks
+    # for a fresh snapshot rather than a cached one, and this is what stops
+    # several open tabs from each triggering their own read seconds apart.
+    LIBRARY_POLL_MIN_SECONDS: int = 5
+    # How many titles one availability poll may ask about. The client only
+    # polls what is both on screen and mid-flight, so this is a ceiling on a
+    # misbehaving caller rather than a limit anybody should reach.
+    AVAILABILITY_BATCH_LIMIT: int = 24
 
     # Browse surfaces
     # Cards per page in Browse all.
@@ -128,6 +136,16 @@ class Settings(BaseSettings):
 
     # Limits
     REQUEST_DAILY_LIMIT: int = 10
+    # How long a dispatched request is given before a title that isn't in
+    # Sonarr/Radarr is read as "somebody removed this" rather than "the add
+    # hasn't shown up in the library yet".
+    #
+    # Only the second is a race, and it is a race between two calls moments
+    # apart, so a minute is generous. It doesn't have to cover a *stale*
+    # reading as well: RequestService.reconcile is told how old its evidence
+    # is and holds off on its own when that evidence predates the request, so
+    # this number is only about how long the server gets to show its work.
+    REQUEST_CANCELLED_AFTER_SECONDS: int = 60
 
     class Config:
         env_file = ENV_FILE

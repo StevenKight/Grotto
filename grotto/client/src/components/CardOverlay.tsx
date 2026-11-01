@@ -1,11 +1,10 @@
-import { Link } from 'react-router'
 import { Check, ChevronDown, Download, Play, Plus } from 'lucide-react'
-import type { AvailabilityStatus, TitleCard } from '@/api'
+import type { Availability, TitleCard } from '@/api'
+import { useTitleModal } from '@/context/TitleModalContext'
 import { useToast } from '@/context/ToastContext'
 import { useTitleState } from '@/context/TitleStateContext'
 import { isPlayable } from '@/lib/availability'
 import { formatScore } from '@/lib/tmdb'
-import { titlePath } from '@/lib/titlePath'
 import { cn } from '@/lib/utils'
 
 /**
@@ -37,10 +36,11 @@ export default function CardOverlay({
 }) {
   const { showToast } = useToast()
   const { resolve, toggleList, request } = useTitleState()
+  const { open } = useTitleModal()
   const state = resolve(item)
 
-  const playable = isPlayable({ ...item.availability, status: state.status })
-  const note = overlayNote(item, state.status)
+  const playable = isPlayable(state.availability)
+  const note = overlayNote(state.availability)
 
   return (
     <>
@@ -85,13 +85,14 @@ export default function CardOverlay({
         {/* Rating lives in the detail modal, where the four levels have room
             to be labelled. On a card the chevron goes there. */}
         {state.status !== 'missing' && (
-          <Link
-            to={titlePath(item.tmdb_id, item.kind)}
+          <button
+            type="button"
+            onClick={() => open(item.tmdb_id, item.kind)}
             aria-label={`More about ${item.title}`}
             className="ml-auto grid size-8 place-items-center rounded-full border-[1.5px] border-white/42 bg-bg/60 text-fg transition-colors hover:border-fg hover:bg-white/10"
           >
             <ChevronDown className="size-4" aria-hidden="true" />
-          </Link>
+          </button>
         )}
       </div>
 
@@ -139,8 +140,8 @@ function metaLine(item: TitleCard): string {
 }
 
 /** The sentence under the meta line, when the status needs explaining. */
-function overlayNote(item: TitleCard, status: AvailabilityStatus): string | null {
-  const { episodes_have, episodes_total, progress_pct } = item.availability
+function overlayNote(availability: Availability): string | null {
+  const { status, episodes_have, episodes_total, progress_pct } = availability
   switch (status) {
     case 'downloading':
       return episodes_total !== null && episodes_total !== undefined

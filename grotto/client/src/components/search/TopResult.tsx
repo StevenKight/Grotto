@@ -1,13 +1,12 @@
-import { Link } from 'react-router'
 import { Check, Download, Info, Play, Plus } from 'lucide-react'
 import type { SearchTopResult } from '@/api'
 import AvailabilityLine from '@/components/detail/AvailabilityLine'
+import { useTitleModal } from '@/context/TitleModalContext'
 import { useToast } from '@/context/ToastContext'
-import { useTitleState } from '@/context/TitleStateContext'
+import { useAvailabilityWatch, useTitleState } from '@/context/TitleStateContext'
 import { isPlayable } from '@/lib/availability'
 import { KIND_LABEL } from '@/lib/kindLabel'
 import { formatScore, tmdbImage } from '@/lib/tmdb'
-import { titlePath } from '@/lib/titlePath'
 
 /**
  * The card that leads a search: the one title the query probably meant.
@@ -29,23 +28,31 @@ export default function TopResult({
 }) {
   const { showToast } = useToast()
   const { resolve, toggleList, request } = useTitleState()
+  const { open } = useTitleModal()
   const state = resolve(item)
+  useAvailabilityWatch(item)
 
-  const availability = { ...item.availability, status: state.status }
+  const availability = state.availability
   const art = tmdbImage(item.backdrop_path, 'w780') ?? tmdbImage(item.poster_path, 'w500')
   const score = formatScore(item.rating)
-  const detail = titlePath(item.tmdb_id, item.kind)
+
+  // Opening the title from a search result also commits the query to recents:
+  // a search you acted on is one worth remembering.
+  const openDetail = () => {
+    onAct()
+    open(item.tmdb_id, item.kind)
+  }
 
   return (
     <section
       aria-label="Top result"
       className="mx-[var(--gutter)] mb-7.5 mt-1.5 grid max-w-[1100px] grid-cols-[minmax(0,420px)_minmax(0,1fr)] items-center gap-7 rounded-xl border border-line bg-surface p-4 max-nav:grid-cols-1 max-nav:gap-4"
     >
-      <Link
-        to={detail}
-        onClick={onAct}
+      <button
+        type="button"
+        onClick={openDetail}
         aria-label={`More about ${item.title}`}
-        className="relative flex aspect-video items-end overflow-hidden rounded-lg bg-card p-4"
+        className="relative flex aspect-video items-end overflow-hidden rounded-lg bg-card p-4 text-left"
       >
         {art && (
           <img src={art} alt="" className="absolute inset-0 size-full object-cover" />
@@ -54,7 +61,7 @@ export default function TopResult({
         <span className="relative font-display text-[22px] font-extrabold uppercase leading-none tracking-wide text-white drop-shadow-[0_2px_10px_rgba(0,0,0,0.55)]">
           {item.title}
         </span>
-      </Link>
+      </button>
 
       <div className="min-w-0">
         <div className="text-[13px] font-semibold tracking-wide text-accent">
@@ -112,14 +119,14 @@ export default function TopResult({
             )
           )}
 
-          <Link
-            to={detail}
-            onClick={onAct}
+          <button
+            type="button"
+            onClick={openDetail}
             className="inline-flex h-10.5 items-center gap-2 rounded-card bg-white/12 px-4.5 text-sm font-semibold text-fg transition-colors hover:bg-white/20"
           >
             <Info className="size-4.5" aria-hidden="true" />
             More info
-          </Link>
+          </button>
 
           <button
             type="button"

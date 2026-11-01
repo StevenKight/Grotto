@@ -58,7 +58,7 @@ export default function DetailActions({
   const { resolve, toggleList, request } = useTitleState()
   const state = resolve(title)
 
-  const playable = isPlayable({ ...title.availability, status: state.status })
+  const playable = isPlayable(state.availability)
 
   return (
     <div className="flex flex-wrap items-center gap-2.5">
@@ -87,7 +87,7 @@ export default function DetailActions({
           {state.status === 'downloading' && (
             <>
               <Download className="size-5" aria-hidden="true" />
-              Downloading {title.availability.progress_pct ?? 0}%
+              Downloading {state.availability.progress_pct ?? 0}%
             </>
           )}
           {(state.status === 'requested' || state.status === 'searching') && (
