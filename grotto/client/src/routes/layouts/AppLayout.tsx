@@ -2,9 +2,11 @@
 import { useEffect } from 'react'
 import { Navigate, Outlet, useLocation, useNavigate } from 'react-router'
 import { useAuth } from '@/context/AuthContext'
+import { PlayerProvider } from '@/context/PlayerContext'
 import { TitleModalProvider } from '@/context/TitleModalContext'
 import { TitleStateProvider } from '@/context/TitleStateContext'
 import TitleModal from '@/components/detail/TitleModal'
+import Player from '@/components/player/Player'
 import TopNav from '@/components/TopNav'
 import TabBar from '@/components/TabBar'
 import SiteFooter from '@/components/SiteFooter'
@@ -18,9 +20,11 @@ import SiteFooter from '@/components/SiteFooter'
  * to change all of them - including the detail modal, which renders over
  * whichever page is underneath.
  *
- * The modal is a sibling of <Outlet /> for the same reason: it covers the
- * page rather than replacing it, so the page it was opened from is still
- * mounted and still has its data when it closes.
+ * The modal and the player are siblings of <Outlet /> for the same reason:
+ * each covers the page rather than replacing it, so the page it was opened
+ * from is still mounted and still has its data when it closes. The player is
+ * last so it sits over the modal - Play inside an open title has to put the
+ * film in front of the page it was started from.
  */
 export default function AppLayout() {
   const { isAuthenticated, loading } = useAuth()
@@ -52,15 +56,18 @@ export default function AppLayout() {
   return (
     <TitleStateProvider>
       <TitleModalProvider>
-        <div className="flex min-h-svh flex-col">
-          <TopNav />
-          <main className="flex-1 pt-[var(--nav-h)]">
-            <Outlet />
-          </main>
-          <SiteFooter />
-          <TabBar />
-        </div>
-        <TitleModal />
+        <PlayerProvider>
+          <div className="flex min-h-svh flex-col">
+            <TopNav />
+            <main className="flex-1 pt-[var(--nav-h)]">
+              <Outlet />
+            </main>
+            <SiteFooter />
+            <TabBar />
+          </div>
+          <TitleModal />
+          <Player />
+        </PlayerProvider>
       </TitleModalProvider>
     </TitleStateProvider>
   )

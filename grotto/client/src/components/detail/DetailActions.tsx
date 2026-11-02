@@ -2,18 +2,22 @@ import { useEffect, useRef, useState } from 'react'
 import { Check, Clock, Download, Film, Play, Plus, ThumbsUp } from 'lucide-react'
 import type { TitleDetail } from '@/api'
 import Thumbs from '@/components/Thumbs'
-import { useToast } from '@/context/ToastContext'
+import { usePlayer } from '@/context/PlayerContext'
 import { RATINGS, useTitleState } from '@/context/TitleStateContext'
 import { isPlayable } from '@/lib/availability'
+import { playLabel } from '@/lib/playback'
 import { cn } from '@/lib/utils'
 
 /**
  * The row of buttons under the title.
  *
- * Request, the list toggle, and the rating all work; playback is the streaming
- * slice and still toasts rather than dying quietly. Which primary button
- * appears is the title's availability: there is nothing to press while
- * something is downloading, so that state is a label rather than a button.
+ * Which primary button appears is the title's availability: there is nothing
+ * to press while something is downloading, so that state is a label rather
+ * than a button.
+ *
+ * Play says "Resume" once the viewer is partway through, and for a series it
+ * names the episode it would start - because "Play" on a show you are four
+ * episodes into is a question, not an instruction.
  */
 
 function CircleButton({
@@ -49,27 +53,49 @@ export default function DetailActions({
   title,
   onPlayTrailer,
   hasTrailer,
+  isSeries,
 }: {
   title: TitleDetail
   onPlayTrailer: () => void
   hasTrailer: boolean
+  /** Decides whether playing needs an episode picked for it. */
+  isSeries: boolean
 }) {
-  const { showToast } = useToast()
   const { resolve, toggleList, request } = useTitleState()
+  const { play } = usePlayer()
   const state = resolve(title)
 
   const playable = isPlayable(state.availability)
+  const progress = title.progress
+
+  // A series needs an episode. The viewer's progress says which: the one they
+  // are partway through, or the one after the one they finished. With no
+  // progress at all it is the first episode of the first season - which is
+  // what Play means on a show you have never watched.
+  const season = isSeries ? (progress?.season ?? title.seasons[0]?.season_number ?? 1) : null
+  const episode = isSeries ? (progress?.episode ?? 1) : null
+
+  const label = playLabel(progress, isSeries)
 
   return (
     <div className="flex flex-wrap items-center gap-2.5">
       {playable ? (
         <button
           type="button"
-          onClick={() => showToast('Coming soon.')}
+          onClick={() =>
+            play({
+              tmdbId: title.tmdb_id,
+              kind: title.kind,
+              season,
+              episode,
+              title: title.title,
+              backdropPath: title.backdrop_path,
+            })
+          }
           className="inline-flex h-11.5 items-center gap-2 rounded-card bg-fg px-6 font-semibold text-bg transition-colors hover:bg-white/85"
         >
           <Play className="size-5 fill-current" aria-hidden="true" />
-          Play
+          {label}
         </button>
       ) : state.status === 'missing' ? (
         <button

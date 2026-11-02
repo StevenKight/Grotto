@@ -3,19 +3,24 @@ import { getHomeApiHomeGet as getHome } from '@/api'
 import type { RowsPage } from '@/api'
 import HeroCarousel from '@/components/HeroCarousel'
 import TitleRow from '@/components/TitleRow'
+import { usePlayer } from '@/context/PlayerContext'
 
 /**
  * Home: the hero carousel over the rows.
  *
  * Empty rows are dropped rather than rendered as headings with nothing under
- * them. Continue watching, Your requests, and "Because you loved" all come
- * back empty until the slices that fill them, so this is what keeps the page
- * looking finished in the meantime - and what means those slices only have to
- * return data.
+ * them. "Because you loved" comes back empty for someone who hasn't rated
+ * anything and Continue watching for someone who hasn't watched, so this is
+ * what keeps the page looking finished either way.
+ *
+ * The page re-reads after the player closes. Watching something changes what
+ * Home *is* - a title joins or leaves Continue watching, its bar moves - and
+ * none of that is derivable on the client.
  */
 export default function Home() {
   const [page, setPage] = useState<RowsPage | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const { watchedVersion } = usePlayer()
 
   useEffect(() => {
     let active = true
@@ -34,7 +39,7 @@ export default function Home() {
     return () => {
       active = false
     }
-  }, [])
+  }, [watchedVersion])
 
   if (error) {
     return <p className="gutter-x py-24 text-center text-muted">{error}</p>

@@ -1,9 +1,10 @@
 import { Check, ChevronDown, Download, Play, Plus } from 'lucide-react'
 import type { Availability, TitleCard } from '@/api'
+import { usePlayer } from '@/context/PlayerContext'
 import { useTitleModal } from '@/context/TitleModalContext'
-import { useToast } from '@/context/ToastContext'
 import { useTitleState } from '@/context/TitleStateContext'
 import { isPlayable } from '@/lib/availability'
+import { playLabel } from '@/lib/playback'
 import { formatScore } from '@/lib/tmdb'
 import { cn } from '@/lib/utils'
 
@@ -16,11 +17,9 @@ import { cn } from '@/lib/utils'
  * downloading, or it can't be requested at all - the overlay says so instead
  * of offering a button that would lie.
  *
- * Request and the list toggle are live, and read their state from the shared
- * store rather than the card's own props: the same title can be on screen
- * three times, and pressing + once has to change all three. Play is still
- * inert until the streaming slice, and toasts rather than doing nothing,
- * because a button that visibly does nothing reads as broken.
+ * Request, the list toggle, and Play are all live, and read their state from
+ * the shared store rather than the card's own props: the same title can be on
+ * screen three times, and pressing + once has to change all three.
  */
 export default function CardOverlay({
   item,
@@ -34,21 +33,35 @@ export default function CardOverlay({
    */
   onRemoveFromList?: () => void
 }) {
-  const { showToast } = useToast()
   const { resolve, toggleList, request } = useTitleState()
   const { open } = useTitleModal()
+  const { play } = usePlayer()
   const state = resolve(item)
 
   const playable = isPlayable(state.availability)
   const note = overlayNote(state.availability)
+  const isSeries = item.kind !== 'movie'
 
   return (
     <>
       <div className="pointer-events-auto flex items-center gap-1.5">
         {playable && (
           <CircleButton
-            label={`Play ${item.title}`}
-            onClick={() => showToast('Coming soon.')}
+            label={`${playLabel(item.progress, isSeries)} ${item.title}`}
+            onClick={() =>
+              play({
+                tmdbId: item.tmdb_id,
+                kind: item.kind,
+                // A show needs an episode: where the viewer is, or the first
+                // one. A card has no season list to consult, so an untouched
+                // series starts at S1E1 - which is what Play means on
+                // something you've never watched.
+                season: isSeries ? (item.progress?.season ?? 1) : null,
+                episode: isSeries ? (item.progress?.episode ?? 1) : null,
+                title: item.title,
+                backdropPath: item.backdrop_path,
+              })
+            }
             className="border-accent bg-accent text-on-accent hover:border-accent-hover hover:bg-accent-hover"
           >
             <Play className="size-4 fill-current" aria-hidden="true" />

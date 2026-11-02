@@ -3,6 +3,7 @@ import { ChevronRight } from 'lucide-react'
 import type { TitleRow as TitleRowPayload } from '@/api'
 import PosterCard from '@/components/PosterCard'
 import Rail from '@/components/Rail'
+import StillCard from '@/components/StillCard'
 
 /**
  * One row of the page: a heading, and a rail of cards under it.
@@ -11,6 +12,10 @@ import Rail from '@/components/Rail'
  * a genre row opens that genre, Coming soon opens its chip - so the row is a
  * way into the grid rather than a dead end. Rows with no `seeAllTo` (Home's,
  * which aren't a slice of any one category) just don't show the link.
+ *
+ * `row.still` picks the card shape. Continue watching sets it: its cards are
+ * about an episode you are partway through, which wants a 16:9 still, a
+ * progress bar, and how much is left - none of which fits on a poster.
  */
 export default function TitleRow({
   row,
@@ -47,9 +52,13 @@ export default function TitleRow({
       </div>
 
       <Rail label={row.title}>
-        {row.items.map((item) => (
-          <PosterCard key={`${item.kind}-${item.tmdb_id}`} item={item} size="rail" />
-        ))}
+        {row.items.map((item) =>
+          row.still ? (
+            <StillCard key={`${item.kind}-${item.tmdb_id}`} item={item} />
+          ) : (
+            <PosterCard key={`${item.kind}-${item.tmdb_id}`} item={item} size="rail" />
+          ),
+        )}
       </Rail>
     </section>
   )

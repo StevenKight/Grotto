@@ -1,14 +1,15 @@
 """
 user_state.py
 
-What one user has said about a title: it's on my list, and here's what I
-thought of it.
+What one user has said about a title: it's on my list, here's what I thought
+of it, and here's how far I got.
 
-Two small tables, and one loader that matters more than either. Every list
-endpoint in Grotto returns the same TitleCard, and two of that card's fields -
-``in_my_list`` and ``my_rating`` - are about the person asking rather than
-about the title. ``load_user_state`` answers both for a whole page of cards in
-two queries, so a browse grid doesn't become fifty.
+Three small tables, and one loader that matters more than any of them. Every
+list endpoint in Grotto returns the same TitleCard, and three of that card's
+fields - ``in_my_list``, ``my_rating``, and ``progress`` - are about the
+person asking rather than about the title. ``load_user_state`` answers all
+three for a whole page of cards in three queries, so a browse grid doesn't
+become fifty.
 
 My list is also the one surface that is a *to-request* list as much as a
 watchlist: the banner at the top counts what you saved that the server hasn't
@@ -47,7 +48,7 @@ from app.schemas.me import (
     MyListPage,
     RequestableTitle,
 )
-from app.schemas.titles import TitleKind
+from app.schemas.titles import TitleKind, TitleProgress
 from app.services.availability import AvailabilityStatus
 from app.services.library import ServerLibrary
 
@@ -76,7 +77,7 @@ CHIP_STATUSES: dict[BrowseAvailability, tuple[str, ...]] = {
 @dataclass
 class UserTitleState:
     """
-    One user's list and ratings, indexed by title id.
+    One user's list, ratings, and watch progress, indexed by title id.
 
     Built once per request and handed to every card on the page, which is what
     keeps ``in_my_list`` from being a query per card.
@@ -84,12 +85,14 @@ class UserTitleState:
 
     list_title_ids: set[int] = field(default_factory=set)
     ratings: dict[int, int] = field(default_factory=dict)
+    progress: dict[int, TitleProgress] = field(default_factory=dict)
 
     def card_fields(self, title_id: int) -> dict[str, Any]:
-        """The two per-user fields of a TitleCard."""
+        """The three per-user fields of a TitleCard."""
         return {
             "in_my_list": title_id in self.list_title_ids,
             "my_rating": self.ratings.get(title_id),
+            "progress": self.progress.get(title_id),
         }
 
 
@@ -102,18 +105,24 @@ async def load_user_state(
     db: AsyncSession, user_id: int, title_ids: list[int] | set[int] | None = None
 ) -> UserTitleState:
     """
-    Load one user's list membership and ratings.
+    Load one user's list membership, ratings, and watch progress.
 
-    Two queries, once per request, and then every card on the page is a dict
+    Three queries, once per request, and then every card on the page is a dict
     lookup. Narrowing to the page's own titles would save almost nothing: what
-    comes back is bounded by how much *this person* has saved and rated - a few
-    hundred integers at the very most - rather than by the size of the
-    catalogue. So the default is to load the lot and not think about it again.
+    comes back is bounded by how much *this person* has saved, rated, and
+    watched - a few hundred rows at the very most - rather than by the size of
+    the catalogue. So the default is to load the lot and not think about it
+    again.
 
     Args:
         title_ids: Narrow the load to these titles. Rarely worth it; pass an
             empty collection and you get the empty state and no queries.
     """
+    # Imported here rather than at module scope: the progress service reads
+    # this module's schemas, so the dependency only runs the other way at
+    # call time.
+    from app.services.progress import WatchProgressService
+
     ids = None if title_ids is None else set(title_ids)
     if ids is not None and not ids:
         return UserTitleState()
@@ -126,9 +135,12 @@ async def load_user_state(
 
     listed = await db.scalars(listed_query)
     rated = await db.execute(rated_query)
+    progress = await WatchProgressService().by_title(db, user_id)
+
     return UserTitleState(
         list_title_ids=set(listed),
         ratings={title_id: value for title_id, value in rated},
+        progress=progress if ids is None else {k: v for k, v in progress.items() if k in ids},
     )
 
 

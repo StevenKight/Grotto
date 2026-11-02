@@ -6,9 +6,10 @@ SQLAlchemy database models for user authentication and account management.
 Defines the User model with password hashing, email verification, and password
 reset functionality using bcrypt for secure password storage, the RefreshToken
 model backing rotating refresh tokens, the title cache: Title (TMDB metadata),
-TitleAvailability (where a title stands on the server), and Episode; the
-per-user state hanging off a title: Request, ListItem, and Rating; and
-RecentSearch, which is per-user but hangs off nothing.
+TitleAvailability (where a title stands on the server), and Episode; the files
+behind playback: MediaFile; the per-user state hanging off a title: Request,
+ListItem, Rating, and WatchProgress; and RecentSearch and UserPreferences,
+which are per-user but hang off nothing.
 
 Example:
     from app.db.models import User
@@ -33,6 +34,7 @@ from datetime import UTC, date, datetime, timedelta
 
 from passlib.context import CryptContext
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     Column,
     Date,
@@ -103,6 +105,18 @@ REQUEST_MAX_ATTEMPTS = 3
 # How many recent searches one user keeps. The search start screen shows six,
 # and anything older is trimmed as the seventh is saved.
 RECENT_SEARCH_LIMIT = 6
+
+# Which transport the player was handed. Stored nowhere - it is recomputed on
+# every /play - but named here because both the stream route and the client
+# switch on it.
+PLAY_DIRECT = "direct"
+PLAY_HLS = "hls"
+
+# Where a subtitle track's text comes from. EMBEDDED is a stream inside the
+# media file, which ffmpeg has to extract; EXTERNAL is a .srt Bazarr wrote next
+# to it, which is read straight off disk.
+SUBTITLE_EMBEDDED = "embedded"
+SUBTITLE_EXTERNAL = "external"
 
 # The four thumbs levels, as the rating control reads them.
 RATING_HATE = -2
@@ -479,6 +493,179 @@ class Episode(Base):
         if self.air_date is None:
             return True
         return self.air_date <= date.today()
+
+
+class MediaFile(Base):
+    """
+    One file on disk, as ffprobe describes it.
+
+    The bridge between Sonarr/Radarr - which know *where* the file is - and the
+    player, which needs to know what is inside it before it can decide between
+    direct play and a transcode. Probed once and then reused: the contents of a
+    file don't change, so ``probed_at`` is a "have we looked at this" marker
+    rather than a cache expiry.
+
+    ``path`` is the path as *this process* can read it, already translated
+    through MEDIA_PATH_MAP, because that is the only form anything here can
+    open. The natural key is the path: Sonarr re-numbers its episode files on
+    an upgrade, and keying on their id would orphan a row - along with the
+    watch progress hanging off it - every time a file was replaced.
+
+    Attributes:
+        id: Primary key. What a signed stream URL names.
+        title_id: The title this file belongs to.
+        episode_id: The episode, for a series. None for a film.
+        path: Absolute path, as this process sees it.
+        size: Bytes, as of the probe. Range requests read the live size.
+        container: Format short name, e.g. "matroska,webm" or "mov,mp4".
+        video_codec: e.g. "h264", "hevc".
+        color_transfer: The transfer curve, e.g. "smpte2084" for HDR10. What
+            decides whether a transcode has to tone-map; stored so finding
+            out doesn't mean re-probing a 27 GB remux.
+        audio_tracks: ``[{index, codec, language, channels, title, default}]``
+            in the player's audio menu order.
+        subtitle_tracks: The same for text tracks, plus ``{source, forced,
+            sdh}``. External Bazarr files are in here too, with their path.
+        duration_s: Length in seconds. What the scrub bar is drawn against.
+        intro_start_s / intro_end_s: The intro's chapter bounds, when the file
+            has a chapter that reads like one. Drives Skip intro.
+        credits_start_s: Where the credits chapter begins, which is when the
+            up-next card is offered.
+        probe_error: Why the last probe failed, or None. A file that can't be
+            probed is still a row, so the next pass doesn't retry it forever
+            and the player can say something useful.
+        probed_at: When ffprobe last read it.
+    """
+
+    __tablename__ = "media_files"
+    __table_args__ = (UniqueConstraint("path", name="uq_media_files_path"),)
+
+    id = Column(Integer, primary_key=True, index=True)
+    title_id = Column(
+        Integer, ForeignKey("titles.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    episode_id = Column(
+        Integer, ForeignKey("episodes.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    path = Column(String, nullable=False)
+    size = Column(BigInteger, nullable=True)
+    container = Column(String, nullable=True)
+    video_codec = Column(String, nullable=True)
+    color_transfer = Column(String, nullable=True)
+    audio_tracks = Column(JSON, nullable=False, default=list)
+    subtitle_tracks = Column(JSON, nullable=False, default=list)
+    duration_s = Column(Float, nullable=True)
+    intro_start_s = Column(Float, nullable=True)
+    intro_end_s = Column(Float, nullable=True)
+    credits_start_s = Column(Float, nullable=True)
+    probe_error = Column(Text, nullable=True)
+    probed_at = Column(DateTime, nullable=True)
+
+    @property
+    def is_probed(self) -> bool:
+        """True when ffprobe has read this file and got an answer."""
+        return self.probed_at is not None and self.probe_error is None
+
+
+class WatchProgress(Base):
+    """
+    How far one user got through one file.
+
+    Keyed by (user, media file) rather than (user, title): a show's progress is
+    per episode, and the episode is the file. ``title_id`` is carried alongside
+    so Continue watching can group by title in one query instead of joining
+    back through the file.
+
+    ``completed`` is sticky. It is set when the viewer passes
+    PROGRESS_COMPLETE_PCT and is never unset by a later save, because
+    re-opening something you finished - and quitting after a minute - should
+    not put it back in Continue watching. Starting it over explicitly is what
+    clears it.
+
+    Attributes:
+        id: Primary key.
+        user_id: Whose progress.
+        media_file_id: The file they were watching.
+        title_id: Its title, denormalised for the Continue watching query.
+        episode_id: Its episode, for a series. None for a film.
+        position_s: Where they stopped, in seconds.
+        duration_s: The file's length as the player knew it, so "12 minutes
+            left" can be computed without re-reading the file.
+        completed: Whether they got far enough to count as having watched it.
+        updated_at: When this was last written. Continue watching's order.
+    """
+
+    __tablename__ = "watch_progress"
+    __table_args__ = (
+        UniqueConstraint("user_id", "media_file_id", name="uq_watch_progress_user_file"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    media_file_id = Column(
+        Integer,
+        ForeignKey("media_files.id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    title_id = Column(
+        Integer, ForeignKey("titles.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    episode_id = Column(
+        Integer, ForeignKey("episodes.id", ondelete="CASCADE"), nullable=True, index=True
+    )
+    position_s = Column(Float, nullable=False, default=0.0)
+    duration_s = Column(Float, nullable=True)
+    completed = Column(Boolean, nullable=False, default=False)
+    updated_at = Column(
+        DateTime, default=func.now(), onupdate=func.now(), nullable=False, index=True
+    )
+
+    def percent(self) -> int:
+        """How far through, 0-100. Zero when the duration isn't known."""
+        if not self.duration_s:
+            return 0
+        return max(0, min(100, round(self.position_s / self.duration_s * 100)))
+
+
+class UserPreferences(Base):
+    """
+    The player settings one user wants remembered.
+
+    One row per user, created on first write. Everything is nullable and means
+    "no preference": the player then follows the file's own default track and
+    its own defaults for the rest, which is the right answer for an account
+    that has never opened the captions panel.
+
+    Attributes:
+        id: Primary key.
+        user_id: Whose preferences.
+        audio_lang: Preferred audio language, as a track's language tag.
+        subtitle_lang: Preferred subtitle language, or "off" for none. Stored
+            rather than derived because "off" is a choice, not an absence.
+        subtitle_size: "S", "M", or "L".
+        subtitle_bg: Whether captions are drawn on a box rather than a shadow.
+        autoplay_next: Whether the end card counts down into the next episode.
+        updated_at: When they last changed anything.
+    """
+
+    __tablename__ = "user_preferences"
+    __table_args__ = (UniqueConstraint("user_id", name="uq_user_preferences_user"),)
+
+    id = Column(Integer, primary_key=True, index=True)
+    user_id = Column(
+        Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
+    )
+    audio_lang = Column(String, nullable=True)
+    subtitle_lang = Column(String, nullable=True)
+    subtitle_size = Column(String, nullable=True)
+    subtitle_bg = Column(Boolean, nullable=True)
+    autoplay_next = Column(Boolean, nullable=True)
+    updated_at = Column(
+        DateTime, default=func.now(), onupdate=func.now(), nullable=False
+    )
 
 
 class Request(Base):

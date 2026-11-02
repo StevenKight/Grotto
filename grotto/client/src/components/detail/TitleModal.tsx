@@ -231,6 +231,7 @@ function Body({
           </h2>
           <DetailActions
             title={title}
+            isSeries={isSeries}
             hasTrailer={Boolean(title.trailer_key)}
             onPlayTrailer={onPlayTrailer}
           />

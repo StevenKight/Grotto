@@ -4,7 +4,8 @@ import StatusBadge from '@/components/StatusBadge'
 import { useTitleModal } from '@/context/TitleModalContext'
 import { useAvailabilityWatch, useTitleState } from '@/context/TitleStateContext'
 import { isOffServer } from '@/lib/availability'
-import { formatScore, tmdbImage } from '@/lib/tmdb'
+import { watchedFraction } from '@/lib/playback'
+import { tmdbImage } from '@/lib/tmdb'
 import { cn } from '@/lib/utils'
 
 /**
@@ -18,6 +19,13 @@ import { cn } from '@/lib/utils'
  * Titles that aren't on the server are dimmed rather than hidden - the point
  * of Grotto is that you can see them and ask for them.
  *
+ * Nothing is written under the poster. The artwork carries the title already,
+ * and a caption under every tile competes with it; what the card can't say on
+ * its own - the year, the genre, the score, why it isn't here - is on the
+ * hover overlay, where there is room to say it properly. The still cards in
+ * Continue watching do carry a label, because one frame of video is not
+ * recognisable the way a poster is.
+ *
  * The whole artwork is one button that opens the detail modal, sitting *under*
  * the hover overlay's own buttons. That way clicking anywhere on the card
  * opens the title, the overlay's buttons still get their own clicks, and
@@ -26,7 +34,6 @@ import { cn } from '@/lib/utils'
 export default function PosterCard({
   item,
   size = 'default',
-  subtitle,
   onRemoveFromList,
 }: {
   item: TitleCard
@@ -36,8 +43,6 @@ export default function PosterCard({
    * inside the detail page.
    */
   size?: 'default' | 'rail' | 'compact'
-  /** Replaces the year/score line. My list uses it for "Arrived yesterday". */
-  subtitle?: React.ReactNode
   /** Passed to the overlay's list button. See CardOverlay. */
   onRemoveFromList?: () => void
 }) {
@@ -50,9 +55,9 @@ export default function PosterCard({
   const { open } = useTitleModal()
 
   const poster = tmdbImage(item.poster_path, size === 'compact' ? 'w185' : 'w342')
-  const score = formatScore(item.rating)
   const dimmed = isOffServer(status)
   const downloading = status === 'downloading'
+  const watchBar = watchedFraction(item.progress)
 
   return (
     <div
@@ -101,13 +106,27 @@ export default function PosterCard({
 
         <StatusBadge availability={availability} className="absolute left-1.5 top-1.5 z-2" />
 
-        {downloading && (
+        {/* Two different bars that never both apply: how much of the file the
+            *server* has, and how much of it *you* have watched. Download
+            progress wins, because a title still arriving is the more urgent
+            fact about it - and you can't be partway through something that
+            isn't here yet. */}
+        {downloading ? (
           <div className="absolute inset-x-0 bottom-0 z-2 h-[3px] bg-white/18">
             <span
               className="block h-full bg-st-downloading transition-[width] duration-500"
               style={{ width: `${availability.progress_pct ?? 0}%` }}
             />
           </div>
+        ) : (
+          watchBar !== null && (
+            <div className="absolute inset-x-0 bottom-0 z-2 h-[3px] bg-white/18">
+              <span
+                className="block h-full bg-accent"
+                style={{ width: `${watchBar}%` }}
+              />
+            </div>
+          )
         )}
 
         {size !== 'compact' && (
@@ -115,11 +134,6 @@ export default function PosterCard({
             <CardOverlay item={item} onRemoveFromList={onRemoveFromList} />
           </div>
         )}
-      </div>
-
-      <div className="mt-2 truncate text-[13.5px] font-medium text-fg">{item.title}</div>
-      <div className="truncate text-xs text-muted">
-        {subtitle ?? [item.year, score && `★ ${score}`].filter(Boolean).join(' · ')}
       </div>
     </div>
   )

@@ -59,14 +59,53 @@ class Availability(BaseModel):
     )
 
 
+class TitleProgress(BaseModel):
+    """
+    Where the signed-in viewer is in a title.
+
+    Present only once they've actually started it, which is what makes
+    `progress` on a card the same question as "should this show a progress
+    bar". For a series it describes one episode, named by `episode_label`.
+
+    The labels are built on the server rather than left to the client because
+    the same wording appears on a still card, an episode row, and the player's
+    resume chip, and three implementations of "24m left" is three chances to
+    disagree.
+    """
+
+    media_file_id: int = Field(description="The file this progress is against.")
+    position_s: float
+    duration_s: float | None = None
+    percent: int = Field(description="How far through, 0-100.")
+    completed: bool = Field(
+        description="Whether they got past PROGRESS_COMPLETE_PCT of it."
+    )
+    season: int | None = None
+    episode: int | None = None
+    episode_label: str | None = Field(default=None, description='e.g. "S2 · E4".')
+    episode_name: str | None = None
+    still_path: str | None = Field(
+        default=None, description="TMDB still path for the episode, for still cards."
+    )
+    time_left_label: str | None = Field(default=None, description='e.g. "24m left".')
+    up_next: bool = Field(
+        default=False,
+        description=(
+            "True when this names the *next* episode rather than one in "
+            "progress - the viewer finished the last one. The card shows "
+            '"Up next" and no progress bar.'
+        ),
+    )
+
+
 class TitleCard(BaseModel):
     """
     The shared card shape returned by every list endpoint.
 
-    `in_my_list` and `my_rating` describe the signed-in user rather than the
-    title, and are loaded once per page for every card on it (see
-    app/services/user_state.py). They default to false/null, which is the
-    right answer for the few places that have no user to ask about.
+    `in_my_list`, `my_rating`, and `progress` describe the signed-in user
+    rather than the title, and are loaded once per page for every card on it
+    (see app/services/user_state.py). They default to false/null/absent, which
+    is the right answer for the few places that have no user to ask about.
     """
 
     tmdb_id: int
@@ -83,6 +122,7 @@ class TitleCard(BaseModel):
     availability: Availability
     in_my_list: bool = False
     my_rating: int | None = None
+    progress: TitleProgress | None = None
 
 
 class CastMember(BaseModel):
@@ -122,6 +162,11 @@ class EpisodeDetail(BaseModel):
     still_path: str | None = None
     status: EpisodeStatus
     progress_pct: int | None = None
+    # How far the viewer got through this episode, for the row's progress bar
+    # and its "Watched" / "24m left" line. Absent until they've started it.
+    watch_percent: int | None = None
+    watched: bool = False
+    time_left_label: str | None = None
 
 
 class SeasonDetail(BaseModel):

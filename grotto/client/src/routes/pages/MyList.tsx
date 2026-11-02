@@ -16,10 +16,10 @@ import type {
 } from '@/api'
 import PosterCard from '@/components/PosterCard'
 import Rail from '@/components/Rail'
+import { usePlayer } from '@/context/PlayerContext'
 import { useToast } from '@/context/ToastContext'
 import { useTitleState } from '@/context/TitleStateContext'
-import { KIND_LABEL } from '@/lib/kindLabel'
-import { formatAgo, tmdbImage } from '@/lib/tmdb'
+import { tmdbImage } from '@/lib/tmdb'
 import { cn } from '@/lib/utils'
 
 /**
@@ -56,6 +56,7 @@ export default function MyList() {
   const [params, setParams] = useSearchParams()
   const { showToast } = useToast()
   const { apply } = useTitleState()
+  const { watchedVersion } = usePlayer()
 
   const availability = pick(params.get('availability'), AVAILABILITIES, 'all')
   const sort = pick(params.get('sort'), SORTS, 'added')
@@ -67,7 +68,10 @@ export default function MyList() {
   const [revision, setRevision] = useState(0)
   const refresh = useCallback(() => setRevision((n) => n + 1), [])
 
-  const requestKey = `${availability}:${kindFilter}:${sort}:${revision}`
+  // `watchedVersion` is in the key so the page re-reads after the player
+  // closes: a card here carries a progress bar, and watching something moves
+  // it.
+  const requestKey = `${availability}:${kindFilter}:${sort}:${revision}:${watchedVersion}`
   const [result, setResult] = useState<{
     key: string
     page?: MyListPage
@@ -204,7 +208,6 @@ export default function MyList() {
                 key={cardKey(entry)}
                 item={entry}
                 size="rail"
-                subtitle={<Arrived entry={entry} />}
                 onRemoveFromList={() => remove(entry)}
               />
             ))}
@@ -273,7 +276,6 @@ export default function MyList() {
             <PosterCard
               key={cardKey(entry)}
               item={entry}
-              subtitle={<EntrySubtitle entry={entry} />}
               onRemoveFromList={() => remove(entry)}
             />
           ))}
@@ -404,20 +406,6 @@ function summarise(requested: number, skipped: number, failed: number): string {
   ].filter(Boolean)
 
   return parts.join(' ')
-}
-
-/** "Movie · Added 3 days ago", or the arrival when there is one. */
-function EntrySubtitle({ entry }: { entry: MyListEntry }) {
-  if (entry.arrived_at) return <Arrived entry={entry} />
-  return <>{`${KIND_LABEL[entry.kind]} · Added ${formatAgo(entry.added_at)}`}</>
-}
-
-function Arrived({ entry }: { entry: MyListEntry }) {
-  return (
-    <span className="font-medium text-st-ready">
-      Arrived {formatAgo(entry.arrived_at)}
-    </span>
-  )
 }
 
 function EmptyList() {

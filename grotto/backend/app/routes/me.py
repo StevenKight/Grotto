@@ -12,6 +12,10 @@ Endpoints:
     POST   /me/searches           - Remember a finished search
     DELETE /me/searches/{id}      - Forget one search
     DELETE /me/searches           - Forget all of them
+    PUT    /me/progress           - Record how far through a file the viewer is
+    DELETE /me/progress/{file_id} - Forget a file's progress ("Start over")
+    GET    /me/preferences        - The player settings they want remembered
+    PUT    /me/preferences        - Change some of them
 
 The title routes all take a required `kind`, for the same reason the title
 endpoints do: TMDB numbers movies and TV separately, so an id alone doesn't
@@ -43,9 +47,12 @@ from app.schemas.me import (
     RatingResponse,
     SaveSearchRequest,
 )
+from app.schemas.play import Preferences, ProgressRequest, ProgressResponse
 from app.schemas.search import RecentSearchEntry
 from app.schemas.titles import TitleKind
+from app.services.progress import PreferencesService, WatchProgressService
 from app.services.search import RecentSearchService
+from app.services.stream import StreamError, StreamService
 from app.services.titles import TitleNotFoundError, TitleService
 from app.services.tmdb import TmdbError
 from app.services.user_state import ListService, RatingService
@@ -70,6 +77,14 @@ def get_rating_service() -> RatingService:
 
 def get_title_service() -> TitleService:
     return TitleService()
+
+
+def get_progress_service() -> WatchProgressService:
+    return WatchProgressService()
+
+
+def get_stream_service() -> StreamService:
+    return StreamService()
 
 
 async def _resolve(
@@ -269,3 +284,144 @@ async def clear_searches(
     """Forget every remembered search. Idempotent."""
     await RecentSearchService.clear(db, current_user.id)
     await db.commit()
+
+
+# ---------------------------------------------------------------------------
+# Watch progress
+# ---------------------------------------------------------------------------
+
+
+@router.put("/progress", response_model=ProgressResponse)
+async def save_progress(
+    body: ProgressRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+    service: WatchProgressService = Depends(get_progress_service),
+    streams: StreamService = Depends(get_stream_service),
+):
+    """
+    Record how far through a file the viewer is.
+
+    Called every ten seconds while playing, and again on pause and on close,
+    so this is the hottest write in the app: one upsert, no reads around it.
+
+    A position under PROGRESS_MIN_SECONDS is dropped rather than stored, and
+    the response says so with `saved: false`. That is a successful call -
+    opening something and closing it is not watching it, and there is nothing
+    the player needs to do about it.
+
+    Raises:
+        HTTPException: 404 if there is no such file.
+    """
+    try:
+        media_file = await streams.file_by_id(db, body.file_id)
+    except StreamError as e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
+
+    row = await service.save(
+        db,
+        current_user.id,
+        media_file,
+        position_s=body.position_s,
+        duration_s=body.duration_s,
+    )
+    await db.commit()
+
+    if row is None:
+        return ProgressResponse(
+            saved=False,
+            file_id=body.file_id,
+            position_s=body.position_s,
+            percent=0,
+            completed=False,
+        )
+
+    return ProgressResponse(
+        saved=True,
+        file_id=body.file_id,
+        position_s=row.position_s,
+        percent=row.percent(),
+        completed=row.completed,
+    )
+
+
+@router.delete("/progress/{file_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def clear_progress(
+    file_id: int,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+    service: WatchProgressService = Depends(get_progress_service),
+    streams: StreamService = Depends(get_stream_service),
+):
+    """
+    Forget a file's progress. What "Start over" calls. Idempotent.
+
+    The row is deleted rather than zeroed, so the title leaves Continue
+    watching rather than sitting at the front of it at 0%.
+
+    Raises:
+        HTTPException: 404 if there is no such file.
+    """
+    try:
+        media_file = await streams.file_by_id(db, file_id)
+    except StreamError as e:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
+
+    await service.restart(db, current_user.id, media_file)
+    await db.commit()
+
+
+# ---------------------------------------------------------------------------
+# Player preferences
+# ---------------------------------------------------------------------------
+
+
+@router.get("/preferences", response_model=Preferences)
+async def get_preferences(
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    The player settings this user wants remembered.
+
+    All-null for an account that has never opened the captions panel, which
+    the player reads as "follow the file's own defaults".
+    """
+    row = await PreferencesService.get(db, current_user.id)
+    if row is None:
+        return Preferences()
+    return Preferences(
+        audio_lang=row.audio_lang,
+        subtitle_lang=row.subtitle_lang,
+        subtitle_size=row.subtitle_size,
+        subtitle_bg=row.subtitle_bg,
+        autoplay_next=row.autoplay_next,
+    )
+
+
+@router.put("/preferences", response_model=Preferences)
+async def update_preferences(
+    body: Preferences,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """
+    Change some of the player settings, leaving the rest alone.
+
+    A partial update rather than a replace: the player saves the caption size
+    the moment it changes, and that write must not clear the audio language
+    chosen an hour ago. Only the fields actually present in the request body
+    are touched - which is how an explicit null, meaning "no preference",
+    stays tellable apart from "didn't mention it".
+    """
+    row = await PreferencesService.set(
+        db, current_user.id, body.model_dump(exclude_unset=True)
+    )
+    await db.commit()
+    return Preferences(
+        audio_lang=row.audio_lang,
+        subtitle_lang=row.subtitle_lang,
+        subtitle_size=row.subtitle_size,
+        subtitle_bg=row.subtitle_bg,
+        autoplay_next=row.autoplay_next,
+    )

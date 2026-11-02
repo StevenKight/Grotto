@@ -130,6 +130,52 @@ class Settings(BaseSettings):
     MEDIA_ROOT: str = "/media"
     HLS_CACHE_DIR: str = "/tmp/grotto-hls"
     STREAM_SIGNING_KEY: str = ""
+    # Rewrites the paths Sonarr and Radarr report onto where this process can
+    # actually read them, as `from=to` pairs separated by `;`.
+    #
+    # Empty in production, where the media root is mounted at the same path
+    # the *arrs use and no translation is needed. It exists for the case where
+    # it isn't: running the API on the host while Sonarr and Radarr are in
+    # containers, where they say `/media/movies/...` and the file is really at
+    # `$MEDIA_ROOT/movies/...`.
+    MEDIA_PATH_MAP: str = ""
+    # ffmpeg and ffprobe. Names rather than paths by default, so PATH decides.
+    FFMPEG_PATH: str = "ffmpeg"
+    FFPROBE_PATH: str = "ffprobe"
+    # Which hardware encoder the HLS fallback should try: "nvenc", "vaapi",
+    # "qsv", or "none" for software only. Grotto probes the encoder once at
+    # first use and falls back to libx264 if it isn't actually usable, so a
+    # box that loses its GPU degrades rather than stops playing.
+    TRANSCODE_HARDWARE: str = "nvenc"
+    # Seconds per HLS segment. Short enough that seeking lands quickly,
+    # long enough that a 2-hour film isn't thousands of files.
+    HLS_SEGMENT_SECONDS: int = 6
+    # How long one ffmpeg transcode may sit idle - nobody has asked for a
+    # segment - before it is killed and its cache swept.
+    HLS_IDLE_TIMEOUT_SECONDS: int = 120
+    # How long a signed stream URL stays valid. The plan's 6 hours: long
+    # enough to cover a film without re-signing, short enough that a URL
+    # leaking out of a browser history is not a permanent grant.
+    STREAM_URL_TTL_SECONDS: int = 21600
+    # Past this percentage a title counts as watched: it leaves Continue
+    # watching, and a show advances to the next episode.
+    PROGRESS_COMPLETE_PCT: int = 90
+    # Below this, nothing is remembered. Starting a film and closing it two
+    # seconds later shouldn't put it in Continue watching.
+    PROGRESS_MIN_SECONDS: int = 15
+    # How far back into something already finished counts as watching it
+    # again rather than glancing at it. Past this, the title stops being
+    # "watched" and starts tracking progress again - which is what puts a
+    # rewatch back in Continue watching. Comfortably longer than the time it
+    # takes to show somebody a favourite scene and close it again.
+    PROGRESS_REWATCH_SECONDS: int = 120
+    # How many titles the Continue watching row holds.
+    CONTINUE_WATCHING_LIMIT: int = 20
+    # How often the probe job looks for files it hasn't read yet.
+    PROBE_INTERVAL_SECONDS: int = 900
+    # How many files one probe pass reads. ffprobe is cheap but not free, and
+    # a cold library shouldn't peg a core for minutes on startup.
+    PROBE_BATCH_LIMIT: int = 40
 
     # Webhooks
     WEBHOOK_SECRET: str = ""

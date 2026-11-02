@@ -307,9 +307,15 @@ class TestFeatured:
             await client.get("/api/browse/movie/featured", headers=user_headers)
         ).json()
         ids = [r["id"] for r in payload["rows"]]
-        assert ids[0] == "movie-new"
-        assert ids[1] == "movie-coming"
-        assert ids[2] == "movie-trending"
+        # Continue watching leads, and is empty for a viewer who hasn't
+        # watched anything - the client drops empty rows, so the page still
+        # opens on New on Grotto.
+        assert ids[0] == "movie-continue"
+        assert row(payload, "movie-continue")["items"] == []
+        assert row(payload, "movie-continue")["still"] is True
+        assert ids[1] == "movie-new"
+        assert ids[2] == "movie-coming"
+        assert ids[3] == "movie-trending"
         assert ids[-1] == "movie-popular-missing"
         assert row(payload, "movie-new")["title"] == "New on Grotto"
 

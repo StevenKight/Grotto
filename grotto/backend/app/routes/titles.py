@@ -125,7 +125,9 @@ async def get_title_season(
             is a movie; 502 if TMDB can't be reached.
     """
     try:
-        return await service.get_season(db, tmdb_id, kind, season_number)
+        return await service.get_season(
+            db, tmdb_id, kind, season_number, current_user.id
+        )
     except TitleNotFoundError as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
     except TmdbError as e:

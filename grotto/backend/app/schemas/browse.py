@@ -110,6 +110,15 @@ class TitleRow(BaseModel):
     )
     genre: str | None = None
     availability: BrowseAvailability | None = None
+    still: bool = Field(
+        default=False,
+        description=(
+            "Render this row as 16:9 still cards rather than posters. "
+            "Continue watching does: the card is about an episode you are "
+            "partway through, so it shows that episode's still and a "
+            "progress bar, which a poster has no room for."
+        ),
+    )
     items: list[TitleCard]
 
 

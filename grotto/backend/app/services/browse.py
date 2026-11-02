@@ -63,6 +63,7 @@ from app.schemas.browse import (
 from app.schemas.titles import TitleCard, TitleKind
 from app.services.availability import AvailabilityStatus
 from app.services.library import LibraryEntry, LibrarySnapshot, ServerLibrary
+from app.services.progress import WatchProgressService
 from app.services.requests import RequestService
 from app.services.titles import TitleService
 from app.services.tmdb import (
@@ -213,10 +214,9 @@ class BrowseService:
         Home: a hero over Continue watching, Your requests, Trending,
         Because you loved, and New on Grotto.
 
-        Continue watching is still empty - it needs watch progress, which the
-        streaming slice adds - and the client hides any row with nothing in
-        it. It is returned anyway so that slice adds data without changing
-        this shape.
+        The client hides any row with nothing in it, so a viewer who hasn't
+        watched, requested, or rated anything still gets a finished-looking
+        page rather than three empty headings.
         """
         state = await self.titles.user_state(db, user_id)
         library = await self.library.snapshot()
@@ -224,9 +224,12 @@ class BrowseService:
         trending = await self._trending_cards(db, "all", library, state=state)
         requested = await self._requested_cards(db, user_id, library, state)
         loved_title, loved = await self._loved_cards(db, user_id, library, state)
+        watching = await self._continue_cards(db, user_id, state)
 
         rows = [
-            TitleRow(id="continue", title="Continue watching", items=[]),
+            TitleRow(
+                id="continue", title="Continue watching", still=True, items=watching
+            ),
             TitleRow(
                 id="requests",
                 title="Your requests",
@@ -259,6 +262,42 @@ class BrowseService:
         hero = await self._home_hero(db, on_server, trending, state)
         await db.commit()
         return RowsPage(hero=hero, rows=rows)
+
+    async def _continue_cards(
+        self,
+        db: AsyncSession,
+        user_id: int | None,
+        state: UserTitleState,
+        kind: TitleKind | None = None,
+    ) -> list[TitleCard]:
+        """
+        The Continue watching row: what this viewer is partway through.
+
+        Built from `watch_progress` rather than from the library, so the order
+        is "when did you last watch this" rather than anything about the
+        server. The availability on each card is whatever was last stored: a
+        row about what you were watching has no business triggering a
+        Sonarr/Radarr read, and the title was on the server a moment ago by
+        definition.
+
+        The progress on each card comes from the row that put it here rather
+        than from the shared user state, because the two can differ: once an
+        episode is finished, the row shows the *next* episode and the card's
+        progress has to say so.
+        """
+        if user_id is None:
+            return []
+
+        rows = await WatchProgressService().continue_watching(db, user_id, kind=kind)
+        return [
+            TitleCard(
+                **{
+                    **TitleService.card_fields(title, availability, state),
+                    "progress": progress,
+                }
+            )
+            for title, availability, progress in rows
+        ]
 
     async def _requested_cards(
         self,
@@ -453,6 +492,12 @@ class BrowseService:
         coming = [r for r in resolved if r.entry.is_coming_soon]
 
         rows: list[TitleRow] = [
+            TitleRow(
+                id=f"{kind.value}-continue",
+                title="Continue watching",
+                still=True,
+                items=await self._continue_cards(db, user_id, state, kind=kind),
+            ),
             await self._new_row(db, kind, on_server, library, state),
             TitleRow(
                 id=f"{kind.value}-coming",

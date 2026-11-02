@@ -43,6 +43,7 @@ from app.db.models import (
     Episode,
     Title,
     TitleAvailability,
+    WatchProgress,
     utcnow,
 )
 from app.schemas.titles import (
@@ -348,11 +349,21 @@ class TitleService:
         return entries
 
     async def get_season(
-        self, db: AsyncSession, tmdb_id: int, kind: TitleKind, season_number: int
+        self,
+        db: AsyncSession,
+        tmdb_id: int,
+        kind: TitleKind,
+        season_number: int,
+        user_id: int | None = None,
     ) -> SeasonDetail:
         """
         One season's episodes: TMDB's names, stills, and air dates joined with
         Sonarr's view of what is actually on disk.
+
+        Args:
+            user_id: Whose watch progress to mark the rows with. Omitted, the
+                episodes come back unwatched, which is right for the places
+                with no user to ask about.
 
         Raises:
             TitleNotFoundError: TMDB has no such title or season.
@@ -408,6 +419,7 @@ class TitleService:
             )
 
         await self._fill_episode_metadata(db, title.id, episodes)
+        await self._mark_watched(db, title.id, season_number, episodes, user_id)
         await db.commit()
 
         return SeasonDetail(
@@ -418,6 +430,50 @@ class TitleService:
             episodes_total=len(episodes),
             episodes=episodes,
         )
+
+    @staticmethod
+    async def _mark_watched(
+        db: AsyncSession,
+        title_id: int,
+        season_number: int,
+        episodes: list[EpisodeDetail],
+        user_id: int | None,
+    ) -> None:
+        """
+        Write this viewer's progress onto a season's episode rows.
+
+        One query for the whole season rather than one per row. The episode
+        list is where "Watched" and "24m left" appear, which is the difference
+        between a season you are partway through and one you haven't started.
+        """
+        if user_id is None or not episodes:
+            return
+
+        # Imported here rather than at module scope: the progress service
+        # reads this module's schemas, so the dependency only runs the other
+        # way at call time.
+        from app.services.progress import time_left_label
+
+        result = await db.execute(
+            select(Episode.number, WatchProgress)
+            .join(WatchProgress, WatchProgress.episode_id == Episode.id)
+            .where(
+                Episode.title_id == title_id,
+                Episode.season == season_number,
+                WatchProgress.user_id == user_id,
+            )
+        )
+        watched = {number: row for number, row in result.all()}
+
+        for episode in episodes:
+            row = watched.get(episode.number)
+            if row is None:
+                continue
+            episode.watched = row.completed
+            episode.watch_percent = row.percent()
+            episode.time_left_label = (
+                None if row.completed else time_left_label(row.position_s, row.duration_s)
+            )
 
     # ------------------------------------------------------------------
     # Cache writes
@@ -974,8 +1030,16 @@ async def get_or_create(
 # ---------------------------------------------------------------------------
 
 
-def _availability_of(row: TitleAvailability) -> Availability:
-    """The stored availability row as the API reports it."""
+def availability_of(row: TitleAvailability | None) -> Availability:
+    """
+    The stored availability row as the API reports it.
+
+    A missing row reads as `missing` rather than raising: a title nobody has
+    looked at yet has no snapshot, and "not on your server" is both the honest
+    answer and the one that offers a Request button.
+    """
+    if row is None:
+        return Availability(status=AvailabilityStatus.MISSING)
     return Availability(
         status=AvailabilityStatus(row.status),
         episodes_have=row.episodes_have,
@@ -984,6 +1048,10 @@ def _availability_of(row: TitleAvailability) -> Availability:
         quality=row.quality,
         available_at=row.available_at,
     )
+
+
+# The old private name, kept because this module uses it in a dozen places.
+_availability_of = availability_of
 
 
 def _kind_for(payload: dict[str, Any], namespace: str, sonarr_series_type: str | None) -> str:

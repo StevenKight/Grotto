@@ -5,6 +5,42 @@ export type ClientOptions = {
 };
 
 /**
+ * AudioTrack
+ *
+ * One audio option in the captions panel.
+ */
+export type AudioTrack = {
+    /**
+     * Index
+     *
+     * The ffmpeg stream index, for an HLS switch.
+     */
+    index: number;
+    /**
+     * Label
+     *
+     * e.g. "English · 5.1".
+     */
+    label: string;
+    /**
+     * Language
+     */
+    language?: string | null;
+    /**
+     * Codec
+     */
+    codec?: string | null;
+    /**
+     * Channels
+     */
+    channels?: number | null;
+    /**
+     * Default
+     */
+    default?: boolean;
+};
+
+/**
  * Availability
  *
  * Where a title stands on the server, as every badge and chip reads it.
@@ -352,6 +388,18 @@ export type EpisodeDetail = {
      * Progress Pct
      */
     progress_pct?: number | null;
+    /**
+     * Watch Percent
+     */
+    watch_percent?: number | null;
+    /**
+     * Watched
+     */
+    watched?: boolean;
+    /**
+     * Time Left Label
+     */
+    time_left_label?: string | null;
 };
 
 /**
@@ -435,6 +483,7 @@ export type HeroSlide = {
      * My Rating
      */
     my_rating?: number | null;
+    progress?: TitleProgress | null;
     /**
      * Kicker
      *
@@ -515,6 +564,31 @@ export type LoginRequest = {
      * Password
      */
     password: string;
+};
+
+/**
+ * Markers
+ *
+ * The intro and credits marks, from the file's chapters.
+ *
+ * All three are often null: most files have generic chapter names, and
+ * guessing from position instead would put a Skip intro button over the
+ * opening scene of every film. The player simply doesn't offer what isn't
+ * here.
+ */
+export type Markers = {
+    /**
+     * Intro Start S
+     */
+    intro_start_s?: number | null;
+    /**
+     * Intro End S
+     */
+    intro_end_s?: number | null;
+    /**
+     * Credits Start S
+     */
+    credits_start_s?: number | null;
 };
 
 /**
@@ -702,6 +776,7 @@ export type MyListEntry = {
      * My Rating
      */
     my_rating?: number | null;
+    progress?: TitleProgress | null;
     /**
      * Added At
      */
@@ -744,6 +819,51 @@ export type MyListPage = {
      * Saved titles that aren't on the server and can be requested.
      */
     requestable: Array<RequestableTitle>;
+};
+
+/**
+ * NextEpisode
+ *
+ * What follows the episode being played.
+ *
+ * Returned even when it isn't playable, because the end card has something
+ * to say either way: a countdown when it's ready, and Request or Notify me
+ * when it isn't.
+ */
+export type NextEpisode = {
+    /**
+     * Season
+     */
+    season: number;
+    /**
+     * Number
+     */
+    number: number;
+    /**
+     * Name
+     */
+    name?: string | null;
+    /**
+     * Still Path
+     */
+    still_path?: string | null;
+    status: EpisodeStatus;
+    /**
+     * Progress Pct
+     *
+     * Download progress, while it is downloading.
+     */
+    progress_pct?: number | null;
+    /**
+     * Air Date
+     */
+    air_date?: string | null;
+    /**
+     * Playable
+     *
+     * Whether there is a file to play right now.
+     */
+    playable: boolean;
 };
 
 /**
@@ -827,6 +947,267 @@ export type PersonDetail = {
      * How many of those the server has.
      */
     on_server: number;
+};
+
+/**
+ * PlayRequest
+ *
+ * What to play.
+ *
+ * `season` and `episode` are required together for a series and ignored for
+ * a film. `quality` names one of the presets the settings panel offers;
+ * "original" means direct play where the browser can manage it.
+ */
+export type PlayRequest = {
+    /**
+     * Tmdb Id
+     */
+    tmdb_id: number;
+    kind: TitleKind;
+    /**
+     * Season
+     */
+    season?: number | null;
+    /**
+     * Episode
+     */
+    episode?: number | null;
+    /**
+     * Quality
+     *
+     * A quality preset id: "original", "1080p", "720p", "480p".
+     */
+    quality?: string;
+    /**
+     * Audio Track
+     *
+     * The ffmpeg stream index of the audio track to use. Only honoured on an HLS stream, where the server picks the track; direct play hands the browser the whole file and it chooses.
+     */
+    audio_track?: number | null;
+};
+
+/**
+ * PlayStart
+ *
+ * Everything the player needs to open.
+ */
+export type PlayStart = {
+    /**
+     * File Id
+     */
+    file_id: number;
+    /**
+     * Mode
+     *
+     * "direct" or "hls".
+     */
+    mode: string;
+    /**
+     * Url
+     *
+     * Signed stream URL - the file, or an HLS playlist.
+     */
+    url: string;
+    /**
+     * Expires At
+     *
+     * Unix seconds at which the signature lapses, so a long film can re-sign before it does rather than finding out mid-playback.
+     */
+    expires_at: number;
+    /**
+     * Title
+     */
+    title: string;
+    kind: TitleKind;
+    /**
+     * Tmdb Id
+     */
+    tmdb_id: number;
+    /**
+     * Year
+     */
+    year?: number | null;
+    /**
+     * Certification
+     */
+    certification?: string | null;
+    /**
+     * Backdrop Path
+     */
+    backdrop_path?: string | null;
+    /**
+     * Duration S
+     */
+    duration_s?: number | null;
+    /**
+     * Quality
+     *
+     * The preset this URL is for.
+     */
+    quality: string;
+    /**
+     * Qualities
+     */
+    qualities: Array<QualityOption>;
+    /**
+     * Source Quality
+     *
+     * The file's own quality, e.g. "Bluray-1080p".
+     */
+    source_quality?: string | null;
+    /**
+     * Audio Tracks
+     */
+    audio_tracks: Array<AudioTrack>;
+    /**
+     * Subtitle Tracks
+     */
+    subtitle_tracks: Array<SubtitleTrack>;
+    markers: Markers;
+    /**
+     * Resume Position S
+     *
+     * Where to start. Zero for something not started or finished.
+     */
+    resume_position_s: number;
+    /**
+     * Season
+     */
+    season?: number | null;
+    /**
+     * Episode
+     */
+    episode?: number | null;
+    /**
+     * Episode Name
+     */
+    episode_name?: string | null;
+    /**
+     * Still Path
+     */
+    still_path?: string | null;
+    next_episode?: NextEpisode | null;
+    availability: Availability;
+};
+
+/**
+ * Preferences
+ *
+ * The player settings one user wants remembered.
+ *
+ * Every field is nullable and null means "no preference": the player then
+ * follows the file's own default track and its own defaults for the rest.
+ * A PUT only changes the fields it carries, so saving a caption size doesn't
+ * clear a chosen audio language.
+ */
+export type Preferences = {
+    /**
+     * Audio Lang
+     */
+    audio_lang?: string | null;
+    /**
+     * Subtitle Lang
+     *
+     * A language code, or "off" for no subtitles.
+     */
+    subtitle_lang?: string | null;
+    /**
+     * Subtitle Size
+     *
+     * "S", "M", or "L".
+     */
+    subtitle_size?: string | null;
+    /**
+     * Subtitle Bg
+     *
+     * Captions on a box rather than a shadow.
+     */
+    subtitle_bg?: boolean | null;
+    /**
+     * Autoplay Next
+     */
+    autoplay_next?: boolean | null;
+};
+
+/**
+ * ProgressRequest
+ *
+ * One progress save.
+ *
+ * Sent every ten seconds while playing and again on pause and close. The
+ * file id rather than the title, because a show's progress is per episode.
+ */
+export type ProgressRequest = {
+    /**
+     * File Id
+     */
+    file_id: number;
+    /**
+     * Position S
+     */
+    position_s: number;
+    /**
+     * Duration S
+     */
+    duration_s?: number | null;
+};
+
+/**
+ * ProgressResponse
+ *
+ * What was stored.
+ *
+ * `saved` is false when the position was too early to be worth remembering
+ * (PROGRESS_MIN_SECONDS), which is a successful call rather than an error -
+ * the player doesn't need to do anything about it.
+ */
+export type ProgressResponse = {
+    /**
+     * Saved
+     */
+    saved: boolean;
+    /**
+     * File Id
+     */
+    file_id: number;
+    /**
+     * Position S
+     */
+    position_s: number;
+    /**
+     * Percent
+     */
+    percent: number;
+    /**
+     * Completed
+     */
+    completed: boolean;
+};
+
+/**
+ * QualityOption
+ *
+ * One row of the settings panel's Quality list.
+ */
+export type QualityOption = {
+    /**
+     * Id
+     */
+    id: string;
+    /**
+     * Label
+     */
+    label: string;
+    /**
+     * Note
+     *
+     * "Direct play", "Repackaged", or "Converted".
+     */
+    note: string;
+    /**
+     * Height
+     */
+    height?: number | null;
 };
 
 /**
@@ -1230,6 +1611,7 @@ export type SearchTopResult = {
      * My Rating
      */
     my_rating?: number | null;
+    progress?: TitleProgress | null;
     /**
      * Overview
      */
@@ -1297,14 +1679,58 @@ export type SeasonSummary = {
 };
 
 /**
+ * SubtitleTrack
+ *
+ * One subtitle option.
+ *
+ * `id` is the track's position in the file's list rather than a stream
+ * index, because external Bazarr files have no stream index and the menu is
+ * one list of both kinds. It is what the WebVTT URL names.
+ */
+export type SubtitleTrack = {
+    /**
+     * Id
+     */
+    id: number;
+    /**
+     * Label
+     *
+     * e.g. "English (SDH)".
+     */
+    label: string;
+    /**
+     * Language
+     */
+    language?: string | null;
+    /**
+     * Url
+     *
+     * Signed WebVTT URL for this track.
+     */
+    url: string;
+    /**
+     * Forced
+     */
+    forced?: boolean;
+    /**
+     * Sdh
+     */
+    sdh?: boolean;
+    /**
+     * Default
+     */
+    default?: boolean;
+};
+
+/**
  * TitleCard
  *
  * The shared card shape returned by every list endpoint.
  *
- * `in_my_list` and `my_rating` describe the signed-in user rather than the
- * title, and are loaded once per page for every card on it (see
- * app/services/user_state.py). They default to false/null, which is the
- * right answer for the few places that have no user to ask about.
+ * `in_my_list`, `my_rating`, and `progress` describe the signed-in user
+ * rather than the title, and are loaded once per page for every card on it
+ * (see app/services/user_state.py). They default to false/null/absent, which
+ * is the right answer for the few places that have no user to ask about.
  */
 export type TitleCard = {
     /**
@@ -1347,6 +1773,7 @@ export type TitleCard = {
      * My Rating
      */
     my_rating?: number | null;
+    progress?: TitleProgress | null;
 };
 
 /**
@@ -1398,6 +1825,7 @@ export type TitleDetail = {
      * My Rating
      */
     my_rating?: number | null;
+    progress?: TitleProgress | null;
     /**
      * Tvdb Id
      */
@@ -1466,6 +1894,85 @@ export type TitleDetail = {
 export type TitleKind = 'movie' | 'show' | 'anime';
 
 /**
+ * TitleProgress
+ *
+ * Where the signed-in viewer is in a title.
+ *
+ * Present only once they've actually started it, which is what makes
+ * `progress` on a card the same question as "should this show a progress
+ * bar". For a series it describes one episode, named by `episode_label`.
+ *
+ * The labels are built on the server rather than left to the client because
+ * the same wording appears on a still card, an episode row, and the player's
+ * resume chip, and three implementations of "24m left" is three chances to
+ * disagree.
+ */
+export type TitleProgress = {
+    /**
+     * Media File Id
+     *
+     * The file this progress is against.
+     */
+    media_file_id: number;
+    /**
+     * Position S
+     */
+    position_s: number;
+    /**
+     * Duration S
+     */
+    duration_s?: number | null;
+    /**
+     * Percent
+     *
+     * How far through, 0-100.
+     */
+    percent: number;
+    /**
+     * Completed
+     *
+     * Whether they got past PROGRESS_COMPLETE_PCT of it.
+     */
+    completed: boolean;
+    /**
+     * Season
+     */
+    season?: number | null;
+    /**
+     * Episode
+     */
+    episode?: number | null;
+    /**
+     * Episode Label
+     *
+     * e.g. "S2 · E4".
+     */
+    episode_label?: string | null;
+    /**
+     * Episode Name
+     */
+    episode_name?: string | null;
+    /**
+     * Still Path
+     *
+     * TMDB still path for the episode, for still cards.
+     */
+    still_path?: string | null;
+    /**
+     * Time Left Label
+     *
+     * e.g. "24m left".
+     */
+    time_left_label?: string | null;
+    /**
+     * Up Next
+     *
+     * True when this names the *next* episode rather than one in progress - the viewer finished the last one. The card shows "Up next" and no progress bar.
+     */
+    up_next?: boolean;
+};
+
+/**
  * TitleRef
  *
  * The smallest way to name a title: an id plus which namespace it's in.
@@ -1513,6 +2020,12 @@ export type TitleRow = {
      */
     genre?: string | null;
     availability?: BrowseAvailability | null;
+    /**
+     * Still
+     *
+     * Render this row as 16:9 still cards rather than posters. Continue watching does: the card is about an episode you are partway through, so it shows that episode's still and a progress bar, which a poster has no room for.
+     */
+    still?: boolean;
     /**
      * Items
      */
@@ -2119,6 +2632,102 @@ export type ForgetSearchApiMeSearchesSearchIdDeleteResponses = {
 
 export type ForgetSearchApiMeSearchesSearchIdDeleteResponse = ForgetSearchApiMeSearchesSearchIdDeleteResponses[keyof ForgetSearchApiMeSearchesSearchIdDeleteResponses];
 
+export type SaveProgressApiMeProgressPutData = {
+    body: ProgressRequest;
+    path?: never;
+    query?: never;
+    url: '/api/me/progress';
+};
+
+export type SaveProgressApiMeProgressPutErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type SaveProgressApiMeProgressPutError = SaveProgressApiMeProgressPutErrors[keyof SaveProgressApiMeProgressPutErrors];
+
+export type SaveProgressApiMeProgressPutResponses = {
+    /**
+     * Successful Response
+     */
+    200: ProgressResponse;
+};
+
+export type SaveProgressApiMeProgressPutResponse = SaveProgressApiMeProgressPutResponses[keyof SaveProgressApiMeProgressPutResponses];
+
+export type ClearProgressApiMeProgressFileIdDeleteData = {
+    body?: never;
+    path: {
+        /**
+         * File Id
+         */
+        file_id: number;
+    };
+    query?: never;
+    url: '/api/me/progress/{file_id}';
+};
+
+export type ClearProgressApiMeProgressFileIdDeleteErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type ClearProgressApiMeProgressFileIdDeleteError = ClearProgressApiMeProgressFileIdDeleteErrors[keyof ClearProgressApiMeProgressFileIdDeleteErrors];
+
+export type ClearProgressApiMeProgressFileIdDeleteResponses = {
+    /**
+     * Successful Response
+     */
+    204: void;
+};
+
+export type ClearProgressApiMeProgressFileIdDeleteResponse = ClearProgressApiMeProgressFileIdDeleteResponses[keyof ClearProgressApiMeProgressFileIdDeleteResponses];
+
+export type GetPreferencesApiMePreferencesGetData = {
+    body?: never;
+    path?: never;
+    query?: never;
+    url: '/api/me/preferences';
+};
+
+export type GetPreferencesApiMePreferencesGetResponses = {
+    /**
+     * Successful Response
+     */
+    200: Preferences;
+};
+
+export type GetPreferencesApiMePreferencesGetResponse = GetPreferencesApiMePreferencesGetResponses[keyof GetPreferencesApiMePreferencesGetResponses];
+
+export type UpdatePreferencesApiMePreferencesPutData = {
+    body: Preferences;
+    path?: never;
+    query?: never;
+    url: '/api/me/preferences';
+};
+
+export type UpdatePreferencesApiMePreferencesPutErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type UpdatePreferencesApiMePreferencesPutError = UpdatePreferencesApiMePreferencesPutErrors[keyof UpdatePreferencesApiMePreferencesPutErrors];
+
+export type UpdatePreferencesApiMePreferencesPutResponses = {
+    /**
+     * Successful Response
+     */
+    200: Preferences;
+};
+
+export type UpdatePreferencesApiMePreferencesPutResponse = UpdatePreferencesApiMePreferencesPutResponses[keyof UpdatePreferencesApiMePreferencesPutResponses];
+
 export type SearchMediaApiMediaSearchGetData = {
     body?: never;
     path?: never;
@@ -2217,6 +2826,253 @@ export type RemoveMediaApiMediaRemovePostErrors = {
 export type RemoveMediaApiMediaRemovePostError = RemoveMediaApiMediaRemovePostErrors[keyof RemoveMediaApiMediaRemovePostErrors];
 
 export type RemoveMediaApiMediaRemovePostResponses = {
+    /**
+     * Successful Response
+     */
+    200: unknown;
+};
+
+export type StartPlayApiPlayPostData = {
+    body: PlayRequest;
+    path?: never;
+    query?: never;
+    url: '/api/play';
+};
+
+export type StartPlayApiPlayPostErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type StartPlayApiPlayPostError = StartPlayApiPlayPostErrors[keyof StartPlayApiPlayPostErrors];
+
+export type StartPlayApiPlayPostResponses = {
+    /**
+     * Successful Response
+     */
+    200: PlayStart;
+};
+
+export type StartPlayApiPlayPostResponse = StartPlayApiPlayPostResponses[keyof StartPlayApiPlayPostResponses];
+
+export type StreamFileApiStreamFileIdGetData = {
+    body?: never;
+    headers?: {
+        /**
+         * Range
+         */
+        Range?: string | null;
+    };
+    path: {
+        /**
+         * File Id
+         */
+        file_id: number;
+    };
+    query: {
+        /**
+         * Sig
+         *
+         * HMAC signature minted by POST /play.
+         */
+        sig: string;
+        /**
+         * Exp
+         *
+         * Unix seconds at which the signature lapses.
+         */
+        exp: number;
+        /**
+         * U
+         *
+         * Which user the signature was minted for. Not a secret - the signature is what proves anything - but it has to be in the URL because these endpoints carry no bearer token.
+         */
+        u: number;
+    };
+    url: '/api/stream/{file_id}';
+};
+
+export type StreamFileApiStreamFileIdGetErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type StreamFileApiStreamFileIdGetError = StreamFileApiStreamFileIdGetErrors[keyof StreamFileApiStreamFileIdGetErrors];
+
+export type StreamFileApiStreamFileIdGetResponses = {
+    /**
+     * Successful Response
+     */
+    200: unknown;
+};
+
+export type HlsPlaylistApiHlsFileIdQualityIndexM3U8GetData = {
+    body?: never;
+    path: {
+        /**
+         * File Id
+         */
+        file_id: number;
+        /**
+         * Quality
+         */
+        quality: string;
+    };
+    query: {
+        /**
+         * Sig
+         *
+         * HMAC signature minted by POST /play.
+         */
+        sig: string;
+        /**
+         * Exp
+         *
+         * Unix seconds at which the signature lapses.
+         */
+        exp: number;
+        /**
+         * U
+         *
+         * Which user the signature was minted for. Not a secret - the signature is what proves anything - but it has to be in the URL because these endpoints carry no bearer token.
+         */
+        u: number;
+        /**
+         * Audio
+         *
+         * Audio stream index.
+         */
+        audio?: number | null;
+    };
+    url: '/api/hls/{file_id}/{quality}/index.m3u8';
+};
+
+export type HlsPlaylistApiHlsFileIdQualityIndexM3U8GetErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type HlsPlaylistApiHlsFileIdQualityIndexM3U8GetError = HlsPlaylistApiHlsFileIdQualityIndexM3U8GetErrors[keyof HlsPlaylistApiHlsFileIdQualityIndexM3U8GetErrors];
+
+export type HlsPlaylistApiHlsFileIdQualityIndexM3U8GetResponses = {
+    /**
+     * Successful Response
+     */
+    200: unknown;
+};
+
+export type HlsSegmentApiHlsFileIdQualityIndexTsGetData = {
+    body?: never;
+    path: {
+        /**
+         * File Id
+         */
+        file_id: number;
+        /**
+         * Quality
+         */
+        quality: string;
+        /**
+         * Index
+         */
+        index: number;
+    };
+    query: {
+        /**
+         * Sig
+         *
+         * HMAC signature minted by POST /play.
+         */
+        sig: string;
+        /**
+         * Exp
+         *
+         * Unix seconds at which the signature lapses.
+         */
+        exp: number;
+        /**
+         * U
+         *
+         * Which user the signature was minted for. Not a secret - the signature is what proves anything - but it has to be in the URL because these endpoints carry no bearer token.
+         */
+        u: number;
+        /**
+         * Audio
+         *
+         * Audio stream index.
+         */
+        audio?: number | null;
+    };
+    url: '/api/hls/{file_id}/{quality}/{index}.ts';
+};
+
+export type HlsSegmentApiHlsFileIdQualityIndexTsGetErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type HlsSegmentApiHlsFileIdQualityIndexTsGetError = HlsSegmentApiHlsFileIdQualityIndexTsGetErrors[keyof HlsSegmentApiHlsFileIdQualityIndexTsGetErrors];
+
+export type HlsSegmentApiHlsFileIdQualityIndexTsGetResponses = {
+    /**
+     * Successful Response
+     */
+    200: unknown;
+};
+
+export type SubtitleTrackApiSubtitlesFileIdTrackIdVttGetData = {
+    body?: never;
+    path: {
+        /**
+         * File Id
+         */
+        file_id: number;
+        /**
+         * Track Id
+         */
+        track_id: number;
+    };
+    query: {
+        /**
+         * Sig
+         *
+         * HMAC signature minted by POST /play.
+         */
+        sig: string;
+        /**
+         * Exp
+         *
+         * Unix seconds at which the signature lapses.
+         */
+        exp: number;
+        /**
+         * U
+         *
+         * Which user the signature was minted for. Not a secret - the signature is what proves anything - but it has to be in the URL because these endpoints carry no bearer token.
+         */
+        u: number;
+    };
+    url: '/api/subtitles/{file_id}/{track_id}.vtt';
+};
+
+export type SubtitleTrackApiSubtitlesFileIdTrackIdVttGetErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type SubtitleTrackApiSubtitlesFileIdTrackIdVttGetError = SubtitleTrackApiSubtitlesFileIdTrackIdVttGetErrors[keyof SubtitleTrackApiSubtitlesFileIdTrackIdVttGetErrors];
+
+export type SubtitleTrackApiSubtitlesFileIdTrackIdVttGetResponses = {
     /**
      * Successful Response
      */

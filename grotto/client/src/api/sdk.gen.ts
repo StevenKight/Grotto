@@ -2,7 +2,7 @@
 
 import type { Client, Options as Options2, TDataShape } from './client';
 import { client } from './client.gen';
-import type { AddToMyListApiMeListTmdbIdPutData, AddToMyListApiMeListTmdbIdPutErrors, AddToMyListApiMeListTmdbIdPutResponses, BrowseTitlesApiBrowseKindGetData, BrowseTitlesApiBrowseKindGetErrors, BrowseTitlesApiBrowseKindGetResponses, ClearRatingApiMeRatingsTmdbIdDeleteData, ClearRatingApiMeRatingsTmdbIdDeleteErrors, ClearRatingApiMeRatingsTmdbIdDeleteResponses, ClearSearchesApiMeSearchesDeleteData, ClearSearchesApiMeSearchesDeleteResponses, CreateRequestApiRequestsPostData, CreateRequestApiRequestsPostErrors, CreateRequestApiRequestsPostResponses, CreateRequestsApiRequestsBatchPostData, CreateRequestsApiRequestsBatchPostErrors, CreateRequestsApiRequestsBatchPostResponses, ForgetSearchApiMeSearchesSearchIdDeleteData, ForgetSearchApiMeSearchesSearchIdDeleteErrors, ForgetSearchApiMeSearchesSearchIdDeleteResponses, GetAvailabilityApiTitlesAvailabilityPostData, GetAvailabilityApiTitlesAvailabilityPostErrors, GetAvailabilityApiTitlesAvailabilityPostResponses, GetFeaturedApiBrowseKindFeaturedGetData, GetFeaturedApiBrowseKindFeaturedGetErrors, GetFeaturedApiBrowseKindFeaturedGetResponses, GetHomeApiHomeGetData, GetHomeApiHomeGetResponses, GetLibraryItemApiMediaLibraryMediaTypeIdGetData, GetLibraryItemApiMediaLibraryMediaTypeIdGetErrors, GetLibraryItemApiMediaLibraryMediaTypeIdGetResponses, GetMyListApiMeListGetData, GetMyListApiMeListGetErrors, GetMyListApiMeListGetResponses, GetPersonApiPeopleTmdbIdGetData, GetPersonApiPeopleTmdbIdGetErrors, GetPersonApiPeopleTmdbIdGetResponses, GetTitleApiTitlesTmdbIdGetData, GetTitleApiTitlesTmdbIdGetErrors, GetTitleApiTitlesTmdbIdGetResponses, GetTitleSeasonApiTitlesTmdbIdSeasonsSeasonNumberGetData, GetTitleSeasonApiTitlesTmdbIdSeasonsSeasonNumberGetErrors, GetTitleSeasonApiTitlesTmdbIdSeasonsSeasonNumberGetResponses, HealthCheckApiHealthGetData, HealthCheckApiHealthGetResponses, ListLibraryApiMediaLibraryGetData, ListLibraryApiMediaLibraryGetResponses, LoginApiAuthLoginPostData, LoginApiAuthLoginPostErrors, LoginApiAuthLoginPostResponses, LogoutApiAuthLogoutPostData, LogoutApiAuthLogoutPostResponses, RateTitleApiMeRatingsTmdbIdPutData, RateTitleApiMeRatingsTmdbIdPutErrors, RateTitleApiMeRatingsTmdbIdPutResponses, ReadUsersMeApiAuthMeGetData, ReadUsersMeApiAuthMeGetResponses, RefreshApiAuthRefreshPostData, RefreshApiAuthRefreshPostResponses, RegisterApiAuthRegisterPostData, RegisterApiAuthRegisterPostErrors, RegisterApiAuthRegisterPostResponses, RemoveFromMyListApiMeListTmdbIdDeleteData, RemoveFromMyListApiMeListTmdbIdDeleteErrors, RemoveFromMyListApiMeListTmdbIdDeleteResponses, RemoveMediaApiMediaRemovePostData, RemoveMediaApiMediaRemovePostErrors, RemoveMediaApiMediaRemovePostResponses, RequestPasswordResetApiAuthRequestPasswordResetPostData, RequestPasswordResetApiAuthRequestPasswordResetPostErrors, RequestPasswordResetApiAuthRequestPasswordResetPostResponses, ResetPasswordApiAuthResetPasswordPostData, ResetPasswordApiAuthResetPasswordPostErrors, ResetPasswordApiAuthResetPasswordPostResponses, SaveSearchApiMeSearchesPostData, SaveSearchApiMeSearchesPostErrors, SaveSearchApiMeSearchesPostResponses, SearchApiSearchGetData, SearchApiSearchGetErrors, SearchApiSearchGetResponses, SearchMediaApiMediaSearchGetData, SearchMediaApiMediaSearchGetErrors, SearchMediaApiMediaSearchGetResponses, SearchSuggestionsApiSearchSuggestionsGetData, SearchSuggestionsApiSearchSuggestionsGetResponses } from './types.gen';
+import type { AddToMyListApiMeListTmdbIdPutData, AddToMyListApiMeListTmdbIdPutErrors, AddToMyListApiMeListTmdbIdPutResponses, BrowseTitlesApiBrowseKindGetData, BrowseTitlesApiBrowseKindGetErrors, BrowseTitlesApiBrowseKindGetResponses, ClearProgressApiMeProgressFileIdDeleteData, ClearProgressApiMeProgressFileIdDeleteErrors, ClearProgressApiMeProgressFileIdDeleteResponses, ClearRatingApiMeRatingsTmdbIdDeleteData, ClearRatingApiMeRatingsTmdbIdDeleteErrors, ClearRatingApiMeRatingsTmdbIdDeleteResponses, ClearSearchesApiMeSearchesDeleteData, ClearSearchesApiMeSearchesDeleteResponses, CreateRequestApiRequestsPostData, CreateRequestApiRequestsPostErrors, CreateRequestApiRequestsPostResponses, CreateRequestsApiRequestsBatchPostData, CreateRequestsApiRequestsBatchPostErrors, CreateRequestsApiRequestsBatchPostResponses, ForgetSearchApiMeSearchesSearchIdDeleteData, ForgetSearchApiMeSearchesSearchIdDeleteErrors, ForgetSearchApiMeSearchesSearchIdDeleteResponses, GetAvailabilityApiTitlesAvailabilityPostData, GetAvailabilityApiTitlesAvailabilityPostErrors, GetAvailabilityApiTitlesAvailabilityPostResponses, GetFeaturedApiBrowseKindFeaturedGetData, GetFeaturedApiBrowseKindFeaturedGetErrors, GetFeaturedApiBrowseKindFeaturedGetResponses, GetHomeApiHomeGetData, GetHomeApiHomeGetResponses, GetLibraryItemApiMediaLibraryMediaTypeIdGetData, GetLibraryItemApiMediaLibraryMediaTypeIdGetErrors, GetLibraryItemApiMediaLibraryMediaTypeIdGetResponses, GetMyListApiMeListGetData, GetMyListApiMeListGetErrors, GetMyListApiMeListGetResponses, GetPersonApiPeopleTmdbIdGetData, GetPersonApiPeopleTmdbIdGetErrors, GetPersonApiPeopleTmdbIdGetResponses, GetPreferencesApiMePreferencesGetData, GetPreferencesApiMePreferencesGetResponses, GetTitleApiTitlesTmdbIdGetData, GetTitleApiTitlesTmdbIdGetErrors, GetTitleApiTitlesTmdbIdGetResponses, GetTitleSeasonApiTitlesTmdbIdSeasonsSeasonNumberGetData, GetTitleSeasonApiTitlesTmdbIdSeasonsSeasonNumberGetErrors, GetTitleSeasonApiTitlesTmdbIdSeasonsSeasonNumberGetResponses, HealthCheckApiHealthGetData, HealthCheckApiHealthGetResponses, HlsPlaylistApiHlsFileIdQualityIndexM3U8GetData, HlsPlaylistApiHlsFileIdQualityIndexM3U8GetErrors, HlsPlaylistApiHlsFileIdQualityIndexM3U8GetResponses, HlsSegmentApiHlsFileIdQualityIndexTsGetData, HlsSegmentApiHlsFileIdQualityIndexTsGetErrors, HlsSegmentApiHlsFileIdQualityIndexTsGetResponses, ListLibraryApiMediaLibraryGetData, ListLibraryApiMediaLibraryGetResponses, LoginApiAuthLoginPostData, LoginApiAuthLoginPostErrors, LoginApiAuthLoginPostResponses, LogoutApiAuthLogoutPostData, LogoutApiAuthLogoutPostResponses, RateTitleApiMeRatingsTmdbIdPutData, RateTitleApiMeRatingsTmdbIdPutErrors, RateTitleApiMeRatingsTmdbIdPutResponses, ReadUsersMeApiAuthMeGetData, ReadUsersMeApiAuthMeGetResponses, RefreshApiAuthRefreshPostData, RefreshApiAuthRefreshPostResponses, RegisterApiAuthRegisterPostData, RegisterApiAuthRegisterPostErrors, RegisterApiAuthRegisterPostResponses, RemoveFromMyListApiMeListTmdbIdDeleteData, RemoveFromMyListApiMeListTmdbIdDeleteErrors, RemoveFromMyListApiMeListTmdbIdDeleteResponses, RemoveMediaApiMediaRemovePostData, RemoveMediaApiMediaRemovePostErrors, RemoveMediaApiMediaRemovePostResponses, RequestPasswordResetApiAuthRequestPasswordResetPostData, RequestPasswordResetApiAuthRequestPasswordResetPostErrors, RequestPasswordResetApiAuthRequestPasswordResetPostResponses, ResetPasswordApiAuthResetPasswordPostData, ResetPasswordApiAuthResetPasswordPostErrors, ResetPasswordApiAuthResetPasswordPostResponses, SaveProgressApiMeProgressPutData, SaveProgressApiMeProgressPutErrors, SaveProgressApiMeProgressPutResponses, SaveSearchApiMeSearchesPostData, SaveSearchApiMeSearchesPostErrors, SaveSearchApiMeSearchesPostResponses, SearchApiSearchGetData, SearchApiSearchGetErrors, SearchApiSearchGetResponses, SearchMediaApiMediaSearchGetData, SearchMediaApiMediaSearchGetErrors, SearchMediaApiMediaSearchGetResponses, SearchSuggestionsApiSearchSuggestionsGetData, SearchSuggestionsApiSearchSuggestionsGetResponses, StartPlayApiPlayPostData, StartPlayApiPlayPostErrors, StartPlayApiPlayPostResponses, StreamFileApiStreamFileIdGetData, StreamFileApiStreamFileIdGetErrors, StreamFileApiStreamFileIdGetResponses, SubtitleTrackApiSubtitlesFileIdTrackIdVttGetData, SubtitleTrackApiSubtitlesFileIdTrackIdVttGetErrors, SubtitleTrackApiSubtitlesFileIdTrackIdVttGetResponses, UpdatePreferencesApiMePreferencesPutData, UpdatePreferencesApiMePreferencesPutErrors, UpdatePreferencesApiMePreferencesPutResponses } from './types.gen';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -384,6 +384,84 @@ export const forgetSearchApiMeSearchesSearchIdDelete = <ThrowOnError extends boo
 });
 
 /**
+ * Save Progress
+ *
+ * Record how far through a file the viewer is.
+ *
+ * Called every ten seconds while playing, and again on pause and on close,
+ * so this is the hottest write in the app: one upsert, no reads around it.
+ *
+ * A position under PROGRESS_MIN_SECONDS is dropped rather than stored, and
+ * the response says so with `saved: false`. That is a successful call -
+ * opening something and closing it is not watching it, and there is nothing
+ * the player needs to do about it.
+ *
+ * Raises:
+ * HTTPException: 404 if there is no such file.
+ */
+export const saveProgressApiMeProgressPut = <ThrowOnError extends boolean = false>(options: Options<SaveProgressApiMeProgressPutData, ThrowOnError>) => (options.client ?? client).put<SaveProgressApiMeProgressPutResponses, SaveProgressApiMeProgressPutErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/me/progress',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * Clear Progress
+ *
+ * Forget a file's progress. What "Start over" calls. Idempotent.
+ *
+ * The row is deleted rather than zeroed, so the title leaves Continue
+ * watching rather than sitting at the front of it at 0%.
+ *
+ * Raises:
+ * HTTPException: 404 if there is no such file.
+ */
+export const clearProgressApiMeProgressFileIdDelete = <ThrowOnError extends boolean = false>(options: Options<ClearProgressApiMeProgressFileIdDeleteData, ThrowOnError>) => (options.client ?? client).delete<ClearProgressApiMeProgressFileIdDeleteResponses, ClearProgressApiMeProgressFileIdDeleteErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/me/progress/{file_id}',
+    ...options
+});
+
+/**
+ * Get Preferences
+ *
+ * The player settings this user wants remembered.
+ *
+ * All-null for an account that has never opened the captions panel, which
+ * the player reads as "follow the file's own defaults".
+ */
+export const getPreferencesApiMePreferencesGet = <ThrowOnError extends boolean = false>(options?: Options<GetPreferencesApiMePreferencesGetData, ThrowOnError>) => (options?.client ?? client).get<GetPreferencesApiMePreferencesGetResponses, unknown, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/me/preferences',
+    ...options
+});
+
+/**
+ * Update Preferences
+ *
+ * Change some of the player settings, leaving the rest alone.
+ *
+ * A partial update rather than a replace: the player saves the caption size
+ * the moment it changes, and that write must not clear the audio language
+ * chosen an hour ago. Only the fields actually present in the request body
+ * are touched - which is how an explicit null, meaning "no preference",
+ * stays tellable apart from "didn't mention it".
+ */
+export const updatePreferencesApiMePreferencesPut = <ThrowOnError extends boolean = false>(options: Options<UpdatePreferencesApiMePreferencesPutData, ThrowOnError>) => (options.client ?? client).put<UpdatePreferencesApiMePreferencesPutResponses, UpdatePreferencesApiMePreferencesPutErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/me/preferences',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
  * Search Media
  *
  * Search Sonarr and Radarr for a title.
@@ -457,6 +535,95 @@ export const removeMediaApiMediaRemovePost = <ThrowOnError extends boolean = fal
         ...options.headers
     }
 });
+
+/**
+ * Start Play
+ *
+ * Everything the player needs to open, in one call.
+ *
+ * Locates the file, probes it the first time it is played, decides between
+ * direct play and HLS, mints the signed URLs, and reads back where this
+ * viewer got to last time.
+ *
+ * Raises:
+ * HTTPException: 404 if TMDB has no such title, 409 if there is nothing
+ * playable on the server, 502 if TMDB can't be reached, 503 if
+ * streaming isn't configured.
+ */
+export const startPlayApiPlayPost = <ThrowOnError extends boolean = false>(options: Options<StartPlayApiPlayPostData, ThrowOnError>) => (options.client ?? client).post<StartPlayApiPlayPostResponses, StartPlayApiPlayPostErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/play',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
+ * Stream File
+ *
+ * Serve the file itself, honouring byte ranges.
+ *
+ * Range support is not optional for video: a browser opens a file with
+ * `Range: bytes=0-` and then seeks by asking for the bytes it wants. Without
+ * a 206 it has to download the whole film before it will let anyone scrub.
+ *
+ * Authorised by the URL signature rather than a bearer token - see the module
+ * docstring.
+ *
+ * Raises:
+ * HTTPException: 403 if the signature is wrong or expired, 404 if the
+ * file has gone, 416 if the range can't be satisfied.
+ */
+export const streamFileApiStreamFileIdGet = <ThrowOnError extends boolean = false>(options: Options<StreamFileApiStreamFileIdGetData, ThrowOnError>) => (options.client ?? client).get<StreamFileApiStreamFileIdGetResponses, StreamFileApiStreamFileIdGetErrors, ThrowOnError>({ url: '/api/stream/{file_id}', ...options });
+
+/**
+ * Hls Playlist
+ *
+ * The HLS playlist for a file at one quality.
+ *
+ * Written out rather than produced by ffmpeg, because the segments it names
+ * don't exist yet - each is transcoded when it is asked for. ENDLIST is what
+ * tells the player this is a complete VOD timeline it may seek anywhere in,
+ * rather than a live stream it has to follow.
+ *
+ * Raises:
+ * HTTPException: 403 on a bad signature, 404 if the file has gone, 409
+ * if the file has no duration to segment.
+ */
+export const hlsPlaylistApiHlsFileIdQualityIndexM3U8Get = <ThrowOnError extends boolean = false>(options: Options<HlsPlaylistApiHlsFileIdQualityIndexM3U8GetData, ThrowOnError>) => (options.client ?? client).get<HlsPlaylistApiHlsFileIdQualityIndexM3U8GetResponses, HlsPlaylistApiHlsFileIdQualityIndexM3U8GetErrors, ThrowOnError>({ url: '/api/hls/{file_id}/{quality}/index.m3u8', ...options });
+
+/**
+ * Hls Segment
+ *
+ * One transcoded segment, produced on demand and cached.
+ *
+ * Each segment is its own short ffmpeg run, which is what makes seeking
+ * cheap: jumping an hour into a film costs the one segment landed on rather
+ * than restarting an encode from the beginning.
+ *
+ * Raises:
+ * HTTPException: 403 on a bad signature, 404 if the file or segment has
+ * gone, 503 if ffmpeg failed.
+ */
+export const hlsSegmentApiHlsFileIdQualityIndexTsGet = <ThrowOnError extends boolean = false>(options: Options<HlsSegmentApiHlsFileIdQualityIndexTsGetData, ThrowOnError>) => (options.client ?? client).get<HlsSegmentApiHlsFileIdQualityIndexTsGetResponses, HlsSegmentApiHlsFileIdQualityIndexTsGetErrors, ThrowOnError>({ url: '/api/hls/{file_id}/{quality}/{index}.ts', ...options });
+
+/**
+ * Subtitle Track
+ *
+ * One subtitle track as WebVTT, which is the only format `<track>` reads.
+ *
+ * Covers both kinds the same way: a Bazarr `.srt` next to the media is
+ * converted in-process, and an embedded text stream is pulled out with
+ * ffmpeg. Either way the conversion is cached, because some browsers
+ * re-fetch the track on every seek.
+ *
+ * Raises:
+ * HTTPException: 403 on a bad signature, 404 if the file or track has
+ * gone, 503 if the track couldn't be converted.
+ */
+export const subtitleTrackApiSubtitlesFileIdTrackIdVttGet = <ThrowOnError extends boolean = false>(options: Options<SubtitleTrackApiSubtitlesFileIdTrackIdVttGetData, ThrowOnError>) => (options.client ?? client).get<SubtitleTrackApiSubtitlesFileIdTrackIdVttGetResponses, SubtitleTrackApiSubtitlesFileIdTrackIdVttGetErrors, ThrowOnError>({ url: '/api/subtitles/{file_id}/{track_id}.vtt', ...options });
 
 /**
  * Create Request

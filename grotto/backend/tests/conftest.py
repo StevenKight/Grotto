@@ -42,6 +42,20 @@ os.environ.update(
         # to reach it. The quota test asserts against this number, not the
         # code default.
         "REQUEST_DAILY_LIMIT": "3",
+        # Streaming. A signing key has to be present or every stream endpoint
+        # refuses to serve, which is the right production behaviour and would
+        # make the suite untestable without it. MEDIA_ROOT is replaced
+        # per-test by the `media_root` fixture.
+        "STREAM_SIGNING_KEY": "test-stream-signing-key",
+        # Never shell out to a hardware encoder probe in tests.
+        "TRANSCODE_HARDWARE": "none",
+        # Low enough that a progress test doesn't have to pretend to watch
+        # fifteen seconds of anything.
+        "PROGRESS_MIN_SECONDS": "5",
+        # Past this, re-opening something finished counts as watching it
+        # again. Small enough that a test can express both sides of the
+        # rule without pretending to watch two minutes.
+        "PROGRESS_REWATCH_SECONDS": "120",
     }
 )
 
@@ -56,11 +70,14 @@ from sqlalchemy.ext.asyncio import (  # noqa: E402
 )
 from sqlalchemy.pool import StaticPool  # noqa: E402
 
+from app.config import get_settings  # noqa: E402
 from app.db.database import Base, get_db  # noqa: E402
 from app.db.models import ROLE_ADMIN, User  # noqa: E402
 from app.main import app  # noqa: E402
 from app.services.library import snapshot_cache  # noqa: E402
+from app.services.probe import ProbeResult  # noqa: E402
 from app.services.rate_limit import ALL_LIMITERS  # noqa: E402
+from app.services.stream import encoder_probe, tonemap_probe  # noqa: E402
 from app.services.tmdb import detail_cache  # noqa: E402
 
 SONARR_URL = "http://sonarr.test:8989/api/v3"
@@ -397,9 +414,119 @@ def clear_caches():
     """
     detail_cache.clear()
     snapshot_cache.clear()
+    encoder_probe.reset()
+    tonemap_probe.reset()
     yield
     detail_cache.clear()
     snapshot_cache.clear()
+    encoder_probe.reset()
+    tonemap_probe.reset()
+
+
+# ---------------------------------------------------------------------------
+# Media files on disk
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def media_root(tmp_path, monkeypatch):
+    """
+    A throwaway MEDIA_ROOT with real files in it.
+
+    Real files rather than mocks because the things worth testing here - byte
+    ranges, the path jail, sidecar subtitle discovery - are all about what is
+    actually on disk. The content is a few hundred bytes of filler: nothing
+    in the suite decodes it, and the one thing that would (ffmpeg) is faked.
+
+    Returns a helper that writes a file and hands back its path:
+
+        path = media_root.write("movies/Heat (1995)/heat.mkv", size=2048)
+    """
+    root = tmp_path / "media"
+    root.mkdir()
+
+    monkeypatch.setenv("MEDIA_ROOT", str(root))
+    # Sonarr and Radarr in the fixtures report paths under /media, the way
+    # they do in the compose setup, so the map is what the tests exercise.
+    monkeypatch.setenv("MEDIA_PATH_MAP", f"/media={root}")
+    monkeypatch.setenv("HLS_CACHE_DIR", str(tmp_path / "hls"))
+    get_settings.cache_clear()
+
+    class _MediaRoot:
+        path = root
+
+        @staticmethod
+        def write(relative: str, size: int = 1024, content: bytes | None = None) -> str:
+            target = root / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if content is None:
+                # Deterministic filler, so a range test can assert on the
+                # exact bytes it asked for.
+                content = bytes(i % 256 for i in range(size))
+            target.write_bytes(content)
+            return str(target)
+
+        @staticmethod
+        def write_text(relative: str, text: str) -> str:
+            target = root / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(text, encoding="utf-8")
+            return str(target)
+
+    yield _MediaRoot()
+    get_settings.cache_clear()
+
+
+@pytest.fixture
+def fake_probe(monkeypatch):
+    """
+    Replace ffprobe with a canned answer.
+
+    Every test that plays something needs a probe result, and none of them
+    want to shell out: ffprobe may not be installed on CI, and the filler
+    files the suite writes have nothing in them to read. The parsing itself is
+    tested directly against canned ffprobe JSON in test_playback.py.
+
+        fake_probe(video_codec="hevc", container="matroska,webm")
+    """
+
+    def _fake_probe(**overrides):
+        def build() -> ProbeResult:
+            result = ProbeResult(
+                container=overrides.get("container", "mov,mp4,m4a,3gp,3g2,mj2"),
+                video_codec=overrides.get("video_codec", "h264"),
+                duration_s=overrides.get("duration_s", 5175.2),
+                size=overrides.get("size", 1024),
+                audio_tracks=overrides.get(
+                    "audio_tracks",
+                    [
+                        {
+                            "index": 1,
+                            "codec": "aac",
+                            "language": "en",
+                            "channels": 6,
+                            "title": None,
+                            "default": True,
+                            "label": "English · 5.1",
+                        }
+                    ],
+                ),
+                subtitle_tracks=overrides.get("subtitle_tracks", []),
+                intro_start_s=overrides.get("intro_start_s"),
+                intro_end_s=overrides.get("intro_end_s"),
+                credits_start_s=overrides.get("credits_start_s"),
+            )
+            return result
+
+        async def _probe_file(path: str) -> ProbeResult:
+            return build()
+
+        # Patched where it is used rather than where it is defined, which is
+        # what the stream service actually calls.
+        monkeypatch.setattr("app.services.stream.probe_file", _probe_file)
+        return build()
+
+    return _fake_probe
 
 
 # ---------------------------------------------------------------------------
@@ -738,8 +865,17 @@ def radarr_movie(
     monitored: bool = True,
     added: str = "2026-01-01T00:00:00Z",
     audio: str = "English",
+    file_path: str | None = None,
 ) -> dict:
-    """One Radarr library record, trimmed to what availability reads."""
+    """
+    One Radarr library record, trimmed to what availability reads.
+
+    Args:
+        file_path: The path Radarr reports for the file, as *Radarr* sees it -
+            under `/media`, which is where the compose setup mounts the
+            library. The playback tests rely on MEDIA_PATH_MAP translating it
+            onto the temporary root, because that is the real behaviour.
+    """
     record: dict = {
         "id": movie_id,
         "tmdbId": tmdb_id,
@@ -748,11 +884,14 @@ def radarr_movie(
         "monitored": monitored,
         "hasFile": has_file,
         "added": added,
+        "path": f"/media/movies/{title} ({year})",
     }
     if has_file:
         record["movieFile"] = {
             "quality": {"quality": {"name": "Bluray-1080p"}},
             "mediaInfo": {"audioLanguages": audio, "subtitles": "English"},
+            "path": file_path or f"/media/movies/{title} ({year})/{title}.mp4",
+            "relativePath": f"{title}.mp4",
         }
     return record
 
@@ -792,8 +931,16 @@ def sonarr_episode(
     air_date: str = "2008-01-20",
     monitored: bool = True,
     with_file_info: bool = False,
+    file_path: str | None = None,
 ) -> dict:
-    """One raw Sonarr episode record."""
+    """
+    One raw Sonarr episode record.
+
+    Args:
+        file_path: The path Sonarr reports, as Sonarr sees it. Passing one
+            implies the episode has a file worth playing, so the file info
+            comes with it.
+    """
     record: dict = {
         "id": episode_id if episode_id is not None else 1000 + number,
         "seriesId": 12,
@@ -803,10 +950,12 @@ def sonarr_episode(
         "hasFile": has_file,
         "monitored": monitored,
     }
-    if with_file_info and has_file:
+    if (with_file_info or file_path) and has_file:
         record["episodeFile"] = {
             "quality": {"quality": {"name": "WEBDL-1080p"}},
             "mediaInfo": {"audioLanguages": "English", "subtitles": "English / Spanish"},
+            "path": file_path
+            or f"/media/tvshows/Show/Season {season}/S{season:02d}E{number:02d}.mkv",
         }
     return record
 

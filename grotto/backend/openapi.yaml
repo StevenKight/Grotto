@@ -634,6 +634,127 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /api/me/progress:
+    put:
+      tags:
+      - me
+      summary: Save Progress
+      description: "Record how far through a file the viewer is.\n\nCalled every ten\
+        \ seconds while playing, and again on pause and on close,\nso this is the\
+        \ hottest write in the app: one upsert, no reads around it.\n\nA position\
+        \ under PROGRESS_MIN_SECONDS is dropped rather than stored, and\nthe response\
+        \ says so with `saved: false`. That is a successful call -\nopening something\
+        \ and closing it is not watching it, and there is nothing\nthe player needs\
+        \ to do about it.\n\nRaises:\n    HTTPException: 404 if there is no such file."
+      operationId: save_progress_api_me_progress_put
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ProgressRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ProgressResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - OAuth2PasswordBearer: []
+  /api/me/progress/{file_id}:
+    delete:
+      tags:
+      - me
+      summary: Clear Progress
+      description: "Forget a file's progress. What \"Start over\" calls. Idempotent.\n\
+        \nThe row is deleted rather than zeroed, so the title leaves Continue\nwatching\
+        \ rather than sitting at the front of it at 0%.\n\nRaises:\n    HTTPException:\
+        \ 404 if there is no such file."
+      operationId: clear_progress_api_me_progress__file_id__delete
+      security:
+      - OAuth2PasswordBearer: []
+      parameters:
+      - name: file_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          title: File Id
+      responses:
+        '204':
+          description: Successful Response
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/me/preferences:
+    get:
+      tags:
+      - me
+      summary: Get Preferences
+      description: 'The player settings this user wants remembered.
+
+
+        All-null for an account that has never opened the captions panel, which
+
+        the player reads as "follow the file''s own defaults".'
+      operationId: get_preferences_api_me_preferences_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Preferences'
+      security:
+      - OAuth2PasswordBearer: []
+    put:
+      tags:
+      - me
+      summary: Update Preferences
+      description: 'Change some of the player settings, leaving the rest alone.
+
+
+        A partial update rather than a replace: the player saves the caption size
+
+        the moment it changes, and that write must not clear the audio language
+
+        chosen an hour ago. Only the fields actually present in the request body
+
+        are touched - which is how an explicit null, meaning "no preference",
+
+        stays tellable apart from "didn''t mention it".'
+      operationId: update_preferences_api_me_preferences_put
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Preferences'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Preferences'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - OAuth2PasswordBearer: []
   /api/media/search:
     get:
       tags:
@@ -757,6 +878,330 @@ paths:
                 $ref: '#/components/schemas/HTTPValidationError'
       security:
       - OAuth2PasswordBearer: []
+  /api/play:
+    post:
+      tags:
+      - play
+      summary: Start Play
+      description: "Everything the player needs to open, in one call.\n\nLocates the\
+        \ file, probes it the first time it is played, decides between\ndirect play\
+        \ and HLS, mints the signed URLs, and reads back where this\nviewer got to\
+        \ last time.\n\nRaises:\n    HTTPException: 404 if TMDB has no such title,\
+        \ 409 if there is nothing\n        playable on the server, 502 if TMDB can't\
+        \ be reached, 503 if\n        streaming isn't configured."
+      operationId: start_play_api_play_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PlayRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlayStart'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - OAuth2PasswordBearer: []
+  /api/stream/{file_id}:
+    get:
+      tags:
+      - play
+      summary: Stream File
+      description: "Serve the file itself, honouring byte ranges.\n\nRange support\
+        \ is not optional for video: a browser opens a file with\n`Range: bytes=0-`\
+        \ and then seeks by asking for the bytes it wants. Without\na 206 it has to\
+        \ download the whole film before it will let anyone scrub.\n\nAuthorised by\
+        \ the URL signature rather than a bearer token - see the module\ndocstring.\n\
+        \nRaises:\n    HTTPException: 403 if the signature is wrong or expired, 404\
+        \ if the\n        file has gone, 416 if the range can't be satisfied."
+      operationId: stream_file_api_stream__file_id__get
+      parameters:
+      - name: file_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          title: File Id
+      - name: sig
+        in: query
+        required: true
+        schema:
+          type: string
+          description: HMAC signature minted by POST /play.
+          title: Sig
+        description: HMAC signature minted by POST /play.
+      - name: exp
+        in: query
+        required: true
+        schema:
+          type: integer
+          description: Unix seconds at which the signature lapses.
+          title: Exp
+        description: Unix seconds at which the signature lapses.
+      - name: u
+        in: query
+        required: true
+        schema:
+          type: integer
+          description: Which user the signature was minted for. Not a secret - the
+            signature is what proves anything - but it has to be in the URL because
+            these endpoints carry no bearer token.
+          title: U
+        description: Which user the signature was minted for. Not a secret - the signature
+          is what proves anything - but it has to be in the URL because these endpoints
+          carry no bearer token.
+      - name: Range
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Range
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/hls/{file_id}/{quality}/index.m3u8:
+    get:
+      tags:
+      - play
+      summary: Hls Playlist
+      description: "The HLS playlist for a file at one quality.\n\nWritten out rather\
+        \ than produced by ffmpeg, because the segments it names\ndon't exist yet\
+        \ - each is transcoded when it is asked for. ENDLIST is what\ntells the player\
+        \ this is a complete VOD timeline it may seek anywhere in,\nrather than a\
+        \ live stream it has to follow.\n\nRaises:\n    HTTPException: 403 on a bad\
+        \ signature, 404 if the file has gone, 409\n        if the file has no duration\
+        \ to segment."
+      operationId: hls_playlist_api_hls__file_id___quality__index_m3u8_get
+      parameters:
+      - name: file_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          title: File Id
+      - name: quality
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Quality
+      - name: sig
+        in: query
+        required: true
+        schema:
+          type: string
+          description: HMAC signature minted by POST /play.
+          title: Sig
+        description: HMAC signature minted by POST /play.
+      - name: exp
+        in: query
+        required: true
+        schema:
+          type: integer
+          description: Unix seconds at which the signature lapses.
+          title: Exp
+        description: Unix seconds at which the signature lapses.
+      - name: u
+        in: query
+        required: true
+        schema:
+          type: integer
+          description: Which user the signature was minted for. Not a secret - the
+            signature is what proves anything - but it has to be in the URL because
+            these endpoints carry no bearer token.
+          title: U
+        description: Which user the signature was minted for. Not a secret - the signature
+          is what proves anything - but it has to be in the URL because these endpoints
+          carry no bearer token.
+      - name: audio
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          description: Audio stream index.
+          title: Audio
+        description: Audio stream index.
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/hls/{file_id}/{quality}/{index}.ts:
+    get:
+      tags:
+      - play
+      summary: Hls Segment
+      description: "One transcoded segment, produced on demand and cached.\n\nEach\
+        \ segment is its own short ffmpeg run, which is what makes seeking\ncheap:\
+        \ jumping an hour into a film costs the one segment landed on rather\nthan\
+        \ restarting an encode from the beginning.\n\nRaises:\n    HTTPException:\
+        \ 403 on a bad signature, 404 if the file or segment has\n        gone, 503\
+        \ if ffmpeg failed."
+      operationId: hls_segment_api_hls__file_id___quality___index__ts_get
+      parameters:
+      - name: file_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          title: File Id
+      - name: quality
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Quality
+      - name: index
+        in: path
+        required: true
+        schema:
+          type: integer
+          title: Index
+      - name: sig
+        in: query
+        required: true
+        schema:
+          type: string
+          description: HMAC signature minted by POST /play.
+          title: Sig
+        description: HMAC signature minted by POST /play.
+      - name: exp
+        in: query
+        required: true
+        schema:
+          type: integer
+          description: Unix seconds at which the signature lapses.
+          title: Exp
+        description: Unix seconds at which the signature lapses.
+      - name: u
+        in: query
+        required: true
+        schema:
+          type: integer
+          description: Which user the signature was minted for. Not a secret - the
+            signature is what proves anything - but it has to be in the URL because
+            these endpoints carry no bearer token.
+          title: U
+        description: Which user the signature was minted for. Not a secret - the signature
+          is what proves anything - but it has to be in the URL because these endpoints
+          carry no bearer token.
+      - name: audio
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          description: Audio stream index.
+          title: Audio
+        description: Audio stream index.
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/subtitles/{file_id}/{track_id}.vtt:
+    get:
+      tags:
+      - play
+      summary: Subtitle Track
+      description: "One subtitle track as WebVTT, which is the only format `<track>`\
+        \ reads.\n\nCovers both kinds the same way: a Bazarr `.srt` next to the media\
+        \ is\nconverted in-process, and an embedded text stream is pulled out with\n\
+        ffmpeg. Either way the conversion is cached, because some browsers\nre-fetch\
+        \ the track on every seek.\n\nRaises:\n    HTTPException: 403 on a bad signature,\
+        \ 404 if the file or track has\n        gone, 503 if the track couldn't be\
+        \ converted."
+      operationId: subtitle_track_api_subtitles__file_id___track_id__vtt_get
+      parameters:
+      - name: file_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          title: File Id
+      - name: track_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          title: Track Id
+      - name: sig
+        in: query
+        required: true
+        schema:
+          type: string
+          description: HMAC signature minted by POST /play.
+          title: Sig
+        description: HMAC signature minted by POST /play.
+      - name: exp
+        in: query
+        required: true
+        schema:
+          type: integer
+          description: Unix seconds at which the signature lapses.
+          title: Exp
+        description: Unix seconds at which the signature lapses.
+      - name: u
+        in: query
+        required: true
+        schema:
+          type: integer
+          description: Which user the signature was minted for. Not a secret - the
+            signature is what proves anything - but it has to be in the URL because
+            these endpoints carry no bearer token.
+          title: U
+        description: Which user the signature was minted for. Not a secret - the signature
+          is what proves anything - but it has to be in the URL because these endpoints
+          carry no bearer token.
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /api/requests:
     post:
       tags:
@@ -1053,6 +1498,41 @@ paths:
                 $ref: '#/components/schemas/HTTPValidationError'
 components:
   schemas:
+    AudioTrack:
+      properties:
+        index:
+          type: integer
+          title: Index
+          description: The ffmpeg stream index, for an HLS switch.
+        label:
+          type: string
+          title: Label
+          description: e.g. "English · 5.1".
+        language:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Language
+        codec:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Codec
+        channels:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Channels
+        default:
+          type: boolean
+          title: Default
+          default: false
+      type: object
+      required:
+      - index
+      - label
+      title: AudioTrack
+      description: One audio option in the captions panel.
     Availability:
       properties:
         status:
@@ -1451,6 +1931,20 @@ components:
           - type: integer
           - type: 'null'
           title: Progress Pct
+        watch_percent:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Watch Percent
+        watched:
+          type: boolean
+          title: Watched
+          default: false
+        time_left_label:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Time Left Label
       type: object
       required:
       - season
@@ -1544,6 +2038,10 @@ components:
           - type: integer
           - type: 'null'
           title: My Rating
+        progress:
+          anyOf:
+          - $ref: '#/components/schemas/TitleProgress'
+          - type: 'null'
         kicker:
           type: string
           title: Kicker
@@ -1642,6 +2140,35 @@ components:
       - email
       - password
       title: LoginRequest
+    Markers:
+      properties:
+        intro_start_s:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Intro Start S
+        intro_end_s:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Intro End S
+        credits_start_s:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Credits Start S
+      type: object
+      title: Markers
+      description: 'The intro and credits marks, from the file''s chapters.
+
+
+        All three are often null: most files have generic chapter names, and
+
+        guessing from position instead would put a Skip intro button over the
+
+        opening scene of every film. The player simply doesn''t offer what isn''t
+
+        here.'
     MediaResultResponse:
       properties:
         media_type:
@@ -1867,6 +2394,10 @@ components:
           - type: integer
           - type: 'null'
           title: My Rating
+        progress:
+          anyOf:
+          - $ref: '#/components/schemas/TitleProgress'
+          - type: 'null'
         added_at:
           type: string
           format: date-time
@@ -1940,6 +2471,57 @@ components:
         while a particular chip was selected would be telling a different truth
 
         per click.'
+    NextEpisode:
+      properties:
+        season:
+          type: integer
+          title: Season
+        number:
+          type: integer
+          title: Number
+        name:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Name
+        still_path:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Still Path
+        status:
+          $ref: '#/components/schemas/EpisodeStatus'
+        progress_pct:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Progress Pct
+          description: Download progress, while it is downloading.
+        air_date:
+          anyOf:
+          - type: string
+            format: date
+          - type: 'null'
+          title: Air Date
+        playable:
+          type: boolean
+          title: Playable
+          description: Whether there is a file to play right now.
+      type: object
+      required:
+      - season
+      - number
+      - status
+      - playable
+      title: NextEpisode
+      description: 'What follows the episode being played.
+
+
+        Returned even when it isn''t playable, because the end card has something
+
+        to say either way: a countdown when it''s ready, and Request or Notify me
+
+        when it isn''t.'
     PasswordResetRequest:
       properties:
         token:
@@ -2022,6 +2604,295 @@ components:
         second layout - and "what of theirs can I actually watch" is answered the
 
         same way everywhere else in the app answers it.'
+    PlayRequest:
+      properties:
+        tmdb_id:
+          type: integer
+          title: Tmdb Id
+        kind:
+          $ref: '#/components/schemas/TitleKind'
+        season:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Season
+        episode:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Episode
+        quality:
+          type: string
+          title: Quality
+          description: 'A quality preset id: "original", "1080p", "720p", "480p".'
+          default: original
+        audio_track:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Audio Track
+          description: The ffmpeg stream index of the audio track to use. Only honoured
+            on an HLS stream, where the server picks the track; direct play hands
+            the browser the whole file and it chooses.
+      type: object
+      required:
+      - tmdb_id
+      - kind
+      title: PlayRequest
+      description: 'What to play.
+
+
+        `season` and `episode` are required together for a series and ignored for
+
+        a film. `quality` names one of the presets the settings panel offers;
+
+        "original" means direct play where the browser can manage it.'
+    PlayStart:
+      properties:
+        file_id:
+          type: integer
+          title: File Id
+        mode:
+          type: string
+          title: Mode
+          description: '"direct" or "hls".'
+        url:
+          type: string
+          title: Url
+          description: Signed stream URL - the file, or an HLS playlist.
+        expires_at:
+          type: integer
+          title: Expires At
+          description: Unix seconds at which the signature lapses, so a long film
+            can re-sign before it does rather than finding out mid-playback.
+        title:
+          type: string
+          title: Title
+        kind:
+          $ref: '#/components/schemas/TitleKind'
+        tmdb_id:
+          type: integer
+          title: Tmdb Id
+        year:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Year
+        certification:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Certification
+        backdrop_path:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Backdrop Path
+        duration_s:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Duration S
+        quality:
+          type: string
+          title: Quality
+          description: The preset this URL is for.
+        qualities:
+          items:
+            $ref: '#/components/schemas/QualityOption'
+          type: array
+          title: Qualities
+        source_quality:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Source Quality
+          description: The file's own quality, e.g. "Bluray-1080p".
+        audio_tracks:
+          items:
+            $ref: '#/components/schemas/AudioTrack'
+          type: array
+          title: Audio Tracks
+        subtitle_tracks:
+          items:
+            $ref: '#/components/schemas/SubtitleTrack'
+          type: array
+          title: Subtitle Tracks
+        markers:
+          $ref: '#/components/schemas/Markers'
+        resume_position_s:
+          type: number
+          title: Resume Position S
+          description: Where to start. Zero for something not started or finished.
+        season:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Season
+        episode:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Episode
+        episode_name:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Episode Name
+        still_path:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Still Path
+        next_episode:
+          anyOf:
+          - $ref: '#/components/schemas/NextEpisode'
+          - type: 'null'
+        availability:
+          $ref: '#/components/schemas/Availability'
+      type: object
+      required:
+      - file_id
+      - mode
+      - url
+      - expires_at
+      - title
+      - kind
+      - tmdb_id
+      - quality
+      - qualities
+      - audio_tracks
+      - subtitle_tracks
+      - markers
+      - resume_position_s
+      - availability
+      title: PlayStart
+      description: Everything the player needs to open.
+    Preferences:
+      properties:
+        audio_lang:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Audio Lang
+        subtitle_lang:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Subtitle Lang
+          description: A language code, or "off" for no subtitles.
+        subtitle_size:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Subtitle Size
+          description: '"S", "M", or "L".'
+        subtitle_bg:
+          anyOf:
+          - type: boolean
+          - type: 'null'
+          title: Subtitle Bg
+          description: Captions on a box rather than a shadow.
+        autoplay_next:
+          anyOf:
+          - type: boolean
+          - type: 'null'
+          title: Autoplay Next
+      type: object
+      title: Preferences
+      description: 'The player settings one user wants remembered.
+
+
+        Every field is nullable and null means "no preference": the player then
+
+        follows the file''s own default track and its own defaults for the rest.
+
+        A PUT only changes the fields it carries, so saving a caption size doesn''t
+
+        clear a chosen audio language.'
+    ProgressRequest:
+      properties:
+        file_id:
+          type: integer
+          title: File Id
+        position_s:
+          type: number
+          minimum: 0.0
+          title: Position S
+        duration_s:
+          anyOf:
+          - type: number
+            minimum: 0.0
+          - type: 'null'
+          title: Duration S
+      type: object
+      required:
+      - file_id
+      - position_s
+      title: ProgressRequest
+      description: 'One progress save.
+
+
+        Sent every ten seconds while playing and again on pause and close. The
+
+        file id rather than the title, because a show''s progress is per episode.'
+    ProgressResponse:
+      properties:
+        saved:
+          type: boolean
+          title: Saved
+        file_id:
+          type: integer
+          title: File Id
+        position_s:
+          type: number
+          title: Position S
+        percent:
+          type: integer
+          title: Percent
+        completed:
+          type: boolean
+          title: Completed
+      type: object
+      required:
+      - saved
+      - file_id
+      - position_s
+      - percent
+      - completed
+      title: ProgressResponse
+      description: 'What was stored.
+
+
+        `saved` is false when the position was too early to be worth remembering
+
+        (PROGRESS_MIN_SECONDS), which is a successful call rather than an error -
+
+        the player doesn''t need to do anything about it.'
+    QualityOption:
+      properties:
+        id:
+          type: string
+          title: Id
+        label:
+          type: string
+          title: Label
+        note:
+          type: string
+          title: Note
+          description: '"Direct play", "Repackaged", or "Converted".'
+        height:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Height
+      type: object
+      required:
+      - id
+      - label
+      - note
+      title: QualityOption
+      description: One row of the settings panel's Quality list.
     RatingRequest:
       properties:
         value:
@@ -2469,6 +3340,10 @@ components:
           - type: integer
           - type: 'null'
           title: My Rating
+        progress:
+          anyOf:
+          - $ref: '#/components/schemas/TitleProgress'
+          - type: 'null'
         overview:
           anyOf:
           - type: string
@@ -2554,6 +3429,50 @@ components:
       - episode_count
       title: SeasonSummary
       description: One season as the picker lists it, without its episodes.
+    SubtitleTrack:
+      properties:
+        id:
+          type: integer
+          title: Id
+        label:
+          type: string
+          title: Label
+          description: e.g. "English (SDH)".
+        language:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Language
+        url:
+          type: string
+          title: Url
+          description: Signed WebVTT URL for this track.
+        forced:
+          type: boolean
+          title: Forced
+          default: false
+        sdh:
+          type: boolean
+          title: Sdh
+          default: false
+        default:
+          type: boolean
+          title: Default
+          default: false
+      type: object
+      required:
+      - id
+      - label
+      - url
+      title: SubtitleTrack
+      description: 'One subtitle option.
+
+
+        `id` is the track''s position in the file''s list rather than a stream
+
+        index, because external Bazarr files have no stream index and the menu is
+
+        one list of both kinds. It is what the WebVTT URL names.'
     TitleCard:
       properties:
         tmdb_id:
@@ -2601,6 +3520,10 @@ components:
           - type: integer
           - type: 'null'
           title: My Rating
+        progress:
+          anyOf:
+          - $ref: '#/components/schemas/TitleProgress'
+          - type: 'null'
       type: object
       required:
       - tmdb_id
@@ -2612,13 +3535,13 @@ components:
       description: 'The shared card shape returned by every list endpoint.
 
 
-        `in_my_list` and `my_rating` describe the signed-in user rather than the
+        `in_my_list`, `my_rating`, and `progress` describe the signed-in user
 
-        title, and are loaded once per page for every card on it (see
+        rather than the title, and are loaded once per page for every card on it
 
-        app/services/user_state.py). They default to false/null, which is the
+        (see app/services/user_state.py). They default to false/null/absent, which
 
-        right answer for the few places that have no user to ask about.'
+        is the right answer for the few places that have no user to ask about.'
     TitleDetail:
       properties:
         tmdb_id:
@@ -2666,6 +3589,10 @@ components:
           - type: integer
           - type: 'null'
           title: My Rating
+        progress:
+          anyOf:
+          - $ref: '#/components/schemas/TitleProgress'
+          - type: 'null'
         tvdb_id:
           anyOf:
           - type: integer
@@ -2767,6 +3694,92 @@ components:
         it has its own page, its own Sonarr root folder, and its own dub/sub
 
         filter.'
+    TitleProgress:
+      properties:
+        media_file_id:
+          type: integer
+          title: Media File Id
+          description: The file this progress is against.
+        position_s:
+          type: number
+          title: Position S
+        duration_s:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Duration S
+        percent:
+          type: integer
+          title: Percent
+          description: How far through, 0-100.
+        completed:
+          type: boolean
+          title: Completed
+          description: Whether they got past PROGRESS_COMPLETE_PCT of it.
+        season:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Season
+        episode:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Episode
+        episode_label:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Episode Label
+          description: e.g. "S2 · E4".
+        episode_name:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Episode Name
+        still_path:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Still Path
+          description: TMDB still path for the episode, for still cards.
+        time_left_label:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Time Left Label
+          description: e.g. "24m left".
+        up_next:
+          type: boolean
+          title: Up Next
+          description: True when this names the *next* episode rather than one in
+            progress - the viewer finished the last one. The card shows "Up next"
+            and no progress bar.
+          default: false
+      type: object
+      required:
+      - media_file_id
+      - position_s
+      - percent
+      - completed
+      title: TitleProgress
+      description: 'Where the signed-in viewer is in a title.
+
+
+        Present only once they''ve actually started it, which is what makes
+
+        `progress` on a card the same question as "should this show a progress
+
+        bar". For a series it describes one episode, named by `episode_label`.
+
+
+        The labels are built on the server rather than left to the client because
+
+        the same wording appears on a still card, an episode row, and the player''s
+
+        resume chip, and three implementations of "24m left" is three chances to
+
+        disagree.'
     TitleRef:
       properties:
         tmdb_id:
@@ -2812,6 +3825,14 @@ components:
           anyOf:
           - $ref: '#/components/schemas/BrowseAvailability'
           - type: 'null'
+        still:
+          type: boolean
+          title: Still
+          description: 'Render this row as 16:9 still cards rather than posters. Continue
+            watching does: the card is about an episode you are partway through, so
+            it shows that episode''s still and a progress bar, which a poster has
+            no room for.'
+          default: false
         items:
           items:
             $ref: '#/components/schemas/TitleCard'

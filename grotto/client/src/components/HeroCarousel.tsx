@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import { Check, Clock, Download, Info, Play, Plus, Sparkles } from 'lucide-react'
 import type { HeroSlide } from '@/api'
+import { usePlayer } from '@/context/PlayerContext'
 import { useTitleModal } from '@/context/TitleModalContext'
-import { useToast } from '@/context/ToastContext'
 import { useAvailabilityWatch, useTitleState } from '@/context/TitleStateContext'
 import { isPlayable } from '@/lib/availability'
+import { playLabel } from '@/lib/playback'
 import { formatRuntime, formatScore, tmdbImage } from '@/lib/tmdb'
 import { cn } from '@/lib/utils'
 
@@ -125,16 +126,16 @@ function Slide({
   total: number
   active: boolean
 }) {
-  const { showToast } = useToast()
   const { resolve, toggleList, request } = useTitleState()
   const { open } = useTitleModal()
+  const { play } = usePlayer()
   const state = resolve(slide)
   useAvailabilityWatch(slide)
-  const soon = () => showToast('Coming soon.')
 
   const backdrop = tmdbImage(slide.backdrop_path, 'w1280')
   const playable = isPlayable(state.availability)
   const Kicker = slide.kicker_icon === 'check' ? Check : Sparkles
+  const isSeries = slide.kind !== 'movie'
 
   return (
     <div
@@ -173,9 +174,22 @@ function Slide({
 
         <div className="flex flex-wrap items-center gap-2.5">
           {playable ? (
-            <button type="button" onClick={soon} className={PRIMARY_BUTTON}>
+            <button
+              type="button"
+              onClick={() =>
+                play({
+                  tmdbId: slide.tmdb_id,
+                  kind: slide.kind,
+                  season: isSeries ? (slide.progress?.season ?? 1) : null,
+                  episode: isSeries ? (slide.progress?.episode ?? 1) : null,
+                  title: slide.title,
+                  backdropPath: slide.backdrop_path,
+                })
+              }
+              className={PRIMARY_BUTTON}
+            >
               <Play className="size-5 fill-current" aria-hidden="true" />
-              Play
+              {playLabel(slide.progress, isSeries)}
             </button>
           ) : state.status === 'missing' ? (
             <button

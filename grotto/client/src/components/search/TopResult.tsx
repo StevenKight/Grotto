@@ -1,11 +1,12 @@
 import { Check, Download, Info, Play, Plus } from 'lucide-react'
 import type { SearchTopResult } from '@/api'
 import AvailabilityLine from '@/components/detail/AvailabilityLine'
+import { usePlayer } from '@/context/PlayerContext'
 import { useTitleModal } from '@/context/TitleModalContext'
-import { useToast } from '@/context/ToastContext'
 import { useAvailabilityWatch, useTitleState } from '@/context/TitleStateContext'
 import { isPlayable } from '@/lib/availability'
 import { KIND_LABEL } from '@/lib/kindLabel'
+import { playLabel } from '@/lib/playback'
 import { formatScore, tmdbImage } from '@/lib/tmdb'
 
 /**
@@ -26,9 +27,9 @@ export default function TopResult({
   /** Called when a result is acted on, which commits the search to recents. */
   onAct: () => void
 }) {
-  const { showToast } = useToast()
   const { resolve, toggleList, request } = useTitleState()
   const { open } = useTitleModal()
+  const { play } = usePlayer()
   const state = resolve(item)
   useAvailabilityWatch(item)
 
@@ -96,12 +97,19 @@ export default function TopResult({
               type="button"
               onClick={() => {
                 onAct()
-                showToast('Coming soon.')
+                play({
+                  tmdbId: item.tmdb_id,
+                  kind: item.kind,
+                  season: item.kind === 'movie' ? null : (item.progress?.season ?? 1),
+                  episode: item.kind === 'movie' ? null : (item.progress?.episode ?? 1),
+                  title: item.title,
+                  backdropPath: item.backdrop_path,
+                })
               }}
               className="inline-flex h-10.5 items-center gap-2 rounded-card bg-accent px-4.5 text-sm font-semibold text-on-accent transition-colors hover:bg-accent-hover"
             >
               <Play className="size-4.5 fill-current" aria-hidden="true" />
-              Play
+              {playLabel(item.progress, item.kind !== 'movie')}
             </button>
           ) : (
             state.status === 'missing' && (

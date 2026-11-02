@@ -9,6 +9,7 @@ from app.config import IS_TESTING, get_settings
 from app.db.database import AsyncSessionLocal, engine
 from app.routes import router
 from app.services.requests import RequestService
+from app.services.stream import HlsService, MediaFileService
 from app.utils.logger import setup_logger
 
 settings = get_settings()
@@ -20,31 +21,56 @@ logger = setup_logger(__name__)
 DISPATCH_INTERVAL_SECONDS = 60
 
 
-async def dispatch_requests_forever() -> None:
+async def _run_forever(name: str, interval_seconds: int, pass_fn) -> None:
     """
-    Retry requests that couldn't be sent when they were made.
+    Run one background pass on a timer, for as long as the process lives.
 
-    The one background job in Grotto so far, and deliberately a plain asyncio
-    task rather than a scheduler: it is one query on a timer, and a dependency
-    that owns the process lifecycle is a lot to take on for that. If the jobs
-    in docs/backend-plan.md all land, this is the thing to replace.
+    Plain asyncio tasks rather than a scheduler: each of these is a query and
+    a timer, and a dependency that owns the process lifecycle is a lot to take
+    on for that. If the full job list in docs/backend-plan.md lands, this is
+    the thing to replace.
 
-    Nothing in here is allowed to kill the loop. A failed pass is logged and
-    the next one happens on schedule, because a silently dead retry loop would
-    leave requests pending forever with nothing to say so.
+    Nothing a pass does is allowed to kill the loop. A failure is logged and
+    the next pass happens on schedule, because a silently dead background loop
+    is worse than a noisy one - it leaves work undone with nothing to say so.
     """
-    service = RequestService()
     while True:
-        await asyncio.sleep(DISPATCH_INTERVAL_SECONDS)
+        await asyncio.sleep(interval_seconds)
         try:
-            async with AsyncSessionLocal() as db:
-                sent = await service.dispatch_pending(db)
-            if sent:
-                logger.info(f"Dispatched {sent} pending request(s)")
+            await pass_fn()
         except asyncio.CancelledError:
             raise
         except Exception as e:
-            logger.error(f"Request dispatch pass failed: {e}")
+            logger.error(f"{name} pass failed: {e}")
+
+
+async def dispatch_requests_pass() -> None:
+    """Retry requests that couldn't be sent when they were made."""
+    async with AsyncSessionLocal() as db:
+        sent = await RequestService().dispatch_pending(db)
+    if sent:
+        logger.info(f"Dispatched {sent} pending request(s)")
+
+
+async def probe_pass() -> None:
+    """
+    Read any media files nothing has looked inside yet.
+
+    A sweeper rather than the main path: everything the player touches is
+    probed inline on the first play, so this only picks up rows written by
+    something that listed a file without playing it. It also clears out HLS
+    segments nobody has asked for lately, since both are housekeeping over
+    the same cache.
+    """
+    settings = get_settings()
+    async with AsyncSessionLocal() as db:
+        probed = await MediaFileService().reprobe_unread(db, settings.PROBE_BATCH_LIMIT)
+    if probed:
+        logger.info(f"Probed {probed} media file(s)")
+
+    swept = await asyncio.to_thread(HlsService().sweep)
+    if swept:
+        logger.info(f"Swept {swept} idle HLS cache director{'y' if swept == 1 else 'ies'}")
 
 
 @asynccontextmanager
@@ -58,17 +84,33 @@ async def lifespan(app: FastAPI):
     """
     # Startup
     logger.info("Starting application")
-    dispatcher: asyncio.Task | None = None
+    jobs: list[asyncio.Task] = []
     try:
         with open("openapi.yaml", "w") as f:
             yaml.dump(app.openapi(), f, allow_unicode=True, sort_keys=False)
         logger.info("OpenAPI schema written to openapi.yaml")
 
         # Not under test: the suite is hermetic and a loop waking up mid-test
-        # to talk to a faked Sonarr would make it anything but.
+        # to talk to a faked Sonarr, or to shell out to ffprobe, would make it
+        # anything but.
         if not IS_TESTING:
-            dispatcher = asyncio.create_task(dispatch_requests_forever())
-            logger.info("Request dispatch loop started")
+            jobs.append(
+                asyncio.create_task(
+                    _run_forever(
+                        "Request dispatch",
+                        DISPATCH_INTERVAL_SECONDS,
+                        dispatch_requests_pass,
+                    )
+                )
+            )
+            jobs.append(
+                asyncio.create_task(
+                    _run_forever(
+                        "File probe", settings.PROBE_INTERVAL_SECONDS, probe_pass
+                    )
+                )
+            )
+            logger.info(f"{len(jobs)} background job(s) started")
 
         logger.info("Application started successfully")
         yield
@@ -78,10 +120,11 @@ async def lifespan(app: FastAPI):
     finally:
         # Cleanup
         logger.info("Shutting down application")
-        if dispatcher is not None:
-            dispatcher.cancel()
+        for job in jobs:
+            job.cancel()
+        for job in jobs:
             with suppress(asyncio.CancelledError):
-                await dispatcher
+                await job
         await engine.dispose()
 
 

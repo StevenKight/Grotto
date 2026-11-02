@@ -16,6 +16,7 @@ import BrowseGrid from '@/components/BrowseGrid'
 import CategoryBar, { type CategoryView } from '@/components/CategoryBar'
 import HeroCarousel from '@/components/HeroCarousel'
 import TitleRow from '@/components/TitleRow'
+import { usePlayer } from '@/context/PlayerContext'
 
 /**
  * Movies, Shows, and Anime - one page, three kinds.
@@ -121,6 +122,7 @@ function FeaturedView({ kind }: { kind: TitleKind }) {
     page?: RowsPage
     error?: string
   } | null>(null)
+  const { watchedVersion } = usePlayer()
 
   useEffect(() => {
     let active = true
@@ -135,7 +137,11 @@ function FeaturedView({ kind }: { kind: TitleKind }) {
     return () => {
       active = false
     }
-  }, [kind])
+    // Re-read after the player closes: this page has its own Continue
+    // watching row. The key stays the same across that refetch, so the
+    // current rows stay on screen until the new ones land rather than
+    // flashing back to "Loading…".
+  }, [kind, watchedVersion])
 
   const answered = result?.key === kind
   if (!answered) return <Notice>Loading…</Notice>

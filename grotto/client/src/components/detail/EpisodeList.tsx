@@ -4,6 +4,7 @@ import {
   getTitleSeasonApiTitlesTmdbIdSeasonsSeasonNumberGet as getSeason,
 } from '@/api'
 import type { EpisodeDetail, SeasonDetail, TitleDetail } from '@/api'
+import { usePlayer } from '@/context/PlayerContext'
 import { useToast } from '@/context/ToastContext'
 import { useTitleState } from '@/context/TitleStateContext'
 import { formatAirDate, tmdbImage } from '@/lib/tmdb'
@@ -92,7 +93,7 @@ export default function EpisodeList({ title }: { title: TitleDetail }) {
       {!loading && !failed && season && (
         <div>
           {season.episodes.map((episode) => (
-            <EpisodeRow key={episode.number} episode={episode} />
+            <EpisodeRow key={episode.number} episode={episode} title={title} />
           ))}
         </div>
       )}
@@ -148,11 +149,18 @@ function RequestMissing({
   )
 }
 
-function EpisodeRow({ episode }: { episode: EpisodeDetail }) {
-  const { showToast } = useToast()
+function EpisodeRow({
+  episode,
+  title,
+}: {
+  episode: EpisodeDetail
+  title: TitleDetail
+}) {
+  const { play } = usePlayer()
   const still = tmdbImage(episode.still_path, 'w300')
   const playable = episode.status === 'ready'
   const dimmed = episode.status === 'missing' || episode.status === 'upcoming'
+  const partway = !episode.watched && (episode.watch_percent ?? 0) > 0
 
   return (
     <div
@@ -175,18 +183,38 @@ function EpisodeRow({ episode }: { episode: EpisodeDetail }) {
             className={cn(
               'size-full object-cover',
               dimmed && 'saturate-50 brightness-[0.65]',
+              // A watched episode is dimmed too, which is how a long season
+              // shows at a glance where you got to.
+              episode.watched && 'brightness-[0.8]',
             )}
           />
         )}
         {playable && (
           <button
             type="button"
-            onClick={() => showToast('Coming soon.')}
-            aria-label={`Play episode ${episode.number}, ${episode.name ?? ''}`}
-            className="absolute inset-0 grid place-items-center bg-bg/40 opacity-0 transition-opacity hover:opacity-100 focus-visible:opacity-100"
+            onClick={() =>
+              play({
+                tmdbId: title.tmdb_id,
+                kind: title.kind,
+                season: episode.season,
+                episode: episode.number,
+                title: title.title,
+                backdropPath: title.backdrop_path,
+              })
+            }
+            aria-label={`${partway ? 'Resume' : 'Play'} episode ${episode.number}, ${episode.name ?? ''}`}
+            className="absolute inset-0 z-1 grid place-items-center bg-bg/40 opacity-0 transition-opacity hover:opacity-100 focus-visible:opacity-100"
           >
             <Play className="size-6.5 fill-current drop-shadow-[0_2px_6px_rgba(0,0,0,0.67)]" />
           </button>
+        )}
+        {partway && (
+          <div className="absolute inset-x-0 bottom-0 z-2 h-[3px] bg-white/20">
+            <span
+              className="block h-full bg-accent"
+              style={{ width: `${episode.watch_percent}%` }}
+            />
+          </div>
         )}
       </div>
 
@@ -196,11 +224,7 @@ function EpisodeRow({ episode }: { episode: EpisodeDetail }) {
             {episode.number}. {episode.name ?? `Episode ${episode.number}`}
           </span>
           <span className="shrink-0 text-[13px] font-normal text-muted">
-            {episode.status === 'upcoming'
-              ? `Airs ${formatAirDate(episode.air_date) ?? 'soon'}`
-              : episode.runtime
-                ? `${episode.runtime}m`
-                : ''}
+            {episodeRightNote(episode)}
           </span>
         </div>
         {episode.overview && (
@@ -215,6 +239,21 @@ function EpisodeRow({ episode }: { episode: EpisodeDetail }) {
       </div>
     </div>
   )
+}
+
+/**
+ * The right-hand note on an episode row.
+ *
+ * Where the viewer is takes precedence over how long it is: once you have
+ * started something, "24m left" is the useful number and the runtime isn't.
+ */
+function episodeRightNote(episode: EpisodeDetail): string {
+  if (episode.watched) return 'Watched'
+  if (episode.time_left_label) return episode.time_left_label
+  if (episode.status === 'upcoming') {
+    return `Airs ${formatAirDate(episode.air_date) ?? 'soon'}`
+  }
+  return episode.runtime ? `${episode.runtime}m` : ''
 }
 
 function EpisodeState({ episode }: { episode: EpisodeDetail }) {
