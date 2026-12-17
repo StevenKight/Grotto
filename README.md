@@ -1,6 +1,6 @@
 # Grotto
 
-[![ci](https://github.com/StevenKight/Grotto/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/StevenKight/Grotto/actions/workflows/ci.yml)
+[![CI](https://github.com/StevenKight/Grotto/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/StevenKight/Grotto/actions/workflows/ci.yml)
 
 A self-hosted streaming app for a home media library, plus the Docker stack that runs it. Grotto is the part you use: browse, search, request titles, and watch them, with progress that resumes where you left off. Everything runs on your own server on your local network, with no cloud accounts and no telemetry.
 
