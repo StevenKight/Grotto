@@ -5,6 +5,54 @@ export type ClientOptions = {
 };
 
 /**
+ * AnimeDetail
+ *
+ * What AniDB adds to an anime's detail page. A series is its first season.
+ */
+export type AnimeDetail = {
+    /**
+     * Anidb Id
+     */
+    anidb_id: number;
+    /**
+     * Other Titles
+     *
+     * Its romanized and Japanese titles.
+     */
+    other_titles: Array<string>;
+    /**
+     * Rating
+     *
+     * 0-10.
+     */
+    rating?: number | null;
+    /**
+     * Votes
+     */
+    votes: number;
+    /**
+     * Aired From
+     *
+     * As much as is known: 2024, 2024-03 or 2024-03-09.
+     */
+    aired_from?: string | null;
+    /**
+     * Aired To
+     */
+    aired_to?: string | null;
+    /**
+     * Episode Count
+     */
+    episode_count?: number | null;
+    /**
+     * Cast
+     *
+     * Voice cast, for anime in Shoko's collection.
+     */
+    cast: Array<CastMember>;
+};
+
+/**
  * AudioTrack
  *
  * One audio option in the captions panel.
@@ -3018,6 +3066,38 @@ export type GetTitleApiTitlesTitleIdGetResponses = {
 };
 
 export type GetTitleApiTitlesTitleIdGetResponse = GetTitleApiTitlesTitleIdGetResponses[keyof GetTitleApiTitlesTitleIdGetResponses];
+
+export type GetTitleAnimeApiTitlesTitleIdAnimeGetData = {
+    body?: never;
+    path: {
+        /**
+         * Title Id
+         */
+        title_id: string;
+    };
+    query?: never;
+    url: '/api/titles/{title_id}/anime';
+};
+
+export type GetTitleAnimeApiTitlesTitleIdAnimeGetErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type GetTitleAnimeApiTitlesTitleIdAnimeGetError = GetTitleAnimeApiTitlesTitleIdAnimeGetErrors[keyof GetTitleAnimeApiTitlesTitleIdAnimeGetErrors];
+
+export type GetTitleAnimeApiTitlesTitleIdAnimeGetResponses = {
+    /**
+     * Response Get Title Anime Api Titles  Title Id  Anime Get
+     *
+     * Successful Response
+     */
+    200: AnimeDetail | null;
+};
+
+export type GetTitleAnimeApiTitlesTitleIdAnimeGetResponse = GetTitleAnimeApiTitlesTitleIdAnimeGetResponses[keyof GetTitleAnimeApiTitlesTitleIdAnimeGetResponses];
 
 export type GetTitleSeasonApiTitlesTitleIdSeasonsSeasonNumberGetData = {
     body?: never;

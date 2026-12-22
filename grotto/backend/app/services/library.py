@@ -333,6 +333,7 @@ episode_cache = _KeyedCache()
 lookup_cache = _KeyedCache()
 release_cache = _KeyedCache()
 search_cache = _KeyedCache()
+anime_cache = _KeyedCache()
 
 
 class ServerLibrary:

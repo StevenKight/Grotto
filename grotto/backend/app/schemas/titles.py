@@ -208,6 +208,23 @@ class TitleDetail(TitleCard):
     similar: list[TitleCard]
 
 
+class AnimeDetail(BaseModel):
+    """What AniDB adds to an anime's detail page. A series is its first season."""
+
+    anidb_id: int
+    other_titles: list[str] = Field(description="Its romanized and Japanese titles.")
+    rating: float | None = Field(default=None, description="0-10.")
+    votes: int
+    aired_from: str | None = Field(
+        default=None, description="As much as is known: 2024, 2024-03 or 2024-03-09."
+    )
+    aired_to: str | None = None
+    episode_count: int | None = None
+    cast: list[CastMember] = Field(
+        description="Voice cast, for anime in Shoko's collection."
+    )
+
+
 class AvailabilityBody(BaseModel):
     """Which titles the caller wants the current availability of."""
 

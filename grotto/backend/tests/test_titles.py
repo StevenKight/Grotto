@@ -19,6 +19,7 @@ import pytest
 from app.config import get_settings
 from app.services.library import episode_cache, snapshot_cache
 from tests.conftest import (
+    SHOKO_URL,
     SONARR_LIBRARY,
     UNKNOWN_ID,
     radarr_movie,
@@ -50,6 +51,93 @@ class TestAccess:
     async def test_a_malformed_id_is_refused(self, client, user_headers, title_id):
         response = await client.get(f"/api/titles/{title_id}", headers=user_headers)
         assert response.status_code == 422
+
+
+# ---------------------------------------------------------------------------
+# Anime
+# ---------------------------------------------------------------------------
+
+
+def _anidb(anidb_id: int, **fields) -> dict:
+    titles = [
+        {"Name": "Fruits Basket", "Language": "en", "Type": "Official"},
+        {"Name": "Furuba", "Language": "x-jat", "Type": "Short"},
+        {"Name": "Fruits Basket (2019)", "Language": "x-jat", "Type": "Main"},
+        {"Name": "フルーツバスケット", "Language": "ja", "Type": "Official"},
+    ]
+    return {"ID": anidb_id, "Type": "TVSeries", "Titles": titles, **fields}
+
+
+class TestAnimeDetail:
+    @pytest.fixture
+    def shoko(self, fake_sonarr, mock_requests, monkeypatch):
+        """Two anime of one name, neither of which Shoko has read yet."""
+        monkeypatch.setattr(get_settings(), "SHOKO_API_KEY", "test-shoko-key")
+        fake_sonarr(
+            library=[],
+            lookup={"title": "Fruits Basket", "year": 2019, "seriesType": "anime"},
+        )
+        mock_requests.add(
+            "GET",
+            f"{SHOKO_URL}/Series/AniDB/Search",
+            json={"List": [_anidb(1), _anidb(2), {**_anidb(3), "Type": "Movie"}]},
+        )
+        return mock_requests
+
+    async def get(self, client, headers, title_id="tv-9"):
+        response = await client.get(f"/api/titles/{title_id}/anime", headers=headers)
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    async def test_the_one_of_that_year_is_downloaded_once(
+        self, client, user_headers, shoko
+    ):
+        shoko.add("GET", f"{SHOKO_URL}/Series/AniDB/1", json=_anidb(1, AirDate="2001-07-05"))
+        shoko.add("GET", f"{SHOKO_URL}/Series/AniDB/2", status=404)
+        shoko.add("POST", f"{SHOKO_URL}/Series/AniDB/2/Refresh", json=True)
+        record = _anidb(
+            2,
+            AirDate="2019-04-06",
+            EndDate="2019-09",
+            EpisodeCount=25,
+            Rating={"Value": 850, "MaxValue": 1000, "Votes": 1200},
+            ShokoID=7,
+        )
+        shoko.add("GET", f"{SHOKO_URL}/Series/AniDB/2", json=record)
+        role = {"Staff": {"Name": "Iwami Manaka"}, "Character": {"Name": "Honda Tooru"}}
+        shoko.add("GET", f"{SHOKO_URL}/Series/7/Cast", json=[role])
+
+        anime = await self.get(client, user_headers)
+        assert anime == {
+            "anidb_id": 2,
+            "other_titles": ["フルーツバスケット"],
+            "rating": 8.5,
+            "votes": 1200,
+            "aired_from": "2019-04-06",
+            "aired_to": "2019-09",
+            "episode_count": 25,
+            "cast": [
+                {"name": "Iwami Manaka", "character": "Honda Tooru", "profile_path": None}
+            ],
+        }
+        refresh = next(c for c in shoko.calls if c.request.method == "POST")
+        assert refresh.request.params["createSeriesEntry"] == "false"
+
+        assert await self.get(client, user_headers) == anime
+        assert backend_calls(shoko, "/Series/AniDB/Search") == 1
+
+    async def test_a_banned_shoko_is_not_asked_again_at_once(
+        self, client, user_headers, shoko
+    ):
+        shoko.add("GET", f"{SHOKO_URL}/Series/AniDB/1", status=404)
+        shoko.add("POST", f"{SHOKO_URL}/Series/AniDB/1/Refresh", json=False)
+        assert await self.get(client, user_headers) is None
+        assert await self.get(client, user_headers) is None
+        assert backend_calls(shoko, "/Refresh") == 1
+
+    async def test_other_kinds_have_none(self, client, user_headers, fake_radarr):
+        fake_radarr()
+        assert await self.get(client, user_headers, "movie-603") is None
 
 
 # ---------------------------------------------------------------------------

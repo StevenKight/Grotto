@@ -16,15 +16,18 @@ Example:
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.models import WatchProgress
+from app.db.models import KIND_ANIME, WatchProgress
 from app.schemas.titles import (
+    AnimeDetail,
     Availability,
     AvailabilityEntry,
+    CastMember,
     EpisodeDetail,
     SeasonDetail,
     SeasonSummary,
@@ -41,13 +44,26 @@ from app.services.library import (
     Title,
     TitleKey,
     TitleNotFoundError,
+    anime_cache,
     with_request,
 )
+from app.services.prowlarr import normal_name
+from app.services.shoko import ShokoClient, ShokoError
 from app.services.user_state import (
     EMPTY_USER_STATE,
     UserTitleState,
     load_user_state,
 )
+from app.utils.logger import setup_logger
+
+logger = setup_logger(__name__)
+
+# How long AniDB's answer is reused, and how soon to ask again after a failure.
+ANIME_TTL_SECONDS = 86400
+ANIME_RETRY_SECONDS = 600
+
+# One at a time: AniDB bans clients that ask for much at once.
+_anime_lock = asyncio.Lock()
 
 
 class TitleService:
@@ -105,6 +121,34 @@ class TitleService:
             seasons=_seasons(snapshot.episodes),
             similar=[],
         )
+
+    async def get_anime(self, key: TitleKey) -> AnimeDetail | None:
+        """
+        What AniDB adds to an anime. None for anything else, and when Shoko
+        can't say: the page is complete without it.
+
+        Raises:
+            TitleNotFoundError: There is no such title.
+            LibraryUnavailableError: Sonarr/Radarr couldn't be asked.
+        """
+        title = await self.library.title(key)
+        if title.kind != KIND_ANIME:
+            return None
+        cached = anime_cache.get(key)
+        if cached is not None:
+            return cached[0]
+        async with _anime_lock:
+            cached = anime_cache.get(key)
+            if cached is None:
+                ttl_seconds = ANIME_TTL_SECONDS
+                try:
+                    # In a tuple, because having nothing is worth remembering too.
+                    cached = (await asyncio.to_thread(_read_anime, title),)
+                except ShokoError as e:
+                    logger.warning(f"'{title.title}' has no AniDB details: {e}")
+                    cached, ttl_seconds = (None,), ANIME_RETRY_SECONDS
+                anime_cache.set(key, cached, ttl_seconds)
+        return cached[0]
 
     async def _read(self, key: TitleKey) -> tuple[Title, AvailabilitySnapshot, float]:
         """A title, where it stands with its episodes read, and how old that is."""
@@ -309,4 +353,39 @@ def availability_of(snapshot: AvailabilitySnapshot) -> Availability:
         progress_pct=snapshot.progress_pct,
         quality=snapshot.quality,
         available_at=snapshot.available_at,
+    )
+
+
+def _read_anime(title: Title) -> AnimeDetail | None:
+    shoko = ShokoClient()
+    anime = shoko.anime_details(
+        title.title, title.aliases, title.year, is_film=not title.is_series
+    )
+    if anime is None:
+        return None
+
+    names = [
+        t["Name"]
+        for t in anime.get("Titles") or []
+        if t.get("Type") == "Main" or (t["Language"], t.get("Type")) == ("ja", "Official")
+    ]
+    rating = anime.get("Rating") or {}
+    out_of = rating.get("MaxValue") or 10
+    return AnimeDetail(
+        anidb_id=anime["ID"],
+        other_titles=[
+            n for n in dict.fromkeys(names) if normal_name(n) != normal_name(title.title)
+        ],
+        rating=rating["Value"] * 10 / out_of if rating.get("Value") else None,
+        votes=rating.get("Votes") or 0,
+        aired_from=anime.get("AirDate"),
+        aired_to=anime.get("EndDate"),
+        episode_count=anime.get("EpisodeCount"),
+        cast=[
+            CastMember(
+                name=role["Staff"]["Name"],
+                character=(role.get("Character") or {}).get("Name"),
+            )
+            for role in (shoko.cast(anime["ShokoID"]) if anime.get("ShokoID") else [])
+        ],
     )

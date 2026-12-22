@@ -1,7 +1,10 @@
 import { useEffect, useState } from 'react'
-import { ArrowLeft, X } from 'lucide-react'
-import { getTitleApiTitlesTitleIdGet as getTitle } from '@/api'
-import type { TitleDetail as TitleDetailPayload } from '@/api'
+import { ArrowLeft, LoaderCircle, X } from 'lucide-react'
+import {
+  getTitleAnimeApiTitlesTitleIdAnimeGet as getAnime,
+  getTitleApiTitlesTitleIdGet as getTitle,
+} from '@/api'
+import type { AnimeDetail, TitleDetail as TitleDetailPayload } from '@/api'
 import AvailabilityLine from '@/components/detail/AvailabilityLine'
 import DetailActions from '@/components/detail/DetailActions'
 import DetailFacts from '@/components/detail/DetailFacts'
@@ -11,6 +14,10 @@ import PosterCard from '@/components/PosterCard'
 import { useTitleModal } from '@/context/TitleModalContext'
 import { useAvailabilityWatch, useTitleState } from '@/context/TitleStateContext'
 import { artUrl, formatRuntime, formatScore } from '@/lib/format'
+
+// How long an anime waits for AniDB's details. They usually take about a second,
+// but the first download of one can take half a minute.
+const ANIME_WAIT_MS = 5000
 
 /**
  * A title's details, over whatever page is underneath.
@@ -44,6 +51,7 @@ function Panel({ titleId }: { titleId: string }) {
   const [result, setResult] = useState<{
     key: string
     title?: TitleDetailPayload
+    anime?: AnimeDetail | null
     error?: string
   } | null>(null)
   const [trailerOpen, setTrailerOpen] = useState(false)
@@ -58,8 +66,21 @@ function Panel({ titleId }: { titleId: string }) {
     const key = titleId
 
     getTitle({ path: { title_id: titleId } })
-      .then(({ data, response }) => {
+      .then(async ({ data, response }) => {
         if (!active) return
+        if (data?.kind === 'anime') {
+          const details = getAnime({ path: { title_id: titleId } })
+            .then((answer) => answer.data ?? null)
+            // The page is complete without it.
+            .catch(() => null)
+          const show = (anime: AnimeDetail | null) => {
+            if (active) setResult({ key, title: data, anime })
+          }
+          const timer = setTimeout(() => show(null), ANIME_WAIT_MS)
+          show(await details)
+          clearTimeout(timer)
+          return
+        }
         setResult(
           data
             ? { key, title: data }
@@ -111,71 +132,76 @@ function Panel({ titleId }: { titleId: string }) {
         if (event.target === event.currentTarget) close()
       }}
     >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="detail-title"
-        className="relative mx-auto max-w-[940px] overflow-hidden rounded-xl bg-surface shadow-[0_30px_80px_rgba(0,0,0,0.8),0_0_0_1px_rgba(255,255,255,0.06)] max-nav:min-h-full max-nav:rounded-none"
-      >
-        <div className="absolute right-3.5 top-3.5 z-10 flex items-center gap-2">
-          {/* Only when this title was opened from another one, because that is
-              the only time there is anywhere to go back to. Close dismisses
-              the whole chain either way. */}
-          {canGoBack && (
+      {loading ? (
+        <div
+          role="status"
+          className="pointer-events-none fixed inset-0 grid place-items-center text-fg"
+        >
+          <LoaderCircle className="size-9 animate-spin" aria-hidden="true" />
+          <span className="sr-only">Loading…</span>
+        </div>
+      ) : (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="detail-title"
+          className="relative mx-auto max-w-[940px] overflow-hidden rounded-xl bg-surface shadow-[0_30px_80px_rgba(0,0,0,0.8),0_0_0_1px_rgba(255,255,255,0.06)] max-nav:min-h-full max-nav:rounded-none"
+        >
+          <div className="absolute right-3.5 top-3.5 z-10 flex items-center gap-2">
+            {/* Only when this title was opened from another one, because that is
+                the only time there is anywhere to go back to. Close dismisses
+                the whole chain either way. */}
+            {canGoBack && (
+              <button
+                type="button"
+                onClick={back}
+                aria-label="Back to the previous title"
+                title="Back"
+                className="grid size-10 place-items-center rounded-full bg-bg/80 text-fg transition-colors hover:bg-bg"
+              >
+                <ArrowLeft className="size-5" aria-hidden="true" />
+              </button>
+            )}
             <button
               type="button"
-              onClick={back}
-              aria-label="Back to the previous title"
-              title="Back"
+              onClick={close}
+              aria-label="Close"
+              title="Close"
               className="grid size-10 place-items-center rounded-full bg-bg/80 text-fg transition-colors hover:bg-bg"
             >
-              <ArrowLeft className="size-5" aria-hidden="true" />
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={close}
-            aria-label="Close"
-            title="Close"
-            className="grid size-10 place-items-center rounded-full bg-bg/80 text-fg transition-colors hover:bg-bg"
-          >
-            <X className="size-5" aria-hidden="true" />
-          </button>
-        </div>
-
-        {loading && (
-          <p className="px-9 py-24 text-center text-muted" id="detail-title">
-            Loading…
-          </p>
-        )}
-
-        {error && !loading && (
-          <div className="px-9 py-24 text-center">
-            <h2 id="detail-title" className="font-display text-2xl font-semibold">
-              {error}
-            </h2>
-            {/* A title that wouldn't load is worth stepping back from when
-                there is something to step back to, rather than losing the
-                title you were reading to get here. */}
-            <button
-              type="button"
-              onClick={canGoBack ? back : close}
-              className="mt-5 rounded-card bg-fg px-5 py-2.5 font-semibold text-bg"
-            >
-              {canGoBack ? 'Back' : 'Close'}
+              <X className="size-5" aria-hidden="true" />
             </button>
           </div>
-        )}
 
-        {title && !loading && !error && (
-          <Body
-            title={title}
-            isSeries={isSeries}
-            backdrop={backdrop}
-            onPlayTrailer={() => setTrailerOpen(true)}
-          />
-        )}
-      </div>
+          {error && (
+            <div className="px-9 py-24 text-center">
+              <h2 id="detail-title" className="font-display text-2xl font-semibold">
+                {error}
+              </h2>
+              {/* A title that wouldn't load is worth stepping back from when
+                  there is something to step back to, rather than losing the
+                  title you were reading to get here. */}
+              <button
+                type="button"
+                onClick={canGoBack ? back : close}
+                className="mt-5 rounded-card bg-fg px-5 py-2.5 font-semibold text-bg"
+              >
+                {canGoBack ? 'Back' : 'Close'}
+              </button>
+            </div>
+          )}
+
+          {title && !error && (
+            <Body
+              title={title}
+              anime={result?.anime ?? null}
+              isSeries={isSeries}
+              backdrop={backdrop}
+              onPlayTrailer={() => setTrailerOpen(true)}
+            />
+          )}
+        </div>
+      )}
 
       {trailerOpen && title?.trailer_key && (
         <TrailerEmbed
@@ -196,11 +222,13 @@ function Panel({ titleId }: { titleId: string }) {
  */
 function Body({
   title,
+  anime,
   isSeries,
   backdrop,
   onPlayTrailer,
 }: {
   title: TitleDetailPayload
+  anime: AnimeDetail | null
   isSeries: boolean
   backdrop: string | null
   onPlayTrailer: () => void
@@ -251,7 +279,7 @@ function Body({
             </p>
           )}
         </div>
-        <DetailFacts title={title} />
+        <DetailFacts title={title} anime={anime} />
       </div>
 
       {title.seasons.length > 0 && <EpisodeList title={title} />}

@@ -6,6 +6,7 @@ server.
 
 Endpoints:
     GET  /titles/{title_id}                  - Everything the detail page shows
+    GET  /titles/{title_id}/anime            - What AniDB adds for an anime
     GET  /titles/{title_id}/seasons/{number} - One season's episodes
     POST /titles/availability               - Current availability for a batch
 
@@ -23,6 +24,7 @@ from app.db.database import get_db
 from app.db.models import User
 from app.routes.auth import get_current_user
 from app.schemas.titles import (
+    AnimeDetail,
     AvailabilityBody,
     AvailabilityPage,
     SeasonDetail,
@@ -87,6 +89,24 @@ async def get_title(
         HTTPException: 404 if there is no such title.
     """
     return await service.get_detail(db, title_key(title_id), current_user.id)
+
+
+@router.get("/{title_id}/anime", response_model=AnimeDetail | None)
+async def get_title_anime(
+    title_id: TitleId,
+    current_user: User = Depends(get_current_user),
+    service: TitleService = Depends(get_title_service),
+):
+    """
+    Return what AniDB adds to an anime's detail page, or null if it has nothing.
+
+    Apart from the details themselves, because the first time anybody opens an
+    anime Shoko downloads its record, which can take several seconds.
+
+    Raises:
+        HTTPException: 404 if there is no such title.
+    """
+    return await service.get_anime(title_key(title_id))
 
 
 @router.get("/{title_id}/seasons/{season_number}", response_model=SeasonDetail)

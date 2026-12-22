@@ -44,6 +44,17 @@ export function formatMonthYear(timestamp: string | null | undefined): string | 
   return parsed.toLocaleDateString(undefined, { month: 'short', year: 'numeric' })
 }
 
+/** "Mar 2024" from "2024-03" or "2024-03-09", and "2024" when that is all there is. */
+export function formatPartialDate(date: string | null | undefined): string | null {
+  if (!date) return null
+  const [year, month] = date.split('-').map(Number)
+  if (!month) return String(year)
+  return new Date(year, month - 1).toLocaleDateString(undefined, {
+    month: 'short',
+    year: 'numeric',
+  })
+}
+
 /** "7.4" — scores are shown to one decimal place everywhere. */
 export function formatScore(rating: number | null | undefined): string | null {
   if (rating === null || rating === undefined || rating <= 0) return null

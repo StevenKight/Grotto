@@ -80,6 +80,7 @@ from app.db.database import Base, get_db  # noqa: E402
 from app.db.models import ROLE_ADMIN, User  # noqa: E402
 from app.main import app  # noqa: E402
 from app.services.library import (  # noqa: E402
+    anime_cache,
     episode_cache,
     lookup_cache,
     release_cache,
@@ -450,6 +451,7 @@ def clear_caches():
         lookup_cache,
         release_cache,
         search_cache,
+        anime_cache,
         open_files,
     )
     for cache in caches:

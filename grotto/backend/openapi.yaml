@@ -1348,6 +1348,42 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
+  /api/titles/{title_id}/anime:
+    get:
+      tags:
+      - titles
+      summary: Get Title Anime
+      description: "Return what AniDB adds to an anime's detail page, or null if it\
+        \ has nothing.\n\nApart from the details themselves, because the first time\
+        \ anybody opens an\nanime Shoko downloads its record, which can take several\
+        \ seconds.\n\nRaises:\n    HTTPException: 404 if there is no such title."
+      operationId: get_title_anime_api_titles__title_id__anime_get
+      security:
+      - OAuth2PasswordBearer: []
+      parameters:
+      - name: title_id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^(movie|tv)-[1-9][0-9]{0,8}$
+          title: Title Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                anyOf:
+                - $ref: '#/components/schemas/AnimeDetail'
+                - type: 'null'
+                title: Response Get Title Anime Api Titles  Title Id  Anime Get
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
   /api/titles/{title_id}/seasons/{season_number}:
     get:
       tags:
@@ -1388,6 +1424,57 @@ paths:
                 $ref: '#/components/schemas/HTTPValidationError'
 components:
   schemas:
+    AnimeDetail:
+      properties:
+        anidb_id:
+          type: integer
+          title: Anidb Id
+        other_titles:
+          items:
+            type: string
+          type: array
+          title: Other Titles
+          description: Its romanized and Japanese titles.
+        rating:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Rating
+          description: 0-10.
+        votes:
+          type: integer
+          title: Votes
+        aired_from:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Aired From
+          description: 'As much as is known: 2024, 2024-03 or 2024-03-09.'
+        aired_to:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Aired To
+        episode_count:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Episode Count
+        cast:
+          items:
+            $ref: '#/components/schemas/CastMember'
+          type: array
+          title: Cast
+          description: Voice cast, for anime in Shoko's collection.
+      type: object
+      required:
+      - anidb_id
+      - other_titles
+      - votes
+      - cast
+      title: AnimeDetail
+      description: What AniDB adds to an anime's detail page. A series is its first
+        season.
     AudioTrack:
       properties:
         index:
