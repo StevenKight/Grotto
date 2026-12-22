@@ -17,13 +17,17 @@ Security:
     All endpoints require a valid JWT bearer token.
 """
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from contextlib import nullcontext
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, HTTPException, Path, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.db.database import get_db
 from app.db.models import User
 from app.routes.auth import get_current_user
+from app.routes.turns import in_turn
 from app.schemas.titles import (
     AnimeDetail,
     AvailabilityBody,
@@ -96,6 +100,7 @@ async def get_title(
 @router.get("/{title_id}/anime", response_model=AnimeDetail | None)
 async def get_title_anime(
     title_id: TitleId,
+    request: Request,
     current_user: User = Depends(get_current_user),
     service: TitleService = Depends(get_title_service),
 ):
@@ -108,7 +113,8 @@ async def get_title_anime(
     Raises:
         HTTPException: 404 if there is no such title.
     """
-    return await service.get_anime(title_key(title_id))
+    async with in_turn(request, "anime", current_user.id):
+        return await service.get_anime(title_key(title_id))
 
 
 @router.get("/{title_id}/recommended", response_model=list[TitleCard])
@@ -130,19 +136,21 @@ async def get_recommended_titles(
     Raises:
         HTTPException: 404 if there is no such title.
     """
-    return await service.get_recommended(
-        db,
-        title_key(title_id),
-        current_user.id,
-        search=indexers,
-        abandoned=request.is_disconnected,
-    )
+    user_id = current_user.id
+    async with in_turn(request, "recommended", user_id) if indexers else nullcontext():
+        return await service.get_recommended(
+            db,
+            title_key(title_id),
+            user_id,
+            search=indexers,
+            abandoned=request.is_disconnected,
+        )
 
 
 @router.get("/{title_id}/seasons/{season_number}", response_model=SeasonDetail)
 async def get_title_season(
     title_id: TitleId,
-    season_number: int,
+    season_number: Annotated[int, Path(ge=0, le=9999)],
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
     service: TitleService = Depends(get_title_service),

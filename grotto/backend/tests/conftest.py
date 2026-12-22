@@ -90,6 +90,7 @@ from app.services.library import (  # noqa: E402
 )
 from app.services.probe import ProbeResult  # noqa: E402
 from app.services.rate_limit import ALL_LIMITERS  # noqa: E402
+from app.services.shoko import _downloads  # noqa: E402
 from app.services.stream import encoder_probe, open_files, tonemap_probe  # noqa: E402
 from app.services.tmdb import tmdb_cache  # noqa: E402
 
@@ -457,6 +458,7 @@ def clear_caches():
         anime_cache,
         tmdb_cache,
         open_files,
+        _downloads,
     )
     for cache in caches:
         cache.clear()

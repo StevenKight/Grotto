@@ -12,6 +12,7 @@ What these guard, beyond "it returns 200":
 - that the cache actually prevents a second read, and outlives an outage.
 """
 
+import asyncio
 from urllib.parse import urlparse
 
 import pytest
@@ -20,6 +21,7 @@ from sqlalchemy import event
 
 from app.config import get_settings
 from app.services.library import episode_cache, lookup_cache, snapshot_cache
+from app.services.titles import TitleService
 from tests.conftest import (
     PROWLARR_URL,
     SHOKO_URL,
@@ -58,6 +60,28 @@ class TestAccess:
     async def test_a_malformed_id_is_refused(self, client, user_headers, title_id):
         response = await client.get(f"/api/titles/{title_id}", headers=user_headers)
         assert response.status_code == 422
+
+
+@pytest.mark.parametrize("page,method", [("recommended", "get_recommended"), ("anime", "get_anime")])
+async def test_one_user_has_a_few_slow_reads_at_once(
+    client, user_headers, monkeypatch, page, method
+):
+    now = most = 0
+
+    async def slow(*_, **__):
+        nonlocal now, most
+        now += 1
+        most = max(most, now)
+        await asyncio.sleep(0.02)
+        now -= 1
+        return [] if page == "recommended" else None
+
+    monkeypatch.setattr(TitleService, method, slow)
+    answers = await asyncio.gather(
+        *(client.get(f"/api/titles/tv-{i}/{page}", headers=user_headers) for i in range(1, 9))
+    )
+    assert {r.status_code for r in answers} == {200}
+    assert most == 3
 
 
 # ---------------------------------------------------------------------------
@@ -140,6 +164,17 @@ class TestAnimeDetail:
         shoko.add("POST", f"{SHOKO_URL}/Series/AniDB/1/Refresh", json=False)
         assert await self.get(client, user_headers) is None
         assert await self.get(client, user_headers) is None
+        assert backend_calls(shoko, "/Refresh") == 1
+
+    async def test_only_so_many_are_downloaded_a_day(
+        self, client, user_headers, shoko, monkeypatch
+    ):
+        monkeypatch.setattr("app.services.shoko.MAX_DOWNLOADS_A_DAY", 1)
+        shoko.add("GET", f"{SHOKO_URL}/Series/AniDB/1", status=404)
+        shoko.add("POST", f"{SHOKO_URL}/Series/AniDB/1/Refresh", json=False)
+        for title_id in ("tv-9", "tv-10"):
+            assert await self.get(client, user_headers, title_id) is None
+        assert backend_calls(shoko, "/Series/AniDB/1") == 3
         assert backend_calls(shoko, "/Refresh") == 1
 
     async def test_other_kinds_have_none(self, client, user_headers, fake_radarr):
@@ -228,6 +263,18 @@ class TestTmdb:
         # Left alone for a while, and its key kept out of the log.
         assert backend_calls(tmdb, "/3/movie/603") == 1
         assert "secret-key" not in caplog.text
+
+    async def test_a_refusal_only_costs_its_own_page(
+        self, client, user_headers, fake_radarr, tmdb
+    ):
+        fake_radarr(library=[radarr_movie(1, 603, "The Matrix"), radarr_movie(2, 11, "Other")])
+        tmdb.add("GET", f"{TMDB_URL}/movie/603", status=414)
+        tmdb.add("GET", f"{TMDB_URL}/movie/11", json={"id": 11, "tagline": "Still here"})
+        await self.get(client, user_headers, "movie-603")
+        assert (await self.get(client, user_headers, "movie-11"))["tagline"] == "Still here"
+
+    async def test_a_season_number_has_a_limit(self, client, user_headers):
+        await self.get(client, user_headers, "tv-1399/seasons/10000", status=422)
 
     async def test_recommendations_must_be_on_the_server_or_an_indexer(
         self, client, user_headers, fake_radarr, fake_prowlarr, tmdb

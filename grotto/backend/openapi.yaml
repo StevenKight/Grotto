@@ -1449,6 +1449,8 @@ paths:
         required: true
         schema:
           type: integer
+          maximum: 9999
+          minimum: 0
           title: Season Number
       responses:
         '200':

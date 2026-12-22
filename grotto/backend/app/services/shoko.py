@@ -17,6 +17,8 @@ Example:
 from __future__ import annotations
 
 import re
+import time
+from collections import deque
 from typing import Any
 
 import requests
@@ -35,6 +37,11 @@ _SEASON_SUFFIX = re.compile(
 # How many anime of one name to read when looking for the right year.
 MAX_CANDIDATES = 3
 DOWNLOAD_TIMEOUT_SECONDS = 30
+# AniDB bans whoever asks for much, and Shoko needs it to recognize new files.
+# shortcut: counted since the last restart and for all users together, count per user if one uses them up
+MAX_DOWNLOADS_A_DAY = 100
+# When each download of the last day was, oldest first.
+_downloads: deque[float] = deque()
 
 
 class ShokoError(Exception):
@@ -46,6 +53,16 @@ def _rank(title: dict[str, Any]) -> int:
     if title["Language"] == "en" and title.get("Type") == "Official":
         return 0
     return 1 if title.get("Type") == "Main" else 2
+
+
+def _count_download() -> None:
+    """Raises ShokoError if AniDB has been asked for enough today."""
+    now = time.monotonic()
+    while _downloads and _downloads[0] < now - 86400:
+        _downloads.popleft()
+    if len(_downloads) >= MAX_DOWNLOADS_A_DAY:
+        raise ShokoError("AniDB has been asked for enough today")
+    _downloads.append(now)
 
 
 class ShokoClient:
@@ -93,6 +110,7 @@ class ShokoClient:
             path = f"/Series/AniDB/{candidate['ID']}"
             anime = self._call("GET", path)
             if anime is None:
+                _count_download()
                 # Without a series entry, or it would join the user's collection.
                 self._call(
                     "POST",

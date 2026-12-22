@@ -88,8 +88,10 @@ class TmdbClient:
             response.raise_for_status()
             data = response.json()
         except (requests.RequestException, ValueError) as e:
-            tmdb_cache.set("down", True, RETRY_SECONDS)
             status = getattr(getattr(e, "response", None), "status_code", None)
+            # Any other refusal is about this path alone.
+            if status is None or status == 429 or status >= 500:
+                tmdb_cache.set("down", True, RETRY_SECONDS)
             reason = status or type(e).__name__
             raise TmdbError(f"TMDB couldn't be asked for {path}: {reason}") from None
         tmdb_cache.set(path, data, TTL_SECONDS)
