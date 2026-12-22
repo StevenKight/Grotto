@@ -180,15 +180,16 @@ class RadarrClient:
             return None
         return self._to_search_result(data)
 
-    def get_library_movies(self) -> list[MovieResult]:
+    def get_library_movies(self, tmdb_id: int | None = None) -> list[MovieResult]:
         """Return all movies currently in the Radarr library, with their current download status."""
-        data = self._request("GET", "/movie")
+        # Left out of the query when it is None.
+        data = self._request("GET", "/movie", params={"tmdbId": tmdb_id})
         download_statuses = self._download_status_by_movie_id()
         return [self._to_movie_result(item, download_statuses.get(item.get("id", 0))) for item in data]
 
     def find_in_library_by_tmdb_id(self, tmdb_id: int) -> MovieResult | None:
         """Return the library entry for a given TMDB id, or None if not added yet."""
-        for movie in self.get_library_movies():
+        for movie in self.get_library_movies(tmdb_id):
             if movie.tmdb_id == tmdb_id:
                 return movie
         return None
@@ -311,9 +312,9 @@ class RadarrClient:
         Add a movie to the library by its TMDB id alone.
 
         What a request needs, as opposed to add_movie(): no search term and no
-        result to pick from. A movie already in the library is returned as it
-        stands rather than raising, because two people requesting the same film
-        is a normal thing to happen and the second one shouldn't see an error.
+        result to pick from. A movie already in the library is not an error,
+        because two people requesting the same film is a normal thing to
+        happen. One without a file is searched for again.
 
         Args:
             tmdb_id: The TMDB movie id to add.
@@ -328,6 +329,21 @@ class RadarrClient:
         """
         existing = self.find_in_library_by_tmdb_id(tmdb_id)
         if existing is not None:
+            if monitored and not existing.raw.get("hasFile"):
+                if not existing.monitored:
+                    self._request(
+                        "PUT",
+                        "/movie/editor",
+                        json={"movieIds": [existing.id], "monitored": True},
+                    )
+                # Searched for even if monitored: an earlier try may have got
+                # that far and no further.
+                if search_now:
+                    self._request(
+                        "POST",
+                        "/command",
+                        json={"name": "MoviesSearch", "movieIds": [existing.id]},
+                    )
             return existing
 
         match = self.lookup_by_tmdb_id(tmdb_id)

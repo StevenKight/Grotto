@@ -16,6 +16,7 @@ chip-matching function that could drift from the first.
 """
 
 from datetime import datetime
+from typing import Annotated
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -25,7 +26,7 @@ from app.db.models import (
     SCOPE_SEASON,
     SCOPE_TITLE,
 )
-from app.schemas.titles import TitleCard, TitleKind, TitleRef
+from app.schemas.titles import TitleCard, TitleId, TitleRef
 from app.services.availability import AvailabilityStatus
 
 
@@ -128,37 +129,22 @@ class RatingRequest(BaseModel):
 class RatingResponse(BaseModel):
     """The rating as it now stands, or null once cleared."""
 
-    tmdb_id: int
-    kind: TitleKind
+    title_id: TitleId
     value: int | None
 
 
 class ListItemResponse(BaseModel):
     """The saved title as it now stands, so the card can redraw from it."""
 
-    tmdb_id: int
-    kind: TitleKind
+    title_id: TitleId
     in_my_list: bool
     added_at: datetime | None = None
 
 
-class SaveSearchRequest(BaseModel):
-    """
-    A search worth remembering.
-
-    In the body rather than the query string, because it is what somebody
-    typed and search terms have no business in an access log.
-    """
-
-    query: str = Field(min_length=1, max_length=200)
-
-    @field_validator("query")
-    @classmethod
-    def _not_blank(cls, value: str) -> str:
-        term = value.strip()
-        if not term:
-            raise ValueError("query must not be blank")
-        return term
+# More than any season has, which is the most the app asks for at once. Kept
+# small because an open request is checked each time its title is opened.
+MAX_PARTS = 2_000
+PartNumber = Annotated[int, Field(ge=0, lt=1_000_000)]
 
 
 class RequestScope(BaseModel):
@@ -170,12 +156,13 @@ class RequestScope(BaseModel):
     the detail page's "Request missing" button.
     """
 
-    tmdb_id: int
-    kind: TitleKind
+    title_id: TitleId
     scope: str = Field(default=SCOPE_TITLE, description="title, season, or episodes.")
-    seasons: list[int] = Field(default_factory=list)
-    episodes: list[tuple[int, int]] = Field(
-        default_factory=list, description="(season, episode number) pairs."
+    seasons: list[PartNumber] = Field(default_factory=list, max_length=MAX_PARTS)
+    episodes: list[tuple[PartNumber, PartNumber]] = Field(
+        default_factory=list,
+        max_length=MAX_PARTS,
+        description="(season, episode number) pairs.",
     )
 
     @field_validator("scope")
@@ -197,8 +184,7 @@ class RequestResponse(BaseModel):
     """
 
     id: int
-    tmdb_id: int
-    kind: TitleKind
+    title_id: TitleId
     scope: str
     status: str
     availability: AvailabilityStatus

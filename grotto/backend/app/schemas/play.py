@@ -8,16 +8,20 @@ the player needs to draw itself and start playing, so opening the player is
 one round trip rather than six. That includes the signed URL, both track
 lists, where to resume from, the intro and credits marks, and what comes next.
 
-Image fields are TMDB *paths*, as everywhere else in the API. URLs are built
-by the client against the TMDB CDN.
+Image fields are stored as they came, as everywhere else in the API.
 """
 
 from datetime import date
+from typing import Annotated
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
 
-from app.schemas.titles import Availability, TitleKind
+from app.schemas.titles import Availability, TitleId, TitleKind
 from app.services.availability import EpisodeStatus
+from app.services.stream import FILE_ID_PATTERN
+
+# The file a play opened, as POST /play named it: "movie-603-7".
+FileIdText = Annotated[str, StringConstraints(pattern=FILE_ID_PATTERN)]
 
 
 class PlayRequest(BaseModel):
@@ -29,8 +33,7 @@ class PlayRequest(BaseModel):
     "original" means direct play where the browser can manage it.
     """
 
-    tmdb_id: int
-    kind: TitleKind
+    title_id: TitleId
     season: int | None = None
     episode: int | None = None
     quality: str = Field(
@@ -124,7 +127,7 @@ class NextEpisode(BaseModel):
 class PlayStart(BaseModel):
     """Everything the player needs to open."""
 
-    file_id: int
+    file_id: FileIdText
     mode: str = Field(description='"direct" or "hls".')
     url: str = Field(description="Signed stream URL - the file, or an HLS playlist.")
     expires_at: int = Field(
@@ -135,7 +138,7 @@ class PlayStart(BaseModel):
     )
     title: str
     kind: TitleKind
-    tmdb_id: int
+    title_id: TitleId
     year: int | None = None
     certification: str | None = None
     backdrop_path: str | None = None
@@ -168,7 +171,7 @@ class ProgressRequest(BaseModel):
     file id rather than the title, because a show's progress is per episode.
     """
 
-    file_id: int
+    file_id: FileIdText
     position_s: float = Field(ge=0)
     duration_s: float | None = Field(default=None, ge=0)
 
@@ -183,7 +186,7 @@ class ProgressResponse(BaseModel):
     """
 
     saved: bool
-    file_id: int
+    file_id: FileIdText
     position_s: float
     percent: int
     completed: bool

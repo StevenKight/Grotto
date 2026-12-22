@@ -206,7 +206,7 @@ services:
   # ----------------------------------------------------------------------------
   #  GROTTO DB — Postgres for the Grotto API
   #
-  #  Holds users, cached TMDB titles, availability, requests, lists, and
+  #  Holds users, their requests, lists and ratings, and
   #  watch progress. Internal only: nothing outside the compose network
   #  needs to reach it.
   # ----------------------------------------------------------------------------
@@ -233,7 +233,7 @@ services:
   # ----------------------------------------------------------------------------
   #  GROTTO API — FastAPI backend
   #
-  #  Talks to Sonarr and Radarr for availability, TMDB for metadata, and
+  #  Talks to Sonarr and Radarr for availability and
   #  reads the media files directly for streaming.
   #
   #  MEDIA_ROOT is mounted read-only at /media, the same path Sonarr and
@@ -265,7 +265,6 @@ services:
       - SECRET_KEY=${GROTTO_SECRET_KEY}
       - STREAM_SIGNING_KEY=${GROTTO_STREAM_SIGNING_KEY}
       - WEBHOOK_SECRET=${GROTTO_WEBHOOK_SECRET}
-      - TMDB_API_KEY=${TMDB_API_KEY}
       - SONARR_HOST=sonarr
       - SONARR_PORT=8989
       - SONARR_API_KEY=${SONARR_API_KEY}
@@ -275,6 +274,13 @@ services:
       - RADARR_PORT=7878
       - RADARR_API_KEY=${RADARR_API_KEY}
       - RADARR_ROOT_FOLDER=/media/movies
+      - PROWLARR_HOST=prowlarr
+      - PROWLARR_PORT=9696
+      - PROWLARR_API_KEY=${PROWLARR_API_KEY}
+      - SHOKO_HOST=shoko
+      - SHOKO_PORT=8111
+      - SHOKO_API_KEY=${SHOKO_API_KEY:-}
+      - TMDB_API_KEY=${TMDB_API_KEY:-}
       - MEDIA_ROOT=/media
       - HLS_CACHE_DIR=/hls
       - REQUEST_DAILY_LIMIT=${GROTTO_REQUEST_DAILY_LIMIT}

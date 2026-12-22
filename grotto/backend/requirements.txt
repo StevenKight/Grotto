@@ -52,7 +52,6 @@ python-multipart==0.0.22
 PyYAML==6.0.2
 requests==2.32.5
 responses==0.26.3
-respx==0.23.1
 rich==14.0.0
 rsa==4.9.1
 ruff==0.15.4

@@ -179,15 +179,16 @@ class SonarrClient:
                 return self._to_search_result(item)
         return None
 
-    def get_library_series(self) -> list[SeriesResult]:
+    def get_library_series(self, tvdb_id: int | None = None) -> list[SeriesResult]:
         """Return all series currently in the Sonarr library, with their current download status."""
-        data = self._request("GET", "/series")
+        # Left out of the query when it is None.
+        data = self._request("GET", "/series", params={"tvdbId": tvdb_id})
         download_statuses = self._download_status_by_series_id()
         return [self._to_series_result(item, download_statuses.get(item.get("id", 0))) for item in data]
 
     def find_in_library_by_tvdb_id(self, tvdb_id: int) -> SeriesResult | None:
         """Return the library entry for a given TVDB id, or None if not added yet."""
-        for series in self.get_library_series():
+        for series in self.get_library_series(tvdb_id):
             if series.tvdb_id == tvdb_id:
                 return series
         return None
@@ -241,7 +242,7 @@ class SonarrClient:
             series_id: The Sonarr series id.
             include_episode_file: Ask Sonarr to inline each episode's file
                 record, which carries the quality and the media info the
-                detail page shows as "1080p · English 5.1".
+                detail page shows as "1080p · English 5.1", and its still.
 
         Returns:
             Raw Sonarr episode records, in Sonarr's order.
@@ -249,6 +250,7 @@ class SonarrClient:
         params: dict[str, Any] = {"seriesId": series_id}
         if include_episode_file:
             params["includeEpisodeFile"] = "true"
+            params["includeImages"] = "true"
         return self._request("GET", "/episode", params=params) or []
 
     def get_series_by_id(self, series_id: int) -> SeriesResult:
@@ -352,9 +354,9 @@ class SonarrClient:
 
         What a request needs, as opposed to add_series(): no search term, no
         result to pick from, and no chance of adding the wrong show. A show
-        already in the library is returned as it stands rather than raising,
-        because two people requesting the same show is a normal thing to
-        happen and the second one shouldn't see an error.
+        already in the library is not an error, because two people requesting
+        the same show is a normal thing to happen. If all of it is wanted, the
+        episodes without a file are searched for again.
 
         Args:
             tvdb_id: TheTVDB id to add.
@@ -371,6 +373,8 @@ class SonarrClient:
         """
         existing = self.find_in_library_by_tvdb_id(tvdb_id)
         if existing is not None:
+            if monitored and search_now:
+                self._search_missing(existing)
             return existing
 
         match = self.lookup_by_tvdb_id(tvdb_id)
@@ -385,6 +389,27 @@ class SonarrClient:
             season_folder=season_folder,
             search_now=search_now,
             monitor=monitor,
+        )
+
+    def _search_missing(self, series: SeriesResult) -> None:
+        """
+        Search for what a show is missing, monitoring that first if Sonarr had
+        stopped looking for the show. Files already here are never replaced.
+        """
+        if not series.monitored:
+            self._request(
+                "POST",
+                "/seasonpass",
+                json={
+                    "series": [{"id": series.id, "monitored": True}],
+                    "monitoringOptions": {"monitor": "missing"},
+                },
+            )
+        # Sent even if monitored: an earlier try may have got no further.
+        self._request(
+            "POST",
+            "/command",
+            json={"name": "MissingEpisodeSearch", "seriesId": series.id},
         )
 
     # ------------------------------------------------------------------
@@ -410,6 +435,12 @@ class SonarrClient:
             "PUT",
             "/episode/monitor",
             json={"episodeIds": episode_ids, "monitored": monitored},
+        )
+
+    def monitor_series(self, series_id: int) -> None:
+        """Monitor a show itself, leaving its episodes as they are."""
+        self._request(
+            "PUT", "/series/editor", json={"seriesIds": [series_id], "monitored": True}
         )
 
     def search_episodes(self, episode_ids: list[int]) -> None:

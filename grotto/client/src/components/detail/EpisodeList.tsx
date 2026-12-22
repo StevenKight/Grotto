@@ -1,27 +1,27 @@
 import { useEffect, useState } from 'react'
 import { Bell, Download, Play } from 'lucide-react'
 import {
-  getTitleSeasonApiTitlesTmdbIdSeasonsSeasonNumberGet as getSeason,
+  getTitleSeasonApiTitlesTitleIdSeasonsSeasonNumberGet as getSeason,
 } from '@/api'
 import type { EpisodeDetail, SeasonDetail, TitleDetail } from '@/api'
 import { usePlayer } from '@/context/PlayerContext'
 import { useToast } from '@/context/ToastContext'
 import { useTitleState } from '@/context/TitleStateContext'
-import { formatAirDate, tmdbImage } from '@/lib/tmdb'
+import { artUrl, formatAirDate } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 /**
  * The season picker and its episode rows.
  *
  * Each season is fetched on demand rather than up front: a long-running show
- * is twenty TMDB season calls, and nobody opens twenty of them.
+ * is twenty season calls, and nobody opens twenty of them.
  */
 export default function EpisodeList({ title }: { title: TitleDetail }) {
-  const { tmdb_id: tmdbId, kind, seasons } = title
+  const { title_id: titleId, seasons } = title
   const [selected, setSelected] = useState(seasons[0]?.season_number ?? 1)
   // Keyed by the request it answers, so switching seasons can't leave the
   // previous one's episodes on screen and nothing resets state on the way in.
-  const requestKey = `${tmdbId}:${kind}:${selected}`
+  const requestKey = `${titleId}:${selected}`
   const [result, setResult] = useState<{ key: string; season?: SeasonDetail } | null>(null)
 
   const answered = result?.key === requestKey
@@ -31,9 +31,9 @@ export default function EpisodeList({ title }: { title: TitleDetail }) {
 
   useEffect(() => {
     let active = true
-    const key = `${tmdbId}:${kind}:${selected}`
+    const key = `${titleId}:${selected}`
 
-    getSeason({ path: { tmdb_id: tmdbId, season_number: selected }, query: { kind } })
+    getSeason({ path: { title_id: titleId, season_number: selected } })
       .then(({ data, error }) => {
         if (!active) return
         setResult({ key, season: error || !data ? undefined : data })
@@ -47,7 +47,7 @@ export default function EpisodeList({ title }: { title: TitleDetail }) {
     return () => {
       active = false
     }
-  }, [tmdbId, kind, selected])
+  }, [titleId, selected])
 
   return (
     <section aria-labelledby="episodes-heading" className="px-9 pb-7 pt-1.5 max-nav:px-4">
@@ -157,7 +157,7 @@ function EpisodeRow({
   title: TitleDetail
 }) {
   const { play } = usePlayer()
-  const still = tmdbImage(episode.still_path, 'w300')
+  const still = artUrl(episode.still_path)
   const playable = episode.status === 'ready'
   const dimmed = episode.status === 'missing' || episode.status === 'upcoming'
   const partway = !episode.watched && (episode.watch_percent ?? 0) > 0
@@ -194,8 +194,7 @@ function EpisodeRow({
             type="button"
             onClick={() =>
               play({
-                tmdbId: title.tmdb_id,
-                kind: title.kind,
+                titleId: title.title_id,
                 season: episode.season,
                 episode: episode.number,
                 title: title.title,

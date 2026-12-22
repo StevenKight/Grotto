@@ -2,39 +2,45 @@
 test_browse.py
 
 The browse surfaces end to end: Home, the Featured views, and the Browse all
-grid, with Sonarr, Radarr, and TMDB all faked.
+grid, with Sonarr and Radarr faked.
 
 What these guard, beyond "it returns 200":
 
-- **Row composition.** Each surface returns the rows the design shows, in
-  order, built from the right source - and the rows that later slices fill
-  come back empty rather than missing, because the client's hide-empty-rows
-  behaviour depends on that.
+- **Row composition.** Each surface returns its rows in order, and rows with
+  nothing in them come back empty rather than missing, because the client's
+  hide-empty-rows behaviour depends on that.
 - **The filters.** Each availability chip, the genre filter, all four sorts,
   and anime's dub filter.
-- **The library/TMDB join.** A title the server has is never also offered as
-  one to request, availability always comes from Sonarr/Radarr, and metadata
-  always comes from TMDB.
-- **The bounds.** Hydration is capped per request, and `has_more` tells the
-  truth at the edges, since it is the only thing Load more can read.
+- **The bounds.** `has_more` tells the truth at the edges, since it is the
+  only thing Load more can read.
 """
+
+import asyncio
+import time
 
 import pytest
 
-from app.schemas.browse import BrowseAvailability
 from app.schemas.titles import TitleKind
 from app.services.browse import BrowseService
+from app.services.library import (
+    LOOKUPS_AT_ONCE,
+    LibraryEntry,
+    ServerLibrary,
+    _reading,
+    episode_cache,
+    release_cache,
+    title_from_series,
+)
+from app.services.popular import _searches, refresh_popular
+from app.services.prowlarr import CATEGORY_TV, ProwlarrClient, ProwlarrError
+from app.services.sonarr import SonarrClient, SonarrError
 from tests.conftest import (
-    MOVIE_GENRES,
-    TV_GENRES,
+    PROWLARR_URL,
+    SONARR_URL,
     radarr_movie,
+    release,
     sonarr_episode,
     sonarr_series,
-    tmdb_anime_entry,
-    tmdb_list_entry,
-    tmdb_movie,
-    tmdb_page,
-    tmdb_show,
 )
 
 # ---------------------------------------------------------------------------
@@ -43,142 +49,52 @@ from tests.conftest import (
 
 RADARR = [
     radarr_movie(1, 603, "The Matrix", year=1999, added="2026-02-01T00:00:00Z"),
-    radarr_movie(2, 604, "The Matrix Reloaded", year=2003, added="2026-01-01T00:00:00Z"),
+    radarr_movie(2, 604, "The Matrix Reloaded", year=2003, rating=6.9,
+        added="2026-01-01T00:00:00Z",
+   ),
     radarr_movie(3, 605, "Unsearched", has_file=False, added="2026-03-01T00:00:00Z"),
 ]
 
 SONARR = [
-    sonarr_series(11, 81189, "Breaking Bad", tmdb_id=1396, added="2026-02-02T00:00:00Z"),
+    sonarr_series(11, 81189, "Breaking Bad", added="2026-02-02T00:00:00Z"),
     sonarr_series(
-        12, 81190, "Half Here", tmdb_id=1397, have=4, total=10, added="2026-01-02T00:00:00Z"
+        12, 81190, "Half Here", have=4, total=10, rating=7.1, added="2026-01-02T00:00:00Z"
     ),
     sonarr_series(
-        13, 81191, "Cowboy Bebop", tmdb_id=1398, series_type="anime",
+        13, 81191, "Cowboy Bebop", series_type="anime",
+        genres=("Animation",), rating=8.7,
         added="2026-03-02T00:00:00Z",
     ),
 ]
 
-# TMDB's answer for each of the above. The summary call and the detail call
-# share a path, so one registration serves both.
-TMDB_TITLES = {
-    "/movie/603": tmdb_movie(id=603, title="The Matrix", release_date="1999-03-30"),
-    "/movie/604": tmdb_movie(
-        id=604, title="The Matrix Reloaded", release_date="2003-05-15", vote_average=6.9
-    ),
-    "/movie/605": tmdb_movie(
-        id=605, title="Unsearched", release_date="2021-01-01", vote_average=5.0
-    ),
-    "/tv/1396": tmdb_show(id=1396, name="Breaking Bad"),
-    "/tv/1397": tmdb_show(id=1397, name="Half Here", vote_average=7.1),
-    "/tv/1398": tmdb_show(
-        id=1398,
-        name="Cowboy Bebop",
-        original_language="ja",
-        genres=[{"id": 16, "name": "Animation"}],
-        vote_average=8.7,
-    ),
-    # The titles the server doesn't have. A hero slide shows a certification
-    # and a runtime, which a list entry doesn't carry, so the one slide built
-    # from a TMDB list costs a summary call.
-    "/movie/900": tmdb_movie(
-        id=900, title="Wanted One", release_date="2025-01-01", vote_average=8.1
-    ),
-    "/movie/901": tmdb_movie(
-        id=901, title="Wanted Two", release_date="2023-01-01", vote_average=7.0
-    ),
-    "/tv/910": tmdb_show(id=910, name="Wanted Show", vote_average=7.7),
-    "/tv/920": tmdb_show(
-        id=920,
-        name="Wanted Anime",
-        original_language="ja",
-        genres=[{"id": 16, "name": "Animation"}],
-        vote_average=8.4,
-    ),
-}
-
-# What TMDB offers that the server hasn't got.
-DISCOVER_MOVIES = [
-    tmdb_list_entry(900, "Wanted One", rating=8.1, year="2025-01-01"),
-    tmdb_list_entry(901, "Wanted Two", rating=7.0, year="2023-01-01", genre_ids=[28]),
-]
-DISCOVER_SHOWS = [tmdb_list_entry(910, "Wanted Show", tv=True, rating=7.7)]
-DISCOVER_ANIME = [tmdb_anime_entry(920, "Wanted Anime", rating=8.4)]
-
-TRENDING_ALL = [
-    tmdb_list_entry(900, "Wanted One", rating=8.1),
-    tmdb_list_entry(603, "The Matrix", year="1999-03-30"),
-    {"id": 999, "media_type": "person", "name": "Someone"},
-]
-
 
 @pytest.fixture
-def server(fake_sonarr, fake_radarr, fake_tmdb):
-    """
-    A whole working stack: both libraries, TMDB's titles, and its lists.
-
-    Registered broadly so a test only has to override what it is about. Every
-    mock is strict, so anything this doesn't cover fails the test rather than
-    reaching the network.
-    """
+async def server(fake_sonarr, fake_radarr):
     fake_radarr(library=RADARR)
     fake_sonarr(library=SONARR)
 
-    for path, payload in TMDB_TITLES.items():
-        fake_tmdb.get(path=path).respond(json=payload)
-
-    fake_tmdb.get(path="/genre/movie/list").respond(json=MOVIE_GENRES)
-    fake_tmdb.get(path="/genre/tv/list").respond(json=TV_GENRES)
-    fake_tmdb.get(path="/trending/all/week").respond(json={"results": TRENDING_ALL})
-    fake_tmdb.get(path="/trending/movie/week").respond(
-        json={"results": DISCOVER_MOVIES}
-    )
-    fake_tmdb.get(path="/trending/tv/week").respond(
-        json={"results": DISCOVER_SHOWS + DISCOVER_ANIME}
-    )
-    fake_tmdb.get(path="/discover/movie").respond(json=tmdb_page(DISCOVER_MOVIES))
-    fake_tmdb.get(path="/discover/tv").respond(
-        json=tmdb_page(DISCOVER_SHOWS + DISCOVER_ANIME)
-    )
-    return fake_tmdb
-
 
 @pytest.fixture
-def anime_server(fake_sonarr, fake_radarr, fake_tmdb):
+async def anime_server(fake_sonarr, fake_radarr):
     """
     A server holding two anime films, one dubbed and one not.
 
-    Films rather than series on purpose: Radarr reports a movie's audio
-    languages in the library record itself, which is the only place a browse
-    page can learn them without a call per title.
+    Films: Radarr reports a movie's audio languages in the library record.
     """
+    # Radarr has no anime flag: Japanese animation is what counts.
+    anime = {"language": "Japanese", "genres": ("Animation",)}
     fake_radarr(
         library=[
             radarr_movie(
                 21, 700, "Dubbed Film", added="2026-02-01T00:00:00Z",
-                audio="Japanese / English",
+                audio="Japanese / English", **anime,
             ),
             radarr_movie(
-                22, 701, "Subbed Film", added="2026-01-01T00:00:00Z", audio="Japanese"
+                22, 701, "Subbed Film", added="2026-01-01T00:00:00Z", audio="Japanese", **anime
             ),
         ]
     )
     fake_sonarr(library=[])
-
-    anime_movie = {
-        "original_language": "ja",
-        "genres": [{"id": 16, "name": "Animation"}],
-    }
-    fake_tmdb.get(path="/movie/700").respond(
-        json=tmdb_movie(id=700, title="Dubbed Film", **anime_movie)
-    )
-    fake_tmdb.get(path="/movie/701").respond(
-        json=tmdb_movie(id=701, title="Subbed Film", **anime_movie)
-    )
-    fake_tmdb.get(path="/genre/movie/list").respond(json=MOVIE_GENRES)
-    fake_tmdb.get(path="/genre/tv/list").respond(json=TV_GENRES)
-    fake_tmdb.get(path="/discover/tv").respond(json=tmdb_page([]))
-    fake_tmdb.get(path="/trending/tv/week").respond(json={"results": []})
-    return fake_tmdb
 
 
 def row(payload: dict, row_id: str) -> dict:
@@ -226,21 +142,20 @@ class TestHome:
         assert [r["id"] for r in response.json()["rows"]] == [
             "continue",
             "requests",
-            "trending",
-            "loved",
+            "popular-movie",
+            "popular-show",
+            "popular-anime",
             "new",
         ]
 
-    async def test_rows_for_later_slices_are_empty_not_absent(
+    async def test_rows_with_nothing_in_them_are_empty_not_absent(
         self, client, user_headers, server
     ):
         """
-        The client hides empty rows, so an empty row is how "not yet" is
-        expressed. Dropping them instead would make the playback and ratings
-        slices reshape this payload rather than fill it.
+        The client hides empty rows, so the payload keeps one shape.
         """
         payload = (await client.get("/api/home", headers=user_headers)).json()
-        for row_id in ("continue", "requests", "loved"):
+        for row_id in ("continue", "requests"):
             assert row(payload, row_id)["items"] == []
 
     async def test_new_on_grotto_is_the_server_newest_first(
@@ -259,17 +174,6 @@ class TestHome:
             "The Matrix Reloaded",
         ]
 
-    async def test_trending_comes_from_tmdb_with_this_server_availability(
-        self, client, user_headers, server
-    ):
-        payload = (await client.get("/api/home", headers=user_headers)).json()
-        trending = row(payload, "trending")
-
-        # People are in TMDB's trending list and are not titles.
-        assert titles_in(trending) == ["Wanted One", "The Matrix"]
-        statuses = {i["title"]: i["availability"]["status"] for i in trending["items"]}
-        assert statuses == {"Wanted One": "missing", "The Matrix": "ready"}
-
     async def test_hero_leads_with_what_just_landed(self, client, user_headers, server):
         payload = (await client.get("/api/home", headers=user_headers)).json()
         hero = payload["hero"]
@@ -277,14 +181,11 @@ class TestHome:
         assert [s["kicker"] for s in hero] == [
             "Just added",
             "Top rated on your server",
-            "Trending · not on your server",
         ]
         assert hero[0]["title"] == "Cowboy Bebop"
         assert hero[0]["kicker_icon"] == "check"
         # The best thing on the server, and never the slide above it again.
         assert hero[1]["title"] == "Breaking Bad"
-        assert hero[2]["title"] == "Wanted One"
-        assert hero[2]["availability"]["status"] == "missing"
 
     async def test_hero_slides_carry_what_only_the_hero_shows(
         self, client, user_headers, server
@@ -293,7 +194,6 @@ class TestHome:
         slide = payload["hero"][1]
         assert slide["overview"]
         assert slide["certification"] == "TV-MA"
-        assert slide["season_count"] == 2
 
 
 # ---------------------------------------------------------------------------
@@ -313,10 +213,7 @@ class TestFeatured:
         assert ids[0] == "movie-continue"
         assert row(payload, "movie-continue")["items"] == []
         assert row(payload, "movie-continue")["still"] is True
-        assert ids[1] == "movie-new"
-        assert ids[2] == "movie-coming"
-        assert ids[3] == "movie-trending"
-        assert ids[-1] == "movie-popular-missing"
+        assert ids[1:4] == ["movie-popular", "movie-new", "movie-coming"]
         assert row(payload, "movie-new")["title"] == "New on Grotto"
 
     async def test_shows_say_new_episodes(self, client, user_headers, server):
@@ -324,20 +221,6 @@ class TestFeatured:
             await client.get("/api/browse/show/featured", headers=user_headers)
         ).json()
         assert row(payload, "show-new")["title"] == "New episodes on Grotto"
-
-    async def test_anime_gets_airing_this_season_from_tmdb(
-        self, client, user_headers, server
-    ):
-        """
-        Anime runs in seasons, so the row is what is airing now whether or not
-        the server has it - which is the row you pick a new series from.
-        """
-        payload = (
-            await client.get("/api/browse/anime/featured", headers=user_headers)
-        ).json()
-        airing = row(payload, "anime-season")
-        assert airing["title"] == "Airing this season"
-        assert titles_in(airing) == ["Wanted Anime"]
 
     async def test_coming_soon_holds_what_the_server_is_chasing(
         self, client, user_headers, server
@@ -364,17 +247,6 @@ class TestFeatured:
         assert genre_rows[0]["link_label"] == "See all action"
         assert "The Matrix" in titles_in(genre_rows[0])
 
-    async def test_popular_missing_never_offers_what_you_have(
-        self, client, user_headers, server
-    ):
-        payload = (
-            await client.get("/api/browse/movie/featured", headers=user_headers)
-        ).json()
-        missing = row(payload, "movie-popular-missing")
-        assert titles_in(missing) == ["Wanted One", "Wanted Two"]
-        assert all(i["availability"]["status"] == "missing" for i in missing["items"])
-        assert missing["availability"] == "not"
-
     async def test_anime_is_kept_off_the_shows_page(self, client, user_headers, server):
         """
         Sonarr's series type is the override: Cowboy Bebop is filed as anime
@@ -398,7 +270,7 @@ class TestFeatured:
 
 
 class TestBrowseFilters:
-    async def test_defaults_to_your_library_newest_first_then_tmdb(
+    async def test_defaults_to_your_library_newest_first(
         self, client, user_headers, server
     ):
         payload = (await client.get("/api/browse/movie", headers=user_headers)).json()
@@ -406,8 +278,6 @@ class TestBrowseFilters:
             "Unsearched",
             "The Matrix",
             "The Matrix Reloaded",
-            "Wanted One",
-            "Wanted Two",
         ]
 
     async def test_on_your_server_chip(self, client, user_headers, server):
@@ -427,14 +297,6 @@ class TestBrowseFilters:
             )
         ).json()
         assert titles_in(payload) == ["Unsearched"]
-
-    async def test_not_on_server_chip_reaches_tmdb(self, client, user_headers, server):
-        payload = (
-            await client.get(
-                "/api/browse/movie", params={"availability": "not"}, headers=user_headers
-            )
-        ).json()
-        assert titles_in(payload) == ["Wanted One", "Wanted Two"]
 
     async def test_genre_filter(self, client, user_headers, server):
         payload = (
@@ -486,13 +348,9 @@ class TestBrowseFilters:
         ).json()
         assert titles_in(payload) == ["The Matrix Reloaded", "The Matrix"]
 
-    async def test_genres_are_offered_for_the_filter(self, client, user_headers, server):
-        payload = (await client.get("/api/browse/movie", headers=user_headers)).json()
-        assert payload["genres"] == ["Action", "Drama"]
-
     async def test_anime_page_only_has_anime(self, client, user_headers, server):
         payload = (await client.get("/api/browse/anime", headers=user_headers)).json()
-        assert titles_in(payload) == ["Cowboy Bebop", "Wanted Anime"]
+        assert titles_in(payload) == ["Cowboy Bebop"]
 
     async def test_dub_filter_reads_the_file_on_the_server(
         self, client, user_headers, anime_server
@@ -519,22 +377,93 @@ class TestBrowseFilters:
         ).json()
         assert titles_in(dubbed) == ["Dubbed Film"]
 
-    async def test_dub_filter_never_reaches_titles_you_do_not_have(
-        self, client, user_headers, anime_server
+    async def test_dub_filter_reads_a_series_from_its_episodes(
+        self, client, user_headers, fake_sonarr, fake_radarr
     ):
-        """
-        Whether a title is dubbed is a fact about a file on disk, so a title
-        the server hasn't got can't satisfy the filter. Topping the page up
-        from TMDB would answer "dubbed only" with titles Grotto knows nothing
-        about the audio of.
-        """
+        fake_radarr(library=[])
+        fake_sonarr(
+            library=[SONARR[2]], episodes=[sonarr_episode(1, with_file_info=True)]
+        )
         payload = (
             await client.get(
                 "/api/browse/anime", params={"audio": "dub"}, headers=user_headers
             )
         ).json()
-        assert titles_in(payload) == ["Dubbed Film"]
-        assert payload["has_more"] is False
+        assert titles_in(payload) == ["Cowboy Bebop"]
+
+    async def test_dub_filter_reads_a_few_shows_at_a_time(
+        self, client, user_headers, fake_sonarr, fake_radarr, monkeypatch
+    ):
+        """Each read takes a thread, and playback needs some too."""
+        fake_radarr(library=[])
+        fake_sonarr(library=[sonarr_series(n, n, f"Show {n}") for n in range(1, 31)])
+        reading, most = 0, 0
+
+        def get_episodes(*_, **__):
+            nonlocal reading, most
+            reading += 1
+            most = max(most, reading)
+            time.sleep(0.02)
+            reading -= 1
+            return []
+
+        monkeypatch.setattr(SonarrClient, "get_episodes", get_episodes)
+        response = await client.get("/api/browse/show?audio=dub", headers=user_headers)
+        assert response.status_code == 200, response.text
+        assert 1 < most <= LOOKUPS_AT_ONCE
+
+    async def test_episodes_read_while_waiting_are_not_read_again(self, monkeypatch):
+        monkeypatch.setattr(
+            SonarrClient, "get_episodes", lambda *_, **__: pytest.fail("read again")
+        )
+        series = SonarrClient(api_key="x")._to_series_result(SONARR[2], None)
+        entry = LibraryEntry(title_from_series(series), None, None, series)
+        slots = _reading._value
+        for _ in range(slots):
+            await _reading.acquire()
+        waiting = asyncio.create_task(ServerLibrary().with_episodes(entry))
+        await asyncio.sleep(0)
+        episode_cache.set(entry.title.key, "already read", 60)
+        for _ in range(slots):
+            _reading.release()
+        assert await waiting == "already read"
+
+    async def test_two_pages_at_once_read_episodes_once(self, monkeypatch):
+        reads = []
+
+        def read(_, series):
+            reads.append(series.id)
+            time.sleep(0.02)
+            return "read"
+
+        monkeypatch.setattr(ServerLibrary, "_read_episodes", read)
+        series = SonarrClient(api_key="x")._to_series_result(SONARR[2], None)
+        entry = LibraryEntry(title_from_series(series), None, None, series)
+        pages = [ServerLibrary().with_episodes(entry) for _ in range(2)]
+        assert await asyncio.gather(*pages) == ["read", "read"]
+        assert len(reads) == 1
+
+    async def test_a_failed_read_answers_everyone_waiting(self, monkeypatch):
+        reads = []
+
+        def read(_, series):
+            reads.append(series.id)
+            time.sleep(0.02)
+            raise SonarrError("no answer")
+
+        monkeypatch.setattr(ServerLibrary, "_read_episodes", read)
+        series = SonarrClient(api_key="x")._to_series_result(SONARR[2], None)
+        entry = LibraryEntry(title_from_series(series), None, None, series)
+        entry.snapshot = "the record alone"
+        pages = [ServerLibrary().with_episodes(entry) for _ in range(4)]
+        assert await asyncio.gather(*pages) == ["the record alone"] * 4
+        assert len(reads) == 1
+
+    async def test_the_genre_menu_offers_what_this_kind_has(
+        self, client, user_headers, server
+    ):
+        payload = (await client.get("/api/browse/movie", headers=user_headers)).json()
+        assert payload["genres"] == ["Action", "Science Fiction"]
 
 
 class TestBrowsePaging:
@@ -561,28 +490,10 @@ class TestBrowsePaging:
 
         first = await service.browse(db, TitleKind.MOVIE, page=1)
         second = await service.browse(db, TitleKind.MOVIE, page=2)
-        third = await service.browse(db, TitleKind.MOVIE, page=3)
-
         assert [i.title for i in first.items] == ["Unsearched", "The Matrix"]
         assert first.has_more is True
-        assert [i.title for i in second.items] == ["The Matrix Reloaded", "Wanted One"]
-        assert second.has_more is True
-        assert [i.title for i in third.items] == ["Wanted Two"]
-        assert third.has_more is False
-
-    async def test_hydration_is_capped_per_request(self, client, user_headers, server, db):
-        """
-        A library title costs one TMDB call the first time Grotto sees it, so
-        a cold cache against a big library has to be bounded. The page comes
-        back short and says there is more, rather than fetching everything.
-        """
-        service = BrowseService()
-        service.hydrate_limit = 1
-
-        page = await service.browse(db, TitleKind.MOVIE, availability=BrowseAvailability.ON_SERVER)
-
-        assert len(page.items) == 1
-        assert page.has_more is True
+        assert [i.title for i in second.items] == ["The Matrix Reloaded"]
+        assert second.has_more is False
 
     async def test_a_page_past_the_end_is_empty_rather_than_an_error(
         self, client, user_headers, server
@@ -594,80 +505,6 @@ class TestBrowsePaging:
         ).json()
         assert payload["items"] == []
         assert payload["has_more"] is False
-
-
-class TestDiscoverQuality:
-    async def test_discover_asks_tmdb_for_a_vote_quorum(
-        self, client, user_headers, server
-    ):
-        """
-        TMDB's catalogue goes all the way down, and without a floor a discover
-        call surfaces it - "A to Z" opens on titles named after a single
-        punctuation mark. "Highest rated" needs a bigger quorum still, since
-        it ranks by the number those votes produce.
-        """
-        await client.get(
-            "/api/browse/movie", params={"sort": "az"}, headers=user_headers
-        )
-        assert "vote_count.gte=50" in self._last_discover(server)
-
-        await client.get(
-            "/api/browse/movie", params={"sort": "rating"}, headers=user_headers
-        )
-        assert "vote_count.gte=200" in self._last_discover(server)
-
-    @staticmethod
-    def _last_discover(mock) -> str:
-        urls = [
-            str(call.request.url)
-            for call in mock.calls
-            if "/discover/" in str(call.request.url)
-        ]
-        assert urls, "expected a discover call"
-        return urls[-1]
-
-
-class TestLanguageCache:
-    async def test_a_browse_refresh_does_not_erase_known_languages(
-        self, client, user_headers, fake_sonarr, fake_radarr, fake_tmdb, db
-    ):
-        """
-        Sonarr reports languages per episode, so a library read - which is per
-        series - never carries them; only opening a title learns them. A
-        browse page must not write its empty answer over that, because
-        nothing would put it back until someone opened the title again.
-        """
-        from sqlalchemy import select
-
-        from app.db.models import Title, TitleAvailability
-
-        fake_radarr(library=[])
-        fake_sonarr(
-            library=SONARR,
-            episodes=[
-                sonarr_episode(1, episode_id=5001, with_file_info=True),
-            ],
-        )
-        for path in ("/tv/1396", "/tv/1397", "/tv/1398"):
-            fake_tmdb.get(path=path).respond(json=TMDB_TITLES[path])
-        fake_tmdb.get(path="/genre/tv/list").respond(json=TV_GENRES)
-        fake_tmdb.get(path="/discover/tv").respond(json=tmdb_page([]))
-
-        # Opening the title is what learns the languages.
-        detail = await client.get(
-            "/api/titles/1396", params={"kind": "show"}, headers=user_headers
-        )
-        assert detail.json()["audio_languages"] == ["English"]
-
-        await client.get("/api/browse/show", headers=user_headers)
-
-        title = await db.scalar(
-            select(Title).where(Title.tmdb_id == 1396, Title.tmdb_namespace == "tv")
-        )
-        row = await db.scalar(
-            select(TitleAvailability).where(TitleAvailability.title_id == title.id)
-        )
-        assert row.audio_languages == ["English"]
 
 
 class TestExternalCalls:
@@ -685,37 +522,145 @@ class TestExternalCalls:
 
         assert len(mock_requests.calls) == after_first
 
-    async def test_tmdb_being_down_does_not_take_the_page_down(
-        self, client, user_headers, fake_sonarr, fake_radarr, fake_tmdb
-    ):
-        """
-        A library title TMDB can't answer for is one card missing, not a
-        failed page: the server still knows what it has.
-        """
-        fake_radarr(library=RADARR)
-        fake_sonarr(library=SONARR)
-        fake_tmdb.get(path="/genre/movie/list").respond(json=MOVIE_GENRES)
-        fake_tmdb.get(path="/genre/tv/list").respond(json=TV_GENRES)
-        fake_tmdb.get(path="/discover/movie").respond(json=tmdb_page([]))
-        fake_tmdb.route(host="api.themoviedb.org").respond(500)
 
-        response = await client.get(
-            "/api/browse/movie", params={"availability": "on"}, headers=user_headers
+# ---------------------------------------------------------------------------
+# Popular on the indexers
+# ---------------------------------------------------------------------------
+
+
+def _art(tmdb_id: int, title: str, **fields) -> dict:
+    """A Radarr lookup result with a backdrop."""
+    images = [{"coverType": "fanart", "remoteUrl": "https://img.test/fanart.jpg"}]
+    return {"tmdbId": tmdb_id, "title": title, "year": 2026, "images": images, **fields}
+
+
+class TestPopular:
+    @pytest.fixture
+    async def indexers(self, fake_sonarr, fake_radarr, fake_prowlarr):
+        """The Matrix on the server, and five titles on an indexer."""
+        fake_radarr(
+            library=[radarr_movie(1, 603, "The Matrix", year=1999)],
+            search=[
+                _art(1, "Quiet Film", genres=["Drama"]),
+                _art(2, "Loud Film", genres=["Horror"]),
+                _art(
+                    3, "Anime Film", genres=["Animation"],
+                    originalLanguage={"name": "Japanese"},
+                ),
+            ],
         )
-        assert response.status_code == 200
-        assert response.json()["items"] == []
+        fake_sonarr(library=[], search=[{"tvdbId": 9, "title": "Some Show"}])
+        return fake_prowlarr(
+            [
+                release("Quiet.Film.2026.1080p", seeders=5),
+                release("Loud.Film.2026.1080p", seeders=500),
+                release("The.Matrix.1999.1080p", seeders=50),
+                release("Anime.Film.2026.1080p", seeders=40),
+                release("Some.Show.S01E01.1080p", category=5000),
+            ]
+        )
 
-    async def test_a_surface_that_needs_tmdb_reports_a_bad_gateway(
-        self, client, user_headers, fake_sonarr, fake_radarr, fake_tmdb
+    async def get(self, client, headers, path: str, **params) -> dict:
+        response = await client.get(f"/api/{path}", params=params, headers=headers)
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    async def test_home_has_a_row_for_each_kind(self, client, user_headers, indexers):
+        home = await self.get(client, user_headers, "home")
+        # The most peers first, and what the server has says so.
+        films = row(home, "popular-movie")
+        assert titles_in(films) == ["Loud Film", "The Matrix", "Quiet Film"]
+        assert [c["availability"]["status"] for c in films["items"]] == [
+            "missing",
+            "ready",
+            "missing",
+        ]
+        assert titles_in(row(home, "popular-show")) == ["Some Show"]
+        assert titles_in(row(home, "popular-anime")) == ["Anime Film"]
+
+    async def test_the_hero_offers_what_the_server_has_not_got(
+        self, client, user_headers, indexers
     ):
-        """
-        Home's Trending row has no local fallback, so when TMDB is down the
-        honest answer is 502 - not a 500, and not a page quietly missing a
-        row the user asked for.
-        """
-        fake_radarr(library=RADARR)
-        fake_sonarr(library=SONARR)
-        fake_tmdb.route(host="api.themoviedb.org").respond(500)
+        page = await self.get(client, user_headers, "browse/movie/featured")
+        assert [(s["title"], s["kicker"]) for s in page["hero"]] == [
+            ("The Matrix", "Top rated movies on your server"),
+            ("Loud Film", "Popular right now"),
+            ("Quiet Film", "Popular right now"),
+        ]
 
-        response = await client.get("/api/home", headers=user_headers)
-        assert response.status_code == 502
+    async def test_genre_rows_and_the_grid_include_them(
+        self, client, user_headers, indexers
+    ):
+        page = await self.get(client, user_headers, "browse/movie/featured")
+        # They tie, so the names decide.
+        assert [r["genre"] for r in page["rows"] if r["genre"]] == [
+            "Action",
+            "Drama",
+            "Horror",
+            "Science Fiction",
+        ]
+        grid = await self.get(client, user_headers, "browse/movie")
+        assert titles_in(grid) == ["The Matrix", "Loud Film", "Quiet Film"]
+        missing = await self.get(client, user_headers, "browse/movie", availability="not")
+        assert titles_in(missing) == ["Loud Film", "Quiet Film"]
+
+    async def test_one_list_feeds_every_page(self, client, user_headers, indexers):
+        for path in ("home", "browse/movie/featured", "browse/show/featured", "browse/anime"):
+            await self.get(client, user_headers, path)
+        calls = [c for c in indexers.calls if c.request.url.startswith(PROWLARR_URL)]
+        assert len(calls) == len(_searches())
+        assert {c.request.params["categories"] for c in calls} == {"2000", "5000"}
+
+    async def test_a_failed_refresh_keeps_the_last_list(
+        self, client, user_headers, indexers
+    ):
+        await self.get(client, user_headers, "home")
+        indexers.replace("GET", f"{PROWLARR_URL}/search", status=500)
+        await refresh_popular()
+        home = await self.get(client, user_headers, "home")
+        assert titles_in(row(home, "popular-show")) == ["Some Show"]
+
+    async def test_a_refresh_that_loses_the_shows_keeps_the_last_list(
+        self, client, user_headers, indexers, monkeypatch
+    ):
+        await self.get(client, user_headers, "home")
+        search = ProwlarrClient.search
+
+        def only_films(self, term, categories, *args):
+            if categories == [CATEGORY_TV]:
+                raise ProwlarrError("timed out")
+            return search(self, term, categories, *args)
+
+        monkeypatch.setattr(ProwlarrClient, "search", only_films)
+        await refresh_popular()
+        home = await self.get(client, user_headers, "home")
+        assert titles_in(row(home, "popular-show")) == ["Some Show"]
+
+    async def test_a_refresh_that_cannot_look_shows_up_keeps_the_last_list(
+        self, client, user_headers, indexers
+    ):
+        await self.get(client, user_headers, "home")
+        release_cache.clear()
+        indexers.replace("GET", f"{SONARR_URL}/series/lookup", status=503)
+        await refresh_popular()
+        home = await self.get(client, user_headers, "home")
+        assert titles_in(row(home, "popular-show")) == ["Some Show"]
+
+    async def test_searching_for_its_name_does_not_disturb_it(
+        self, client, user_headers, indexers
+    ):
+        await self.get(client, user_headers, "search", q="Popular Titles")
+        home = await self.get(client, user_headers, "home")
+        assert titles_in(row(home, "popular-show")) == ["Some Show"]
+        await self.get(client, user_headers, "search", q="popular titles")
+
+    async def test_browse_all_never_waits_for_it(self, client, user_headers, indexers):
+        grid = await self.get(client, user_headers, "browse/movie")
+        assert titles_in(grid) == ["The Matrix"]
+        assert not [c for c in indexers.calls if c.request.url.startswith(PROWLARR_URL)]
+
+    async def test_the_server_can_answer_first(self, client, user_headers, indexers):
+        home = await self.get(client, user_headers, "home", indexers=False)
+        assert titles_in(row(home, "new")) == ["The Matrix"]
+        assert row(home, "popular-movie")["items"] == []
+        assert not [c for c in indexers.calls if c.request.url.startswith(PROWLARR_URL)]

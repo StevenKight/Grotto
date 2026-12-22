@@ -1,6 +1,6 @@
-import type { TitleDetail } from '@/api'
+import type { AnimeDetail, TitleDetail } from '@/api'
 import { isPlayable } from '@/lib/availability'
-import { formatMonthYear } from '@/lib/tmdb'
+import { formatMonthYear, formatPartialDate, formatScore } from '@/lib/format'
 
 /**
  * The definition list beside the overview: cast, crew, genres, and - when
@@ -8,13 +8,22 @@ import { formatMonthYear } from '@/lib/tmdb'
  *
  * The "On your server" facts only appear when there's a file to describe.
  * Showing "Subtitles: —" for something nobody has downloaded is noise.
+ *
+ * An anime also gets what AniDB knows.
  */
-export default function DetailFacts({ title }: { title: TitleDetail }) {
+export default function DetailFacts({
+  title,
+  anime,
+}: {
+  title: TitleDetail
+  anime: AnimeDetail | null
+}) {
   const facts: Array<[string, string]> = []
 
-  if (title.cast.length) {
-    const names = title.cast.slice(0, 4).map((person) => person.name)
-    facts.push(['Cast', title.cast.length > 4 ? `${names.join(', ')}, more` : names.join(', ')])
+  const cast = title.cast.length ? title.cast : (anime?.cast ?? [])
+  if (cast.length) {
+    const names = cast.slice(0, 4).map((person) => person.name)
+    facts.push(['Cast', cast.length > 4 ? `${names.join(', ')}, more` : names.join(', ')])
   }
 
   // The design shows one crew line, worded by role: "Directed by" for a
@@ -28,6 +37,8 @@ export default function DetailFacts({ title }: { title: TitleDetail }) {
   if (title.genres.length) {
     facts.push(['Genres', title.genres.join(', ')])
   }
+
+  if (anime) facts.push(...animeFacts(anime))
 
   const onServer = isPlayable(title.availability) || title.availability.status === 'downloading'
   if (onServer) {
@@ -54,4 +65,24 @@ export default function DetailFacts({ title }: { title: TitleDetail }) {
       ))}
     </dl>
   )
+}
+
+function animeFacts(anime: AnimeDetail): Array<[string, string]> {
+  const facts: Array<[string, string]> = []
+  if (anime.other_titles.length) {
+    facts.push(['Also known as', anime.other_titles.join(' · ')])
+  }
+
+  const from = formatPartialDate(anime.aired_from)
+  const to = formatPartialDate(anime.aired_to)
+  const aired = to && to !== from ? `${from} – ${to}` : from
+  const episodes = anime.episode_count ?? 0
+  const count = episodes > 1 ? `${episodes} episodes` : null
+  if (from) facts.push(['First aired', [aired, count].filter(Boolean).join(' · ')])
+
+  const score = formatScore(anime.rating)
+  if (score) {
+    facts.push(['AniDB rating', `${score} / 10 from ${anime.votes.toLocaleString()} votes`])
+  }
+  return facts
 }

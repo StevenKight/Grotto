@@ -15,8 +15,11 @@ import BrowseFilters, { type BrowseFilterState } from '@/components/BrowseFilter
 import BrowseGrid from '@/components/BrowseGrid'
 import CategoryBar, { type CategoryView } from '@/components/CategoryBar'
 import HeroCarousel from '@/components/HeroCarousel'
+import RowsStatus from '@/components/RowsStatus'
 import TitleRow from '@/components/TitleRow'
 import { usePlayer } from '@/context/PlayerContext'
+import { loadServerFirst } from '@/lib/serverFirst'
+import { cn } from '@/lib/utils'
 
 /**
  * Movies, Shows, and Anime - one page, three kinds.
@@ -120,23 +123,27 @@ function FeaturedView({ kind }: { kind: TitleKind }) {
   const [result, setResult] = useState<{
     key: TitleKind
     page?: RowsPage
+    partial?: boolean
     error?: string
   } | null>(null)
   const { watchedVersion } = usePlayer()
 
   useEffect(() => {
-    let active = true
-    const failed = { key: kind, error: "This page couldn't be loaded right now." }
-
-    getFeatured({ path: { kind } })
-      .then(({ data }) => {
-        if (active) setResult(data ? { key: kind, page: data } : failed)
-      })
-      .catch(() => active && setResult(failed))
-
-    return () => {
-      active = false
-    }
+    return loadServerFirst<RowsPage>(
+      (indexers) => getFeatured({ path: { kind }, query: { indexers } }),
+      (page, partial) =>
+        setResult((current) =>
+          partial && current?.key === kind && current.page
+            ? current
+            : { key: kind, page, partial },
+        ),
+      () =>
+        setResult((current) =>
+          current?.key === kind && current.page
+            ? { ...current, partial: false }
+            : { key: kind, error: "This page couldn't be loaded right now." },
+        ),
+    )
     // Re-read after the player closes: this page has its own Continue
     // watching row. The key stays the same across that refetch, so the
     // current rows stay on screen until the new ones land rather than
@@ -153,10 +160,11 @@ function FeaturedView({ kind }: { kind: TitleKind }) {
   return (
     <>
       <HeroCarousel slides={page.hero} underCategoryBar />
-      <div className="relative z-2 -mt-16 pb-12">
+      <div className={cn('relative z-2 pb-12', page.hero.length > 0 ? '-mt-16' : 'pt-[var(--cat-bar-h)]')}>
         {rows.map((row) => (
           <TitleRow key={row.id} row={row} seeAllTo={seeAllTo(row.genre, row.availability)} />
         ))}
+        <RowsStatus loading={result.partial ?? false} empty={!rows.length} />
       </div>
     </>
   )
@@ -235,12 +243,12 @@ function BrowseView({
       setResult((current) => {
         // The grid may have been refiltered while this was in flight.
         if (!current || current.key !== filterKey) return current
-        const seen = new Set(current.items.map((item) => cardKey(item)))
+        const seen = new Set(current.items.map((item) => item.title_id))
         return {
           ...current,
           items: [
             ...current.items,
-            ...data.items.filter((item) => !seen.has(cardKey(item))),
+            ...data.items.filter((item) => !seen.has(item.title_id)),
           ],
           hasMore: data.has_more,
           page: next,
@@ -274,14 +282,6 @@ function BrowseView({
       )}
     </div>
   )
-}
-
-/**
- * A card's identity. The same TMDB id can be both a film and a series, so the
- * kind is part of it.
- */
-function cardKey(item: TitleCard): string {
-  return `${item.kind}-${item.tmdb_id}`
 }
 
 async function load(kind: TitleKind, filters: BrowseFilterState, page: number) {

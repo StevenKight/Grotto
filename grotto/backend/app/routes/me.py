@@ -5,22 +5,16 @@ Routes for the signed-in user's own state: My list and ratings.
 
 Endpoints:
     GET    /me/list               - The My list page
-    PUT    /me/list/{tmdb_id}     - Save a title
-    DELETE /me/list/{tmdb_id}     - Remove a title
-    PUT    /me/ratings/{tmdb_id}  - Rate a title
-    DELETE /me/ratings/{tmdb_id}  - Clear a rating
-    POST   /me/searches           - Remember a finished search
-    DELETE /me/searches/{id}      - Forget one search
-    DELETE /me/searches           - Forget all of them
+    PUT    /me/list/{title_id}    - Save a title
+    DELETE /me/list/{title_id}    - Remove a title
+    PUT    /me/ratings/{title_id} - Rate a title
+    DELETE /me/ratings/{title_id} - Clear a rating
     PUT    /me/progress           - Record how far through a file the viewer is
     DELETE /me/progress/{file_id} - Forget a file's progress ("Start over")
     GET    /me/preferences        - The player settings they want remembered
     PUT    /me/preferences        - Change some of them
 
-The title routes all take a required `kind`, for the same reason the title
-endpoints do: TMDB numbers movies and TV separately, so an id alone doesn't
-identify a title. The caller always knows which it has, because the card it
-came from said so.
+Titles are named by the id on their card, e.g. "movie-603" or "tv-81189".
 
 The writes are idempotent. Pressing + twice is the same as pressing it once,
 and Undo on a removal is a PUT carrying the original `added_at` - which is what
@@ -33,7 +27,7 @@ Security:
 
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.database import get_db
@@ -45,27 +39,19 @@ from app.schemas.me import (
     MyListPage,
     RatingRequest,
     RatingResponse,
-    SaveSearchRequest,
 )
-from app.schemas.play import Preferences, ProgressRequest, ProgressResponse
-from app.schemas.search import RecentSearchEntry
-from app.schemas.titles import TitleKind
-from app.services.progress import PreferencesService, WatchProgressService
-from app.services.search import RecentSearchService
-from app.services.stream import StreamError, StreamService
-from app.services.titles import TitleNotFoundError, TitleService
-from app.services.tmdb import TmdbError
+from app.schemas.play import FileIdText, Preferences, ProgressRequest, ProgressResponse
+from app.schemas.titles import TitleId, TitleKind, title_key
+from app.services.library import ServerLibrary
+from app.services.progress import (
+    PreferencesService,
+    WatchProgressService,
+    check_playable,
+)
+from app.services.stream import FileId
 from app.services.user_state import ListService, RatingService
 
 router = APIRouter(prefix="/me", tags=["me"])
-
-KindQuery = Query(
-    description=(
-        "Which TMDB namespace the id belongs to. Required: TMDB numbers "
-        "movies and TV separately, so an id alone is ambiguous."
-    )
-)
-
 
 def get_list_service() -> ListService:
     return ListService()
@@ -75,34 +61,12 @@ def get_rating_service() -> RatingService:
     return RatingService()
 
 
-def get_title_service() -> TitleService:
-    return TitleService()
+def get_server_library() -> ServerLibrary:
+    return ServerLibrary()
 
 
 def get_progress_service() -> WatchProgressService:
     return WatchProgressService()
-
-
-def get_stream_service() -> StreamService:
-    return StreamService()
-
-
-async def _resolve(
-    db: AsyncSession, service: TitleService, tmdb_id: int, kind: TitleKind
-):
-    """
-    The `titles` row these routes hang off, fetched from TMDB if need be.
-
-    A title can be saved or rated straight from a card, without the detail
-    page ever having been opened, so this is where a title Grotto has never
-    seen gets written down.
-    """
-    try:
-        return await service.resolve_title(db, tmdb_id, kind)
-    except TitleNotFoundError as e:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
-    except TmdbError as e:
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(e))
 
 
 # ---------------------------------------------------------------------------
@@ -134,10 +98,9 @@ async def get_my_list(
     )
 
 
-@router.put("/list/{tmdb_id}", response_model=ListItemResponse)
+@router.put("/list/{title_id}", response_model=ListItemResponse)
 async def add_to_my_list(
-    tmdb_id: int,
-    kind: TitleKind = KindQuery,
+    title_id: TitleId,
     added_at: datetime | None = Query(
         default=None,
         description=(
@@ -147,48 +110,37 @@ async def add_to_my_list(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
     service: ListService = Depends(get_list_service),
-    titles: TitleService = Depends(get_title_service),
+    library: ServerLibrary = Depends(get_server_library),
 ):
     """
     Save a title. Idempotent.
 
     Raises:
-        HTTPException: 404 if TMDB has no such title, 502 if TMDB can't be
-            reached.
+        HTTPException: 404 if there is no such title.
     """
-    title = await _resolve(db, titles, tmdb_id, kind)
+    title = await library.title(title_key(title_id))
     row = await service.add(db, current_user.id, title, added_at=added_at)
     await db.commit()
     return ListItemResponse(
-        tmdb_id=title.tmdb_id,
-        kind=title.kind,
+        title_id=title_id,
         in_my_list=True,
         added_at=row.added_at,
     )
 
 
-@router.delete("/list/{tmdb_id}", response_model=ListItemResponse)
+@router.delete("/list/{title_id}", response_model=ListItemResponse)
 async def remove_from_my_list(
-    tmdb_id: int,
-    kind: TitleKind = KindQuery,
+    title_id: TitleId,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
     service: ListService = Depends(get_list_service),
-    titles: TitleService = Depends(get_title_service),
 ):
     """
     Remove a title from the list. Idempotent.
-
-    Raises:
-        HTTPException: 404 if TMDB has no such title, 502 if TMDB can't be
-            reached.
     """
-    title = await _resolve(db, titles, tmdb_id, kind)
-    await service.remove(db, current_user.id, title)
+    await service.remove(db, current_user.id, title_key(title_id))
     await db.commit()
-    return ListItemResponse(
-        tmdb_id=title.tmdb_id, kind=title.kind, in_my_list=False, added_at=None
-    )
+    return ListItemResponse(title_id=title_id, in_my_list=False)
 
 
 # ---------------------------------------------------------------------------
@@ -196,94 +148,41 @@ async def remove_from_my_list(
 # ---------------------------------------------------------------------------
 
 
-@router.put("/ratings/{tmdb_id}", response_model=RatingResponse)
+@router.put("/ratings/{title_id}", response_model=RatingResponse)
 async def rate_title(
-    tmdb_id: int,
+    title_id: TitleId,
     body: RatingRequest,
-    kind: TitleKind = KindQuery,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
     service: RatingService = Depends(get_rating_service),
-    titles: TitleService = Depends(get_title_service),
+    library: ServerLibrary = Depends(get_server_library),
 ):
     """
     Rate a title: Hate -2, Dislike -1, Like 1, Love 2.
 
     Raises:
-        HTTPException: 404 if TMDB has no such title, 422 if the value isn't
-            one of the four levels, 502 if TMDB can't be reached.
+        HTTPException: 404 if there is no such title, 422 if the value isn't
+            one of the four levels.
     """
-    title = await _resolve(db, titles, tmdb_id, kind)
-    row = await service.set(db, current_user.id, title, body.value)
+    title = await library.title(title_key(title_id))
+    row = await service.set(db, current_user.id, title.key, body.value)
     await db.commit()
-    return RatingResponse(tmdb_id=title.tmdb_id, kind=title.kind, value=row.value)
+    return RatingResponse(title_id=title_id, value=row.value)
 
 
-@router.delete("/ratings/{tmdb_id}", response_model=RatingResponse)
+@router.delete("/ratings/{title_id}", response_model=RatingResponse)
 async def clear_rating(
-    tmdb_id: int,
-    kind: TitleKind = KindQuery,
+    title_id: TitleId,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
     service: RatingService = Depends(get_rating_service),
-    titles: TitleService = Depends(get_title_service),
 ):
     """
     Clear a rating. Idempotent.
-
-    Raises:
-        HTTPException: 404 if TMDB has no such title, 502 if TMDB can't be
-            reached.
     """
-    title = await _resolve(db, titles, tmdb_id, kind)
-    await service.clear(db, current_user.id, title)
+    await service.clear(db, current_user.id, title_key(title_id))
     await db.commit()
-    return RatingResponse(tmdb_id=title.tmdb_id, kind=title.kind, value=None)
-
-
-# ---------------------------------------------------------------------------
-# Recent searches
-# ---------------------------------------------------------------------------
-
-
-@router.post("/searches", response_model=RecentSearchEntry)
-async def save_search(
-    body: SaveSearchRequest,
-    current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
-):
-    """
-    Remember a finished search - Enter was pressed, or a result was opened.
-
-    Not every keystroke: the client only calls this when a search is actually
-    committed, because a list of the prefixes somebody typed is not a list of
-    what they searched for. Saving a query that's already remembered moves it
-    to the top rather than repeating it.
-    """
-    row = await RecentSearchService.save(db, current_user.id, body.query)
-    await db.commit()
-    return RecentSearchEntry(id=row.id, query=row.query, searched_at=row.searched_at)
-
-
-@router.delete("/searches/{search_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def forget_search(
-    search_id: int,
-    current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
-):
-    """Forget one remembered search. Idempotent."""
-    await RecentSearchService.forget(db, current_user.id, search_id)
-    await db.commit()
-
-
-@router.delete("/searches", status_code=status.HTTP_204_NO_CONTENT)
-async def clear_searches(
-    current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
-):
-    """Forget every remembered search. Idempotent."""
-    await RecentSearchService.clear(db, current_user.id)
-    await db.commit()
+    return RatingResponse(title_id=title_id, value=None)
 
 
 # ---------------------------------------------------------------------------
@@ -297,13 +196,13 @@ async def save_progress(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
     service: WatchProgressService = Depends(get_progress_service),
-    streams: StreamService = Depends(get_stream_service),
+    library: ServerLibrary = Depends(get_server_library),
 ):
     """
     Record how far through a file the viewer is.
 
     Called every ten seconds while playing, and again on pause and on close,
-    so this is the hottest write in the app: one upsert, no reads around it.
+    so this is the hottest write in the app.
 
     A position under PROGRESS_MIN_SECONDS is dropped rather than stored, and
     the response says so with `saved: false`. That is a successful call -
@@ -311,17 +210,16 @@ async def save_progress(
     the player needs to do about it.
 
     Raises:
-        HTTPException: 404 if there is no such file.
+        HTTPException: 404 for the first save of something the server hasn't got.
     """
-    try:
-        media_file = await streams.file_by_id(db, body.file_id)
-    except StreamError as e:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
-
+    file_id = FileId.parse(body.file_id)
+    if await service.for_file(db, current_user.id, file_id) is None:
+        await db.commit()  # Not held while the library is read.
+        await check_playable(library, file_id)
     row = await service.save(
         db,
         current_user.id,
-        media_file,
+        file_id,
         position_s=body.position_s,
         duration_s=body.duration_s,
     )
@@ -347,27 +245,18 @@ async def save_progress(
 
 @router.delete("/progress/{file_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def clear_progress(
-    file_id: int,
+    file_id: FileIdText,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
     service: WatchProgressService = Depends(get_progress_service),
-    streams: StreamService = Depends(get_stream_service),
 ):
     """
     Forget a file's progress. What "Start over" calls. Idempotent.
 
     The row is deleted rather than zeroed, so the title leaves Continue
     watching rather than sitting at the front of it at 0%.
-
-    Raises:
-        HTTPException: 404 if there is no such file.
     """
-    try:
-        media_file = await streams.file_by_id(db, file_id)
-    except StreamError as e:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
-
-    await service.restart(db, current_user.id, media_file)
+    await service.restart(db, current_user.id, FileId.parse(file_id))
     await db.commit()
 
 

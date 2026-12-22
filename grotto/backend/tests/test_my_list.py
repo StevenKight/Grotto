@@ -23,20 +23,21 @@ from datetime import timedelta
 import pytest
 from sqlalchemy import select
 
-from app.db.models import ListItem, Rating, Title, TitleAvailability, utcnow
+from app.db.models import ListItem, Rating, utcnow
+from app.services.library import lookup_cache, snapshot_cache
 from tests.conftest import (
+    RADARR_URL,
+    UNKNOWN_ID,
     radarr_movie,
     sonarr_series,
-    tmdb_movie,
-    tmdb_show,
 )
 
 
 @pytest.fixture
-def library(fake_sonarr, fake_radarr, fake_tmdb):
+async def library(fake_sonarr, fake_radarr):
     """
-    A server with four films in different states, and the TMDB payloads for
-    them, so one list can cover every availability chip.
+    A server with films in different states, so one list can cover every
+    availability chip. 999 is on nobody's server: "not on server" and the banner.
     """
     fake_radarr(
         library=[
@@ -54,21 +55,12 @@ def library(fake_sonarr, fake_radarr, fake_tmdb):
             }
         ],
     )
-    fake_sonarr(library=[sonarr_series(12, 81189, "Breaking Bad", tmdb_id=1396)])
-
-    for tmdb_id, name in ((101, "Ready Film"), (102, "Downloading Film"), (103, "Searching Film")):
-        fake_tmdb.get(path=f"/movie/{tmdb_id}").respond(
-            json=tmdb_movie(id=tmdb_id, title=name)
-        )
-    # 999 is on nobody's server: the "not on server" chip and the banner.
-    fake_tmdb.get(path="/movie/999").respond(json=tmdb_movie(id=999, title="Absent Film"))
-    fake_tmdb.get(path="/tv/1396").respond(json=tmdb_show())
-    return fake_tmdb
+    fake_sonarr(library=[sonarr_series(12, 81189, "Breaking Bad")])
 
 
-async def save(client, headers, tmdb_id, kind="movie", **params):
+async def save(client, headers, tmdb_id, namespace="movie", **params):
     return await client.put(
-        f"/api/me/list/{tmdb_id}", params={"kind": kind, **params}, headers=headers
+        f"/api/me/list/{namespace}-{tmdb_id}", params=params, headers=headers
     )
 
 
@@ -88,17 +80,12 @@ class TestAccess:
         assert (await client.get("/api/me/list")).status_code == 401
 
     async def test_saving_needs_a_token(self, client):
-        response = await client.put("/api/me/list/603", params={"kind": "movie"})
+        response = await client.put("/api/me/list/movie-603")
         assert response.status_code == 401
-
-    async def test_kind_is_required(self, client, user_headers):
-        """A TMDB id alone doesn't say whether it means a film or a series."""
-        response = await client.put("/api/me/list/603", headers=user_headers)
-        assert response.status_code == 422
 
     async def test_rating_needs_a_token(self, client):
         response = await client.put(
-            "/api/me/ratings/603", params={"kind": "movie"}, json={"value": 2}
+            "/api/me/ratings/movie-603", json={"value": 2}
         )
         assert response.status_code == 401
 
@@ -117,7 +104,7 @@ class TestSaving:
         assert response.json()["in_my_list"] is True
 
         page = await my_list(client, user_headers)
-        assert [item["tmdb_id"] for item in page["items"]] == [101]
+        assert [item["title_id"] for item in page["items"]] == ["movie-101"]
 
     async def test_saving_twice_is_saving_once(self, client, user_headers, library, db):
         await save(client, user_headers, 101)
@@ -135,7 +122,7 @@ class TestSaving:
         await save(client, user_headers, 101)
 
         response = await client.delete(
-            "/api/me/list/101", params={"kind": "movie"}, headers=user_headers
+            "/api/me/list/movie-101", headers=user_headers
         )
         assert response.status_code == 200, response.text
         assert response.json()["in_my_list"] is False
@@ -145,7 +132,7 @@ class TestSaving:
         self, client, user_headers, library
     ):
         response = await client.delete(
-            "/api/me/list/101", params={"kind": "movie"}, headers=user_headers
+            "/api/me/list/movie-101", headers=user_headers
         )
         assert response.status_code == 200, response.text
 
@@ -163,34 +150,60 @@ class TestSaving:
         await save(client, user_headers, 102)
 
         await client.delete(
-            "/api/me/list/101", params={"kind": "movie"}, headers=user_headers
+            "/api/me/list/movie-101", headers=user_headers
         )
         await save(client, user_headers, 101, added_at=long_ago)
 
         page = await my_list(client, user_headers)
         # Restored to the bottom, where it was, rather than the top.
-        assert [item["tmdb_id"] for item in page["items"]] == [102, 101]
+        assert [item["title_id"] for item in page["items"]] == ["movie-102", "movie-101"]
 
-    async def test_a_title_nobody_has_opened_can_still_be_saved(
-        self, client, user_headers, library, db
+    async def test_an_unknown_title_is_not_found(self, client, user_headers, library):
+        assert (await save(client, user_headers, UNKNOWN_ID)).status_code == 404
+
+    async def test_a_title_radarr_dropped_can_still_be_seen_and_removed(
+        self, client, user_headers, library, mock_requests
     ):
-        """
-        The + button is on a card, so the title may never have been fetched.
-        Saving it is what writes it down.
-        """
-        assert await db.scalar(select(Title).where(Title.tmdb_id == 999)) is None
+        """The list keeps its own name for it, so it doesn't need Radarr."""
+        await save(client, user_headers, 999)
+        mock_requests.reset()
+        snapshot_cache.clear()
 
-        assert (await save(client, user_headers, 999)).status_code == 200
-        assert await db.scalar(select(Title).where(Title.tmdb_id == 999)) is not None
+        page = await my_list(client, user_headers)
+        assert [item["title"] for item in page["items"]] == ["Inception"]
+        response = await client.delete("/api/me/list/movie-999", headers=user_headers)
+        assert response.status_code == 200
 
-    async def test_a_title_tmdb_does_not_have_is_not_found(
-        self, client, user_headers, fake_tmdb, fake_sonarr, fake_radarr
+    async def test_a_title_in_neither_library_has_its_poster_looked_up_once(
+        self, client, user_headers, fake_sonarr, fake_radarr, mock_requests
     ):
-        fake_sonarr()
-        fake_radarr()
-        fake_tmdb.get(path="/movie/404404").respond(status_code=404, json={})
+        poster = "https://image.example/poster.jpg"
+        lookup = {
+            "title": "Renamed Since",
+            "year": 2010,
+            "images": [{"coverType": "poster", "remoteUrl": poster}],
+        }
+        fake_radarr(library=[], lookup=lookup)
+        fake_sonarr(library=[])
+        await save(client, user_headers, 999)
+        lookup_cache.clear()
+        mock_requests.calls.reset()
 
-        assert (await save(client, user_headers, 404404)).status_code == 404
+        for _ in range(2):
+            page = await my_list(client, user_headers)
+            assert page["items"][0]["poster_path"] == poster
+        lookups = [c for c in mock_requests.calls if "/movie/lookup/tmdb" in c.request.url]
+        assert len(lookups) == 1
+
+    async def test_a_failed_lookup_leaves_the_saved_name(
+        self, client, user_headers, library, mock_requests
+    ):
+        await save(client, user_headers, 999)
+        lookup_cache.clear()
+        mock_requests.replace("GET", f"{RADARR_URL}/movie/lookup/tmdb", status=500)
+
+        item = (await my_list(client, user_headers))["items"][0]
+        assert (item["title"], item["poster_path"]) == ("Inception", None)
 
 
 class TestIsolation:
@@ -216,7 +229,7 @@ class TestFiltersAndCounts:
     async def _saved(self, client, user_headers, library):
         for tmdb_id in (101, 102, 103, 999):
             assert (await save(client, user_headers, tmdb_id)).status_code == 200
-        assert (await save(client, user_headers, 1396, kind="show")).status_code == 200
+        assert (await save(client, user_headers, 81189, namespace="tv")).status_code == 200
 
     async def test_the_chips_count_every_bucket(self, client, user_headers):
         counts = (await my_list(client, user_headers))["counts"]
@@ -230,7 +243,7 @@ class TestFiltersAndCounts:
 
     async def test_a_chip_narrows_the_grid(self, client, user_headers):
         page = await my_list(client, user_headers, availability="not")
-        assert [item["tmdb_id"] for item in page["items"]] == [999]
+        assert [item["title_id"] for item in page["items"]] == ["movie-999"]
 
     async def test_the_counts_do_not_move_when_a_chip_is_pressed(
         self, client, user_headers
@@ -261,20 +274,16 @@ class TestFiltersAndCounts:
         self, client, user_headers
     ):
         """
-        `missing` can be requested; `unavailable` can't, and offering to
-        request it would be a button that cannot work.
+        Only what is missing: everything else is here or on its way.
         """
         page = await my_list(client, user_headers)
-        assert [r["tmdb_id"] for r in page["requestable"]] == [999]
-        # The banner stacks posters, so it carries its own art rather than
-        # looking it up among whatever cards happen to be visible.
-        assert page["requestable"][0]["poster_path"] is not None
+        assert [r["title_id"] for r in page["requestable"]] == ["movie-999"]
 
     async def test_the_banner_ignores_the_filters(self, client, user_headers):
         """It is a statement about the list, so a chip must not change it."""
         page = await my_list(client, user_headers, availability="on")
         assert page["items"]
-        assert [r["tmdb_id"] for r in page["requestable"]] == [999]
+        assert [r["title_id"] for r in page["requestable"]] == ["movie-999"]
 
     async def test_sorting_a_to_z(self, client, user_headers):
         page = await my_list(client, user_headers, sort="az")
@@ -288,23 +297,24 @@ class TestFiltersAndCounts:
 
 
 class TestArrivals:
+    @pytest.fixture(autouse=True)
+    def _radarr(self, library, mock_requests):
+        self.mock_requests = mock_requests
+
     async def _arrive(self, client, headers, db, tmdb_id, *, available_at, added_at):
-        """
-        Stamp a title as having arrived, and backdate when it was saved.
-
-        The list is read once first because that is what creates the
-        availability snapshot - a title saved from a card hasn't got one yet -
-        and because it leaves the snapshot fresh, so the second read reports
-        the stamped date rather than going back to Sonarr for a new one.
-        """
-        await my_list(client, headers)
-
-        title = await db.scalar(select(Title).where(Title.tmdb_id == tmdb_id))
-        row = await db.scalar(
-            select(TitleAvailability).where(TitleAvailability.title_id == title.id)
+        """Date the file Radarr has, and backdate when the title was saved."""
+        self.mock_requests.replace(
+            "GET",
+            f"{RADARR_URL}/movie",
+            json=[
+                radarr_movie(
+                    1, tmdb_id, "Ready Film", file_added=f"{available_at.isoformat()}Z"
+                ),
+                radarr_movie(2, 102, "Downloading Film", has_file=False),
+            ],
         )
-        row.available_at = available_at
-        item = await db.scalar(select(ListItem).where(ListItem.title_id == title.id))
+        snapshot_cache.expire()
+        item = await db.scalar(select(ListItem).where(ListItem.external_id == tmdb_id))
         item.added_at = added_at
         await db.commit()
 
@@ -323,7 +333,7 @@ class TestArrivals:
 
         page = await my_list(client, user_headers)
         assert page["items"][0]["arrived_at"] is not None
-        assert [item["tmdb_id"] for item in page["arrivals"]] == [101]
+        assert [item["title_id"] for item in page["arrivals"]] == ["movie-101"]
 
     async def test_a_title_that_was_already_here_never_arrived(
         self, client, user_headers, library, db
@@ -391,7 +401,7 @@ class TestArrivals:
         )
 
         page = await my_list(client, user_headers)
-        assert [item["tmdb_id"] for item in page["items"]] == [101, 102]
+        assert [item["title_id"] for item in page["items"]] == ["movie-101", "movie-102"]
 
 
 # ---------------------------------------------------------------------------
@@ -400,10 +410,15 @@ class TestArrivals:
 
 
 class TestRatings:
+    async def test_an_unknown_title_cannot_be_rated(self, client, user_headers, library):
+        response = await client.put(
+            f"/api/me/ratings/movie-{UNKNOWN_ID}", json={"value": 2}, headers=user_headers
+        )
+        assert response.status_code == 404
+
     async def test_rating_a_title(self, client, user_headers, library):
         response = await client.put(
-            "/api/me/ratings/101",
-            params={"kind": "movie"},
+            "/api/me/ratings/movie-101",
             json={"value": 2},
             headers=user_headers,
         )
@@ -415,8 +430,7 @@ class TestRatings:
         self, client, user_headers, library, value
     ):
         response = await client.put(
-            "/api/me/ratings/101",
-            params={"kind": "movie"},
+            "/api/me/ratings/movie-101",
             json={"value": value},
             headers=user_headers,
         )
@@ -432,8 +446,7 @@ class TestRatings:
         quietly stored would make "Because you loved" have to exclude it.
         """
         response = await client.put(
-            "/api/me/ratings/101",
-            params={"kind": "movie"},
+            "/api/me/ratings/movie-101",
             json={"value": value},
             headers=user_headers,
         )
@@ -444,8 +457,7 @@ class TestRatings:
     ):
         for value in (1, -2):
             await client.put(
-                "/api/me/ratings/101",
-                params={"kind": "movie"},
+                "/api/me/ratings/movie-101",
                 json={"value": value},
                 headers=user_headers,
             )
@@ -456,14 +468,13 @@ class TestRatings:
 
     async def test_clearing_a_rating(self, client, user_headers, library, db):
         await client.put(
-            "/api/me/ratings/101",
-            params={"kind": "movie"},
+            "/api/me/ratings/movie-101",
             json={"value": 2},
             headers=user_headers,
         )
 
         response = await client.delete(
-            "/api/me/ratings/101", params={"kind": "movie"}, headers=user_headers
+            "/api/me/ratings/movie-101", headers=user_headers
         )
         assert response.status_code == 200, response.text
         assert response.json()["value"] is None
@@ -473,7 +484,7 @@ class TestRatings:
         self, client, user_headers, library
     ):
         response = await client.delete(
-            "/api/me/ratings/101", params={"kind": "movie"}, headers=user_headers
+            "/api/me/ratings/movie-101", headers=user_headers
         )
         assert response.status_code == 200, response.text
 
@@ -495,14 +506,13 @@ class TestCardFields:
     ):
         await save(client, user_headers, 101)
         await client.put(
-            "/api/me/ratings/101",
-            params={"kind": "movie"},
+            "/api/me/ratings/movie-101",
             json={"value": 2},
             headers=user_headers,
         )
 
         response = await client.get(
-            "/api/titles/101", params={"kind": "movie"}, headers=user_headers
+            "/api/titles/movie-101", headers=user_headers
         )
         assert response.status_code == 200, response.text
         assert response.json()["in_my_list"] is True
@@ -512,7 +522,7 @@ class TestCardFields:
         self, client, user_headers, library
     ):
         response = await client.get(
-            "/api/titles/101", params={"kind": "movie"}, headers=user_headers
+            "/api/titles/movie-101", headers=user_headers
         )
         assert response.json()["in_my_list"] is False
         assert response.json()["my_rating"] is None
@@ -522,8 +532,7 @@ class TestCardFields:
     ):
         await save(client, user_headers, 101)
         await client.put(
-            "/api/me/ratings/101",
-            params={"kind": "movie"},
+            "/api/me/ratings/movie-101",
             json={"value": 2},
             headers=user_headers,
         )
@@ -532,16 +541,14 @@ class TestCardFields:
         other = await auth_headers("other@example.com")
 
         response = await client.get(
-            "/api/titles/101", params={"kind": "movie"}, headers=other
+            "/api/titles/movie-101", headers=other
         )
         assert response.json()["in_my_list"] is False
         assert response.json()["my_rating"] is None
 
     async def test_the_browse_grid_carries_them_too(
-        self, client, user_headers, library, fake_tmdb
+        self, client, user_headers, library
     ):
-        fake_tmdb.get(path="/genre/movie/list").respond(json={"genres": []})
-        fake_tmdb.get(path="/discover/movie").respond(json={"results": []})
         await save(client, user_headers, 101)
 
         response = await client.get(
@@ -549,71 +556,7 @@ class TestCardFields:
         )
         assert response.status_code == 200, response.text
 
-        card = next(i for i in response.json()["items"] if i["tmdb_id"] == 101)
+        card = next(i for i in response.json()["items"] if i["title_id"] == "movie-101")
         assert card["in_my_list"] is True
 
 
-class TestBecauseYouLoved:
-    async def test_the_row_is_named_after_your_highest_rating(
-        self, client, user_headers, library, fake_tmdb
-    ):
-        """
-        Strongest rating first, most recent breaking the tie: Love beats a
-        Like rated afterwards.
-        """
-        fake_tmdb.get(path="/trending/all/week").respond(json={"results": []})
-        fake_tmdb.get(path="/genre/movie/list").respond(json={"genres": []})
-        fake_tmdb.get(path="/genre/tv/list").respond(json={"genres": []})
-        fake_tmdb.get(path="/movie/603").respond(json=tmdb_movie())
-
-        await client.put(
-            "/api/me/ratings/101",
-            params={"kind": "movie"},
-            json={"value": 2},
-            headers=user_headers,
-        )
-        await client.put(
-            "/api/me/ratings/102",
-            params={"kind": "movie"},
-            json={"value": 1},
-            headers=user_headers,
-        )
-
-        home = await client.get("/api/home", headers=user_headers)
-        assert home.status_code == 200, home.text
-
-        row = next(r for r in home.json()["rows"] if r["id"] == "loved")
-        assert row["title"] == "Because you loved Ready Film"
-
-    async def test_a_title_you_hated_never_seeds_the_row(
-        self, client, user_headers, library, fake_tmdb
-    ):
-        """A row of more things like the thing you hated is not a feature."""
-        fake_tmdb.get(path="/trending/all/week").respond(json={"results": []})
-        fake_tmdb.get(path="/genre/movie/list").respond(json={"genres": []})
-        fake_tmdb.get(path="/genre/tv/list").respond(json={"genres": []})
-        fake_tmdb.get(path="/movie/603").respond(json=tmdb_movie())
-
-        await client.put(
-            "/api/me/ratings/101",
-            params={"kind": "movie"},
-            json={"value": -2},
-            headers=user_headers,
-        )
-
-        home = await client.get("/api/home", headers=user_headers)
-        row = next(r for r in home.json()["rows"] if r["id"] == "loved")
-        assert row["items"] == []
-        assert row["title"] == "Because you loved"
-
-    async def test_the_row_is_empty_before_you_rate_anything(
-        self, client, user_headers, library, fake_tmdb
-    ):
-        fake_tmdb.get(path="/trending/all/week").respond(json={"results": []})
-        fake_tmdb.get(path="/genre/movie/list").respond(json={"genres": []})
-        fake_tmdb.get(path="/genre/tv/list").respond(json={"genres": []})
-        fake_tmdb.get(path="/movie/603").respond(json=tmdb_movie())
-
-        home = await client.get("/api/home", headers=user_headers)
-        row = next(r for r in home.json()["rows"] if r["id"] == "loved")
-        assert row["items"] == []

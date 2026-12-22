@@ -8,15 +8,13 @@ same shape, so a single React component renders Home's rows, the browse
 grids, search results, and My list. Nothing should return a card-like object
 that isn't this.
 
-Image fields are TMDB *paths*, not URLs. The client builds URLs against the
-TMDB CDN at whatever size the slot needs, which is both smaller over the wire
-and the only way to avoid serving one poster size to every screen.
 """
 
 from datetime import date, datetime
 from enum import StrEnum
+from typing import Annotated
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
 
 from app.services.availability import AvailabilityStatus, EpisodeStatus
 
@@ -35,15 +33,22 @@ class TitleKind(StrEnum):
     ANIME = "anime"
 
 
+# How the API names a title: "movie-<TMDB id>" or "tv-<TVDB id>". Radarr is keyed
+# on one and Sonarr on the other, so a number alone doesn't say which title. The
+# length limit keeps the number inside the database's integer range.
+TitleId = Annotated[str, StringConstraints(pattern=r"^(movie|tv)-[1-9][0-9]{0,8}$")]
+
+
+def title_key(title_id: str) -> tuple[str, int]:
+    """A TitleId as the services use it: ("movie", 603)."""
+    namespace, _, external_id = title_id.partition("-")
+    return namespace, int(external_id)
+
+
 class TitleRef(BaseModel):
-    """
-    The smallest way to name a title: an id plus which namespace it's in.
+    """The smallest way to name a title."""
 
-    A TMDB id alone is ambiguous, so everything that names a title takes both.
-    """
-
-    tmdb_id: int
-    kind: TitleKind
+    title_id: TitleId
 
 
 class Availability(BaseModel):
@@ -73,7 +78,6 @@ class TitleProgress(BaseModel):
     disagree.
     """
 
-    media_file_id: int = Field(description="The file this progress is against.")
     position_s: float
     duration_s: float | None = None
     percent: int = Field(description="How far through, 0-100.")
@@ -85,7 +89,7 @@ class TitleProgress(BaseModel):
     episode_label: str | None = Field(default=None, description='e.g. "S2 · E4".')
     episode_name: str | None = None
     still_path: str | None = Field(
-        default=None, description="TMDB still path for the episode, for still cards."
+        default=None, description="Artwork URL for the episode, for still cards."
     )
     time_left_label: str | None = Field(default=None, description='e.g. "24m left".')
     up_next: bool = Field(
@@ -108,7 +112,7 @@ class TitleCard(BaseModel):
     is the right answer for the few places that have no user to ask about.
     """
 
-    tmdb_id: int
+    title_id: TitleId
     kind: TitleKind
     title: str
     year: int | None = None
@@ -118,7 +122,7 @@ class TitleCard(BaseModel):
     # schema that says otherwise makes every consumer null-check a field
     # that is never null.
     genres: list[str]
-    rating: float | None = Field(default=None, description="TMDB vote average, 0-10.")
+    rating: float | None = Field(default=None, description="0-10.")
     availability: Availability
     in_my_list: bool = False
     my_rating: int | None = None
@@ -126,11 +130,10 @@ class TitleCard(BaseModel):
 
 
 class CastMember(BaseModel):
-    """One performer, in TMDB's billing order."""
+    """One performer, in billing order."""
 
     name: str
     character: str | None = None
-    profile_path: str | None = None
 
 
 class CrewCredit(BaseModel):
@@ -147,7 +150,6 @@ class SeasonSummary(BaseModel):
     name: str
     episode_count: int
     air_date: date | None = None
-    poster_path: str | None = None
 
 
 class EpisodeDetail(BaseModel):
@@ -174,7 +176,6 @@ class SeasonDetail(BaseModel):
 
     season_number: int
     name: str
-    overview: str | None = None
     episodes_have: int
     episodes_total: int
     episodes: list[EpisodeDetail]
@@ -188,7 +189,6 @@ class TitleDetail(TitleCard):
     land on can never disagree about the title's availability.
     """
 
-    tvdb_id: int | None = None
     imdb_id: str | None = None
     overview: str | None = None
     certification: str | None = None
@@ -202,7 +202,23 @@ class TitleDetail(TitleCard):
     audio_languages: list[str]
     subtitle_languages: list[str]
     seasons: list[SeasonSummary]
-    similar: list[TitleCard]
+
+
+class AnimeDetail(BaseModel):
+    """What AniDB adds to an anime's detail page. A series is its first season."""
+
+    anidb_id: int
+    other_titles: list[str] = Field(description="Its romanized and Japanese titles.")
+    rating: float | None = Field(default=None, description="0-10.")
+    votes: int
+    aired_from: str | None = Field(
+        default=None, description="As much as is known: 2024, 2024-03 or 2024-03-09."
+    )
+    aired_to: str | None = None
+    episode_count: int | None = None
+    cast: list[CastMember] = Field(
+        description="Voice cast, for anime in Shoko's collection."
+    )
 
 
 class AvailabilityBody(BaseModel):
@@ -224,9 +240,7 @@ class AvailabilityPage(BaseModel):
     """
     Availability for a batch of titles, read fresh.
 
-    Titles TMDB no longer recognises are simply absent rather than reported as
-    errors: the caller is redrawing badges, and one id it can't place is not a
-    reason to leave the rest stale.
+    A title neither Sonarr nor Radarr has is reported as missing.
     """
 
     items: list[AvailabilityEntry]

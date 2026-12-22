@@ -2,7 +2,7 @@
 
 import type { Client, Options as Options2, TDataShape } from './client';
 import { client } from './client.gen';
-import type { AddToMyListApiMeListTmdbIdPutData, AddToMyListApiMeListTmdbIdPutErrors, AddToMyListApiMeListTmdbIdPutResponses, BrowseTitlesApiBrowseKindGetData, BrowseTitlesApiBrowseKindGetErrors, BrowseTitlesApiBrowseKindGetResponses, ClearProgressApiMeProgressFileIdDeleteData, ClearProgressApiMeProgressFileIdDeleteErrors, ClearProgressApiMeProgressFileIdDeleteResponses, ClearRatingApiMeRatingsTmdbIdDeleteData, ClearRatingApiMeRatingsTmdbIdDeleteErrors, ClearRatingApiMeRatingsTmdbIdDeleteResponses, ClearSearchesApiMeSearchesDeleteData, ClearSearchesApiMeSearchesDeleteResponses, CreateRequestApiRequestsPostData, CreateRequestApiRequestsPostErrors, CreateRequestApiRequestsPostResponses, CreateRequestsApiRequestsBatchPostData, CreateRequestsApiRequestsBatchPostErrors, CreateRequestsApiRequestsBatchPostResponses, ForgetSearchApiMeSearchesSearchIdDeleteData, ForgetSearchApiMeSearchesSearchIdDeleteErrors, ForgetSearchApiMeSearchesSearchIdDeleteResponses, GetAvailabilityApiTitlesAvailabilityPostData, GetAvailabilityApiTitlesAvailabilityPostErrors, GetAvailabilityApiTitlesAvailabilityPostResponses, GetFeaturedApiBrowseKindFeaturedGetData, GetFeaturedApiBrowseKindFeaturedGetErrors, GetFeaturedApiBrowseKindFeaturedGetResponses, GetHomeApiHomeGetData, GetHomeApiHomeGetResponses, GetLibraryItemApiMediaLibraryMediaTypeIdGetData, GetLibraryItemApiMediaLibraryMediaTypeIdGetErrors, GetLibraryItemApiMediaLibraryMediaTypeIdGetResponses, GetMyListApiMeListGetData, GetMyListApiMeListGetErrors, GetMyListApiMeListGetResponses, GetPersonApiPeopleTmdbIdGetData, GetPersonApiPeopleTmdbIdGetErrors, GetPersonApiPeopleTmdbIdGetResponses, GetPreferencesApiMePreferencesGetData, GetPreferencesApiMePreferencesGetResponses, GetTitleApiTitlesTmdbIdGetData, GetTitleApiTitlesTmdbIdGetErrors, GetTitleApiTitlesTmdbIdGetResponses, GetTitleSeasonApiTitlesTmdbIdSeasonsSeasonNumberGetData, GetTitleSeasonApiTitlesTmdbIdSeasonsSeasonNumberGetErrors, GetTitleSeasonApiTitlesTmdbIdSeasonsSeasonNumberGetResponses, HealthCheckApiHealthGetData, HealthCheckApiHealthGetResponses, HlsPlaylistApiHlsFileIdQualityIndexM3U8GetData, HlsPlaylistApiHlsFileIdQualityIndexM3U8GetErrors, HlsPlaylistApiHlsFileIdQualityIndexM3U8GetResponses, HlsSegmentApiHlsFileIdQualityIndexTsGetData, HlsSegmentApiHlsFileIdQualityIndexTsGetErrors, HlsSegmentApiHlsFileIdQualityIndexTsGetResponses, ListLibraryApiMediaLibraryGetData, ListLibraryApiMediaLibraryGetResponses, LoginApiAuthLoginPostData, LoginApiAuthLoginPostErrors, LoginApiAuthLoginPostResponses, LogoutApiAuthLogoutPostData, LogoutApiAuthLogoutPostResponses, RateTitleApiMeRatingsTmdbIdPutData, RateTitleApiMeRatingsTmdbIdPutErrors, RateTitleApiMeRatingsTmdbIdPutResponses, ReadUsersMeApiAuthMeGetData, ReadUsersMeApiAuthMeGetResponses, RefreshApiAuthRefreshPostData, RefreshApiAuthRefreshPostResponses, RegisterApiAuthRegisterPostData, RegisterApiAuthRegisterPostErrors, RegisterApiAuthRegisterPostResponses, RemoveFromMyListApiMeListTmdbIdDeleteData, RemoveFromMyListApiMeListTmdbIdDeleteErrors, RemoveFromMyListApiMeListTmdbIdDeleteResponses, RemoveMediaApiMediaRemovePostData, RemoveMediaApiMediaRemovePostErrors, RemoveMediaApiMediaRemovePostResponses, RequestPasswordResetApiAuthRequestPasswordResetPostData, RequestPasswordResetApiAuthRequestPasswordResetPostErrors, RequestPasswordResetApiAuthRequestPasswordResetPostResponses, ResetPasswordApiAuthResetPasswordPostData, ResetPasswordApiAuthResetPasswordPostErrors, ResetPasswordApiAuthResetPasswordPostResponses, SaveProgressApiMeProgressPutData, SaveProgressApiMeProgressPutErrors, SaveProgressApiMeProgressPutResponses, SaveSearchApiMeSearchesPostData, SaveSearchApiMeSearchesPostErrors, SaveSearchApiMeSearchesPostResponses, SearchApiSearchGetData, SearchApiSearchGetErrors, SearchApiSearchGetResponses, SearchMediaApiMediaSearchGetData, SearchMediaApiMediaSearchGetErrors, SearchMediaApiMediaSearchGetResponses, SearchSuggestionsApiSearchSuggestionsGetData, SearchSuggestionsApiSearchSuggestionsGetResponses, StartPlayApiPlayPostData, StartPlayApiPlayPostErrors, StartPlayApiPlayPostResponses, StreamFileApiStreamFileIdGetData, StreamFileApiStreamFileIdGetErrors, StreamFileApiStreamFileIdGetResponses, SubtitleTrackApiSubtitlesFileIdTrackIdVttGetData, SubtitleTrackApiSubtitlesFileIdTrackIdVttGetErrors, SubtitleTrackApiSubtitlesFileIdTrackIdVttGetResponses, UpdatePreferencesApiMePreferencesPutData, UpdatePreferencesApiMePreferencesPutErrors, UpdatePreferencesApiMePreferencesPutResponses } from './types.gen';
+import type { AddToMyListApiMeListTitleIdPutData, AddToMyListApiMeListTitleIdPutErrors, AddToMyListApiMeListTitleIdPutResponses, BrowseTitlesApiBrowseKindGetData, BrowseTitlesApiBrowseKindGetErrors, BrowseTitlesApiBrowseKindGetResponses, ClearProgressApiMeProgressFileIdDeleteData, ClearProgressApiMeProgressFileIdDeleteErrors, ClearProgressApiMeProgressFileIdDeleteResponses, ClearRatingApiMeRatingsTitleIdDeleteData, ClearRatingApiMeRatingsTitleIdDeleteErrors, ClearRatingApiMeRatingsTitleIdDeleteResponses, CreateRequestApiRequestsPostData, CreateRequestApiRequestsPostErrors, CreateRequestApiRequestsPostResponses, CreateRequestsApiRequestsBatchPostData, CreateRequestsApiRequestsBatchPostErrors, CreateRequestsApiRequestsBatchPostResponses, GetAvailabilityApiTitlesAvailabilityPostData, GetAvailabilityApiTitlesAvailabilityPostErrors, GetAvailabilityApiTitlesAvailabilityPostResponses, GetFeaturedApiBrowseKindFeaturedGetData, GetFeaturedApiBrowseKindFeaturedGetErrors, GetFeaturedApiBrowseKindFeaturedGetResponses, GetHomeApiHomeGetData, GetHomeApiHomeGetErrors, GetHomeApiHomeGetResponses, GetLibraryItemApiMediaLibraryMediaTypeIdGetData, GetLibraryItemApiMediaLibraryMediaTypeIdGetErrors, GetLibraryItemApiMediaLibraryMediaTypeIdGetResponses, GetMyListApiMeListGetData, GetMyListApiMeListGetErrors, GetMyListApiMeListGetResponses, GetPreferencesApiMePreferencesGetData, GetPreferencesApiMePreferencesGetResponses, GetRecommendedTitlesApiTitlesTitleIdRecommendedGetData, GetRecommendedTitlesApiTitlesTitleIdRecommendedGetErrors, GetRecommendedTitlesApiTitlesTitleIdRecommendedGetResponses, GetTitleAnimeApiTitlesTitleIdAnimeGetData, GetTitleAnimeApiTitlesTitleIdAnimeGetErrors, GetTitleAnimeApiTitlesTitleIdAnimeGetResponses, GetTitleApiTitlesTitleIdGetData, GetTitleApiTitlesTitleIdGetErrors, GetTitleApiTitlesTitleIdGetResponses, GetTitleSeasonApiTitlesTitleIdSeasonsSeasonNumberGetData, GetTitleSeasonApiTitlesTitleIdSeasonsSeasonNumberGetErrors, GetTitleSeasonApiTitlesTitleIdSeasonsSeasonNumberGetResponses, HealthCheckApiHealthGetData, HealthCheckApiHealthGetResponses, HlsPlaylistApiHlsFileIdQualityIndexM3U8GetData, HlsPlaylistApiHlsFileIdQualityIndexM3U8GetErrors, HlsPlaylistApiHlsFileIdQualityIndexM3U8GetResponses, HlsSegmentApiHlsFileIdQualityIndexTsGetData, HlsSegmentApiHlsFileIdQualityIndexTsGetErrors, HlsSegmentApiHlsFileIdQualityIndexTsGetResponses, ListLibraryApiMediaLibraryGetData, ListLibraryApiMediaLibraryGetResponses, LoginApiAuthLoginPostData, LoginApiAuthLoginPostErrors, LoginApiAuthLoginPostResponses, LogoutApiAuthLogoutPostData, LogoutApiAuthLogoutPostResponses, RateTitleApiMeRatingsTitleIdPutData, RateTitleApiMeRatingsTitleIdPutErrors, RateTitleApiMeRatingsTitleIdPutResponses, ReadUsersMeApiAuthMeGetData, ReadUsersMeApiAuthMeGetResponses, RefreshApiAuthRefreshPostData, RefreshApiAuthRefreshPostResponses, RegisterApiAuthRegisterPostData, RegisterApiAuthRegisterPostErrors, RegisterApiAuthRegisterPostResponses, RemoveFromMyListApiMeListTitleIdDeleteData, RemoveFromMyListApiMeListTitleIdDeleteErrors, RemoveFromMyListApiMeListTitleIdDeleteResponses, RemoveMediaApiMediaRemovePostData, RemoveMediaApiMediaRemovePostErrors, RemoveMediaApiMediaRemovePostResponses, RequestPasswordResetApiAuthRequestPasswordResetPostData, RequestPasswordResetApiAuthRequestPasswordResetPostErrors, RequestPasswordResetApiAuthRequestPasswordResetPostResponses, ResetPasswordApiAuthResetPasswordPostData, ResetPasswordApiAuthResetPasswordPostErrors, ResetPasswordApiAuthResetPasswordPostResponses, SaveProgressApiMeProgressPutData, SaveProgressApiMeProgressPutErrors, SaveProgressApiMeProgressPutResponses, SearchApiSearchGetData, SearchApiSearchGetErrors, SearchApiSearchGetResponses, SearchMediaApiMediaSearchGetData, SearchMediaApiMediaSearchGetErrors, SearchMediaApiMediaSearchGetResponses, SearchSuggestionsApiSearchSuggestionsGetData, SearchSuggestionsApiSearchSuggestionsGetResponses, StartPlayApiPlayPostData, StartPlayApiPlayPostErrors, StartPlayApiPlayPostResponses, StreamFileApiStreamFileIdGetData, StreamFileApiStreamFileIdGetErrors, StreamFileApiStreamFileIdGetResponses, SubtitleTrackApiSubtitlesFileIdTrackIdVttGetData, SubtitleTrackApiSubtitlesFileIdTrackIdVttGetErrors, SubtitleTrackApiSubtitlesFileIdTrackIdVttGetResponses, UpdatePreferencesApiMePreferencesPutData, UpdatePreferencesApiMePreferencesPutErrors, UpdatePreferencesApiMePreferencesPutResponses } from './types.gen';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -200,14 +200,9 @@ export const resetPasswordApiAuthResetPasswordPost = <ThrowOnError extends boole
  *
  * Return Home: the hero carousel and every row on the page.
  *
- * Continue watching comes back empty until the streaming slice lands, as
- * does "Because you loved" for anyone who hasn't rated anything yet; the
- * client hides any row with no items.
- *
- * Raises:
- * HTTPException: 502 if TMDB can't be reached.
+ * The client hides any row with no items.
  */
-export const getHomeApiHomeGet = <ThrowOnError extends boolean = false>(options?: Options<GetHomeApiHomeGetData, ThrowOnError>) => (options?.client ?? client).get<GetHomeApiHomeGetResponses, unknown, ThrowOnError>({
+export const getHomeApiHomeGet = <ThrowOnError extends boolean = false>(options?: Options<GetHomeApiHomeGetData, ThrowOnError>) => (options?.client ?? client).get<GetHomeApiHomeGetResponses, GetHomeApiHomeGetErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
     url: '/api/home',
     ...options
@@ -217,9 +212,6 @@ export const getHomeApiHomeGet = <ThrowOnError extends boolean = false>(options?
  * Get Featured
  *
  * Return a category page's Featured view: the hero plus its rows.
- *
- * Raises:
- * HTTPException: 502 if TMDB can't be reached.
  */
 export const getFeaturedApiBrowseKindFeaturedGet = <ThrowOnError extends boolean = false>(options: Options<GetFeaturedApiBrowseKindFeaturedGetData, ThrowOnError>) => (options.client ?? client).get<GetFeaturedApiBrowseKindFeaturedGetResponses, GetFeaturedApiBrowseKindFeaturedGetErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
@@ -232,12 +224,7 @@ export const getFeaturedApiBrowseKindFeaturedGet = <ThrowOnError extends boolean
  *
  * Return one page of the Browse all grid.
  *
- * The server's own titles come first in the chosen order, then titles from
- * TMDB that the server doesn't have. There is no total: TMDB's half has no
- * end, so `has_more` is what Load more reads.
- *
- * Raises:
- * HTTPException: 502 if TMDB can't be reached.
+ * The server's own titles and what's popular on the indexers.
  */
 export const browseTitlesApiBrowseKindGet = <ThrowOnError extends boolean = false>(options: Options<BrowseTitlesApiBrowseKindGetData, ThrowOnError>) => (options.client ?? client).get<BrowseTitlesApiBrowseKindGetResponses, BrowseTitlesApiBrowseKindGetErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
@@ -281,14 +268,10 @@ export const getMyListApiMeListGet = <ThrowOnError extends boolean = false>(opti
  * Remove From My List
  *
  * Remove a title from the list. Idempotent.
- *
- * Raises:
- * HTTPException: 404 if TMDB has no such title, 502 if TMDB can't be
- * reached.
  */
-export const removeFromMyListApiMeListTmdbIdDelete = <ThrowOnError extends boolean = false>(options: Options<RemoveFromMyListApiMeListTmdbIdDeleteData, ThrowOnError>) => (options.client ?? client).delete<RemoveFromMyListApiMeListTmdbIdDeleteResponses, RemoveFromMyListApiMeListTmdbIdDeleteErrors, ThrowOnError>({
+export const removeFromMyListApiMeListTitleIdDelete = <ThrowOnError extends boolean = false>(options: Options<RemoveFromMyListApiMeListTitleIdDeleteData, ThrowOnError>) => (options.client ?? client).delete<RemoveFromMyListApiMeListTitleIdDeleteResponses, RemoveFromMyListApiMeListTitleIdDeleteErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
-    url: '/api/me/list/{tmdb_id}',
+    url: '/api/me/list/{title_id}',
     ...options
 });
 
@@ -298,12 +281,11 @@ export const removeFromMyListApiMeListTmdbIdDelete = <ThrowOnError extends boole
  * Save a title. Idempotent.
  *
  * Raises:
- * HTTPException: 404 if TMDB has no such title, 502 if TMDB can't be
- * reached.
+ * HTTPException: 404 if there is no such title.
  */
-export const addToMyListApiMeListTmdbIdPut = <ThrowOnError extends boolean = false>(options: Options<AddToMyListApiMeListTmdbIdPutData, ThrowOnError>) => (options.client ?? client).put<AddToMyListApiMeListTmdbIdPutResponses, AddToMyListApiMeListTmdbIdPutErrors, ThrowOnError>({
+export const addToMyListApiMeListTitleIdPut = <ThrowOnError extends boolean = false>(options: Options<AddToMyListApiMeListTitleIdPutData, ThrowOnError>) => (options.client ?? client).put<AddToMyListApiMeListTitleIdPutResponses, AddToMyListApiMeListTitleIdPutErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
-    url: '/api/me/list/{tmdb_id}',
+    url: '/api/me/list/{title_id}',
     ...options
 });
 
@@ -311,14 +293,10 @@ export const addToMyListApiMeListTmdbIdPut = <ThrowOnError extends boolean = fal
  * Clear Rating
  *
  * Clear a rating. Idempotent.
- *
- * Raises:
- * HTTPException: 404 if TMDB has no such title, 502 if TMDB can't be
- * reached.
  */
-export const clearRatingApiMeRatingsTmdbIdDelete = <ThrowOnError extends boolean = false>(options: Options<ClearRatingApiMeRatingsTmdbIdDeleteData, ThrowOnError>) => (options.client ?? client).delete<ClearRatingApiMeRatingsTmdbIdDeleteResponses, ClearRatingApiMeRatingsTmdbIdDeleteErrors, ThrowOnError>({
+export const clearRatingApiMeRatingsTitleIdDelete = <ThrowOnError extends boolean = false>(options: Options<ClearRatingApiMeRatingsTitleIdDeleteData, ThrowOnError>) => (options.client ?? client).delete<ClearRatingApiMeRatingsTitleIdDeleteResponses, ClearRatingApiMeRatingsTitleIdDeleteErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
-    url: '/api/me/ratings/{tmdb_id}',
+    url: '/api/me/ratings/{title_id}',
     ...options
 });
 
@@ -328,59 +306,17 @@ export const clearRatingApiMeRatingsTmdbIdDelete = <ThrowOnError extends boolean
  * Rate a title: Hate -2, Dislike -1, Like 1, Love 2.
  *
  * Raises:
- * HTTPException: 404 if TMDB has no such title, 422 if the value isn't
- * one of the four levels, 502 if TMDB can't be reached.
+ * HTTPException: 404 if there is no such title, 422 if the value isn't
+ * one of the four levels.
  */
-export const rateTitleApiMeRatingsTmdbIdPut = <ThrowOnError extends boolean = false>(options: Options<RateTitleApiMeRatingsTmdbIdPutData, ThrowOnError>) => (options.client ?? client).put<RateTitleApiMeRatingsTmdbIdPutResponses, RateTitleApiMeRatingsTmdbIdPutErrors, ThrowOnError>({
+export const rateTitleApiMeRatingsTitleIdPut = <ThrowOnError extends boolean = false>(options: Options<RateTitleApiMeRatingsTitleIdPutData, ThrowOnError>) => (options.client ?? client).put<RateTitleApiMeRatingsTitleIdPutResponses, RateTitleApiMeRatingsTitleIdPutErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
-    url: '/api/me/ratings/{tmdb_id}',
+    url: '/api/me/ratings/{title_id}',
     ...options,
     headers: {
         'Content-Type': 'application/json',
         ...options.headers
     }
-});
-
-/**
- * Clear Searches
- *
- * Forget every remembered search. Idempotent.
- */
-export const clearSearchesApiMeSearchesDelete = <ThrowOnError extends boolean = false>(options?: Options<ClearSearchesApiMeSearchesDeleteData, ThrowOnError>) => (options?.client ?? client).delete<ClearSearchesApiMeSearchesDeleteResponses, unknown, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
-    url: '/api/me/searches',
-    ...options
-});
-
-/**
- * Save Search
- *
- * Remember a finished search - Enter was pressed, or a result was opened.
- *
- * Not every keystroke: the client only calls this when a search is actually
- * committed, because a list of the prefixes somebody typed is not a list of
- * what they searched for. Saving a query that's already remembered moves it
- * to the top rather than repeating it.
- */
-export const saveSearchApiMeSearchesPost = <ThrowOnError extends boolean = false>(options: Options<SaveSearchApiMeSearchesPostData, ThrowOnError>) => (options.client ?? client).post<SaveSearchApiMeSearchesPostResponses, SaveSearchApiMeSearchesPostErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
-    url: '/api/me/searches',
-    ...options,
-    headers: {
-        'Content-Type': 'application/json',
-        ...options.headers
-    }
-});
-
-/**
- * Forget Search
- *
- * Forget one remembered search. Idempotent.
- */
-export const forgetSearchApiMeSearchesSearchIdDelete = <ThrowOnError extends boolean = false>(options: Options<ForgetSearchApiMeSearchesSearchIdDeleteData, ThrowOnError>) => (options.client ?? client).delete<ForgetSearchApiMeSearchesSearchIdDeleteResponses, ForgetSearchApiMeSearchesSearchIdDeleteErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
-    url: '/api/me/searches/{search_id}',
-    ...options
 });
 
 /**
@@ -389,7 +325,7 @@ export const forgetSearchApiMeSearchesSearchIdDelete = <ThrowOnError extends boo
  * Record how far through a file the viewer is.
  *
  * Called every ten seconds while playing, and again on pause and on close,
- * so this is the hottest write in the app: one upsert, no reads around it.
+ * so this is the hottest write in the app.
  *
  * A position under PROGRESS_MIN_SECONDS is dropped rather than stored, and
  * the response says so with `saved: false`. That is a successful call -
@@ -397,7 +333,7 @@ export const forgetSearchApiMeSearchesSearchIdDelete = <ThrowOnError extends boo
  * the player needs to do about it.
  *
  * Raises:
- * HTTPException: 404 if there is no such file.
+ * HTTPException: 404 for the first save of something the server hasn't got.
  */
 export const saveProgressApiMeProgressPut = <ThrowOnError extends boolean = false>(options: Options<SaveProgressApiMeProgressPutData, ThrowOnError>) => (options.client ?? client).put<SaveProgressApiMeProgressPutResponses, SaveProgressApiMeProgressPutErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
@@ -416,9 +352,6 @@ export const saveProgressApiMeProgressPut = <ThrowOnError extends boolean = fals
  *
  * The row is deleted rather than zeroed, so the title leaves Continue
  * watching rather than sitting at the front of it at 0%.
- *
- * Raises:
- * HTTPException: 404 if there is no such file.
  */
 export const clearProgressApiMeProgressFileIdDelete = <ThrowOnError extends boolean = false>(options: Options<ClearProgressApiMeProgressFileIdDeleteData, ThrowOnError>) => (options.client ?? client).delete<ClearProgressApiMeProgressFileIdDeleteResponses, ClearProgressApiMeProgressFileIdDeleteErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
@@ -541,14 +474,13 @@ export const removeMediaApiMediaRemovePost = <ThrowOnError extends boolean = fal
  *
  * Everything the player needs to open, in one call.
  *
- * Locates the file, probes it the first time it is played, decides between
+ * Locates the file, probes it, decides between
  * direct play and HLS, mints the signed URLs, and reads back where this
  * viewer got to last time.
  *
  * Raises:
- * HTTPException: 404 if TMDB has no such title, 409 if there is nothing
- * playable on the server, 502 if TMDB can't be reached, 503 if
- * streaming isn't configured.
+ * HTTPException: 404 if there is no such title, 409 if there is nothing
+ * playable on the server, 503 if streaming isn't configured.
  */
 export const startPlayApiPlayPost = <ThrowOnError extends boolean = false>(options: Options<StartPlayApiPlayPostData, ThrowOnError>) => (options.client ?? client).post<StartPlayApiPlayPostResponses, StartPlayApiPlayPostErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
@@ -634,9 +566,8 @@ export const subtitleTrackApiSubtitlesFileIdTrackIdVttGet = <ThrowOnError extend
  * clicked can redraw its badge without refetching the title.
  *
  * Raises:
- * HTTPException: 404 if TMDB has no such title, 409 if the title can't
- * be requested at all (a show with no TVDB id), 429 if the user is
- * out of requests for today, 502 if TMDB can't be reached.
+ * HTTPException: 404 if there is no such title, 429 if the user is out of
+ * requests for today.
  */
 export const createRequestApiRequestsPost = <ThrowOnError extends boolean = false>(options: Options<CreateRequestApiRequestsPostData, ThrowOnError>) => (options.client ?? client).post<CreateRequestApiRequestsPostResponses, CreateRequestApiRequestsPostErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
@@ -674,13 +605,10 @@ export const createRequestsApiRequestsBatchPost = <ThrowOnError extends boolean 
 /**
  * Search
  *
- * Search titles, people, and genres.
- *
- * The counts are taken before `kind` is applied, so the type chips say what
- * pressing each of them would show rather than what the current one does.
+ * Search the server and Prowlarr's indexers for titles, and the genres here.
  *
  * Raises:
- * HTTPException: 502 if TMDB can't be reached.
+ * HTTPException: 503 if Sonarr and Radarr couldn't name what was found.
  */
 export const searchApiSearchGet = <ThrowOnError extends boolean = false>(options: Options<SearchApiSearchGetData, ThrowOnError>) => (options.client ?? client).get<SearchApiSearchGetResponses, SearchApiSearchGetErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
@@ -691,11 +619,7 @@ export const searchApiSearchGet = <ThrowOnError extends boolean = false>(options
 /**
  * Search Suggestions
  *
- * Return the search start screen: this user's recent searches, what's
- * popular on TMDB this week, and the genre tiles.
- *
- * Raises:
- * HTTPException: 502 if TMDB can't be reached.
+ * Return the popular titles and genre tiles for the search start screen.
  */
 export const searchSuggestionsApiSearchSuggestionsGet = <ThrowOnError extends boolean = false>(options?: Options<SearchSuggestionsApiSearchSuggestionsGetData, ThrowOnError>) => (options?.client ?? client).get<SearchSuggestionsApiSearchSuggestionsGetResponses, unknown, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
@@ -704,31 +628,12 @@ export const searchSuggestionsApiSearchSuggestionsGet = <ThrowOnError extends bo
 });
 
 /**
- * Get Person
- *
- * Return one person, their role, and their titles with availability.
- *
- * No `kind` here, unlike the title routes: TMDB numbers people in their own
- * namespace, so the id is unambiguous on its own.
- *
- * Raises:
- * HTTPException: 404 if TMDB has no such person, 502 if TMDB can't be
- * reached.
- */
-export const getPersonApiPeopleTmdbIdGet = <ThrowOnError extends boolean = false>(options: Options<GetPersonApiPeopleTmdbIdGetData, ThrowOnError>) => (options.client ?? client).get<GetPersonApiPeopleTmdbIdGetResponses, GetPersonApiPeopleTmdbIdGetErrors, ThrowOnError>({
-    security: [{ scheme: 'bearer', type: 'http' }],
-    url: '/api/people/{tmdb_id}',
-    ...options
-});
-
-/**
  * Get Availability
  *
  * Return where each of the named titles stands on the server, right now.
  *
- * A POST because the batch is a list of (id, kind) pairs rather than one id,
- * and it is still a read: nothing is created, and calling it twice says the
- * same thing. What it writes is the availability cache, which is a cache.
+ * A POST because the batch is a list, and it is still a read: nothing is
+ * created, and calling it twice says the same thing.
  *
  * This is the one endpoint that re-reads Sonarr and Radarr rather than
  * answering from the library snapshot, because it exists to drive a progress
@@ -753,17 +658,50 @@ export const getAvailabilityApiTitlesAvailabilityPost = <ThrowOnError extends bo
  *
  * Return everything the detail page shows for one title.
  *
- * Metadata comes from TMDB; availability comes from Sonarr or Radarr and is
- * cached, so opening the same title twice in quick succession doesn't read
- * them twice.
+ * It comes from Sonarr or Radarr, and the cast, crew, trailer and the seasons
+ * of a show the server hasn't got from TMDB. All of it is cached.
  *
  * Raises:
- * HTTPException: 404 if TMDB has no such title, 502 if TMDB can't be
- * reached.
+ * HTTPException: 404 if there is no such title.
  */
-export const getTitleApiTitlesTmdbIdGet = <ThrowOnError extends boolean = false>(options: Options<GetTitleApiTitlesTmdbIdGetData, ThrowOnError>) => (options.client ?? client).get<GetTitleApiTitlesTmdbIdGetResponses, GetTitleApiTitlesTmdbIdGetErrors, ThrowOnError>({
+export const getTitleApiTitlesTitleIdGet = <ThrowOnError extends boolean = false>(options: Options<GetTitleApiTitlesTitleIdGetData, ThrowOnError>) => (options.client ?? client).get<GetTitleApiTitlesTitleIdGetResponses, GetTitleApiTitlesTitleIdGetErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
-    url: '/api/titles/{tmdb_id}',
+    url: '/api/titles/{title_id}',
+    ...options
+});
+
+/**
+ * Get Title Anime
+ *
+ * Return what AniDB adds to an anime's detail page, or null if it has nothing.
+ *
+ * Apart from the details themselves, because the first time anybody opens an
+ * anime Shoko downloads its record, which can take several seconds.
+ *
+ * Raises:
+ * HTTPException: 404 if there is no such title.
+ */
+export const getTitleAnimeApiTitlesTitleIdAnimeGet = <ThrowOnError extends boolean = false>(options: Options<GetTitleAnimeApiTitlesTitleIdAnimeGetData, ThrowOnError>) => (options.client ?? client).get<GetTitleAnimeApiTitlesTitleIdAnimeGetResponses, GetTitleAnimeApiTitlesTitleIdAnimeGetErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/titles/{title_id}/anime',
+    ...options
+});
+
+/**
+ * Get Recommended Titles
+ *
+ * Return what TMDB recommends to people who liked this title, leaving out
+ * anything that neither the server nor an indexer has.
+ *
+ * Slow the first time, because the indexers are searched for each one.
+ * ``indexers=false`` answers at once with those already known to be had.
+ *
+ * Raises:
+ * HTTPException: 404 if there is no such title.
+ */
+export const getRecommendedTitlesApiTitlesTitleIdRecommendedGet = <ThrowOnError extends boolean = false>(options: Options<GetRecommendedTitlesApiTitlesTitleIdRecommendedGetData, ThrowOnError>) => (options.client ?? client).get<GetRecommendedTitlesApiTitlesTitleIdRecommendedGetResponses, GetRecommendedTitlesApiTitlesTitleIdRecommendedGetErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/titles/{title_id}/recommended',
     ...options
 });
 
@@ -773,11 +711,11 @@ export const getTitleApiTitlesTmdbIdGet = <ThrowOnError extends boolean = false>
  * Return one season's episodes, with each episode's state on this server.
  *
  * Raises:
- * HTTPException: 404 if TMDB has no such title or season, or the title
- * is a movie; 502 if TMDB can't be reached.
+ * HTTPException: 404 if there is no such title or season, or the title
+ * is a movie.
  */
-export const getTitleSeasonApiTitlesTmdbIdSeasonsSeasonNumberGet = <ThrowOnError extends boolean = false>(options: Options<GetTitleSeasonApiTitlesTmdbIdSeasonsSeasonNumberGetData, ThrowOnError>) => (options.client ?? client).get<GetTitleSeasonApiTitlesTmdbIdSeasonsSeasonNumberGetResponses, GetTitleSeasonApiTitlesTmdbIdSeasonsSeasonNumberGetErrors, ThrowOnError>({
+export const getTitleSeasonApiTitlesTitleIdSeasonsSeasonNumberGet = <ThrowOnError extends boolean = false>(options: Options<GetTitleSeasonApiTitlesTitleIdSeasonsSeasonNumberGetData, ThrowOnError>) => (options.client ?? client).get<GetTitleSeasonApiTitlesTitleIdSeasonsSeasonNumberGetResponses, GetTitleSeasonApiTitlesTitleIdSeasonsSeasonNumberGetErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
-    url: '/api/titles/{tmdb_id}/seasons/{season_number}',
+    url: '/api/titles/{title_id}/seasons/{season_number}',
     ...options
 });

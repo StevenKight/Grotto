@@ -161,14 +161,19 @@ async def test_admin_remove_of_unknown_id_is_not_found(
     assert response.status_code == 404
 
 
+async def test_a_library_that_is_down_is_a_502(client, admin_headers, mock_requests):
+    """Nothing is registered, so every connection is refused."""
+    response = await client.get("/api/media/library", headers=admin_headers)
+    assert response.status_code == 502
+
+
 class TestLibraryIdentifiers:
     """
     /media/library has to say how to reach a title elsewhere in Grotto.
 
     external_id is whichever id the backend is keyed by - TVDB for a series,
-    TMDB for a movie - which is not the id the title endpoints take. Handing
-    out only that one invites a TVDB id being passed where a TMDB id belongs,
-    which resolves to a completely different title rather than failing.
+    TMDB for a movie - and the one title ids are made from. A series' tmdb_id
+    names a different show there.
     """
 
     async def test_series_carries_its_tmdb_id_separately(
@@ -181,8 +186,8 @@ class TestLibraryIdentifiers:
         assert response.status_code == 200, response.text
 
         series = next(i for i in response.json() if i["media_type"] == "series")
-        assert series["external_id"] == 81189  # TVDB, what Sonarr is keyed by
-        assert series["tmdb_id"] == 1396  # what /titles/{id} takes
+        assert series["external_id"] == 81189  # TVDB, as in "tv-81189"
+        assert series["tmdb_id"] == 1396
 
     async def test_movie_reports_the_same_id_in_both(
         self, client, admin_headers, fake_sonarr, fake_radarr

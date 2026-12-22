@@ -1,15 +1,19 @@
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager, suppress
 
 import yaml
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from app.config import IS_TESTING, get_settings
 from app.db.database import AsyncSessionLocal, engine
 from app.routes import router
+from app.services.library import LibraryUnavailableError, TitleNotFoundError
+from app.services.popular import REFRESH_INTERVAL_SECONDS, refresh_popular
 from app.services.requests import RequestService
-from app.services.stream import HlsService, MediaFileService
+from app.services.stream import HlsService
 from app.utils.logger import setup_logger
 
 settings = get_settings()
@@ -20,8 +24,18 @@ logger = setup_logger(__name__)
 # failed - a minute is quick enough that a Sonarr restart costs nobody much.
 DISPATCH_INTERVAL_SECONDS = 60
 
+# Every blocking call goes through these: file reads for playback, and requests
+# to Sonarr, Radarr and Prowlarr that can take a minute. The default is about one
+# per core, which a few slow searches would use up.
+WORKER_THREADS = 64
 
-async def _run_forever(name: str, interval_seconds: int, pass_fn) -> None:
+# How often cached HLS segments nobody is watching are cleared out.
+SWEEP_INTERVAL_SECONDS = 900
+
+
+async def _run_forever(
+    name: str, interval_seconds: int, pass_fn, at_start: bool = False
+) -> None:
     """
     Run one background pass on a timer, for as long as the process lives.
 
@@ -34,14 +48,16 @@ async def _run_forever(name: str, interval_seconds: int, pass_fn) -> None:
     the next pass happens on schedule, because a silently dead background loop
     is worse than a noisy one - it leaves work undone with nothing to say so.
     """
-    while True:
+    if not at_start:
         await asyncio.sleep(interval_seconds)
+    while True:
         try:
             await pass_fn()
         except asyncio.CancelledError:
             raise
         except Exception as e:
             logger.error(f"{name} pass failed: {e}")
+        await asyncio.sleep(interval_seconds)
 
 
 async def dispatch_requests_pass() -> None:
@@ -52,22 +68,8 @@ async def dispatch_requests_pass() -> None:
         logger.info(f"Dispatched {sent} pending request(s)")
 
 
-async def probe_pass() -> None:
-    """
-    Read any media files nothing has looked inside yet.
-
-    A sweeper rather than the main path: everything the player touches is
-    probed inline on the first play, so this only picks up rows written by
-    something that listed a file without playing it. It also clears out HLS
-    segments nobody has asked for lately, since both are housekeeping over
-    the same cache.
-    """
-    settings = get_settings()
-    async with AsyncSessionLocal() as db:
-        probed = await MediaFileService().reprobe_unread(db, settings.PROBE_BATCH_LIMIT)
-    if probed:
-        logger.info(f"Probed {probed} media file(s)")
-
+async def sweep_segments_pass() -> None:
+    """Delete HLS segments nobody has asked for lately."""
     swept = await asyncio.to_thread(HlsService().sweep)
     if swept:
         logger.info(f"Swept {swept} idle HLS cache director{'y' if swept == 1 else 'ies'}")
@@ -84,15 +86,19 @@ async def lifespan(app: FastAPI):
     """
     # Startup
     logger.info("Starting application")
+    asyncio.get_running_loop().set_default_executor(ThreadPoolExecutor(WORKER_THREADS))
     jobs: list[asyncio.Task] = []
     try:
         with open("openapi.yaml", "w") as f:
             yaml.dump(app.openapi(), f, allow_unicode=True, sort_keys=False)
         logger.info("OpenAPI schema written to openapi.yaml")
+        if not settings.SHOKO_API_KEY:
+            logger.warning("No SHOKO_API_KEY, so fansub releases won't be recognized")
+        if not settings.TMDB_API_KEY:
+            logger.warning("No TMDB_API_KEY, so title pages will have less on them")
 
         # Not under test: the suite is hermetic and a loop waking up mid-test
-        # to talk to a faked Sonarr, or to shell out to ffprobe, would make it
-        # anything but.
+        # to talk to a faked Sonarr would make it anything but.
         if not IS_TESTING:
             jobs.append(
                 asyncio.create_task(
@@ -106,7 +112,18 @@ async def lifespan(app: FastAPI):
             jobs.append(
                 asyncio.create_task(
                     _run_forever(
-                        "File probe", settings.PROBE_INTERVAL_SECONDS, probe_pass
+                        "Segment sweep", SWEEP_INTERVAL_SECONDS, sweep_segments_pass
+                    )
+                )
+            )
+            # At once too, or the first page after a restart waits for it.
+            jobs.append(
+                asyncio.create_task(
+                    _run_forever(
+                        "Popular titles",
+                        REFRESH_INTERVAL_SECONDS,
+                        refresh_popular,
+                        at_start=True,
                     )
                 )
             )
@@ -147,6 +164,18 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+
+@app.exception_handler(TitleNotFoundError)
+async def title_not_found(_: Request, error: TitleNotFoundError) -> JSONResponse:
+    return JSONResponse({"detail": str(error)}, status_code=404)
+
+
+@app.exception_handler(LibraryUnavailableError)
+async def library_unavailable(_: Request, error: LibraryUnavailableError) -> JSONResponse:
+    return JSONResponse({"detail": str(error)}, status_code=503)
+
 
 # Include router
 app.include_router(router, prefix="/api")

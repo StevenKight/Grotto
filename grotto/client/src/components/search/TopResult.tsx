@@ -7,7 +7,7 @@ import { useAvailabilityWatch, useTitleState } from '@/context/TitleStateContext
 import { isPlayable } from '@/lib/availability'
 import { KIND_LABEL } from '@/lib/kindLabel'
 import { playLabel } from '@/lib/playback'
-import { formatScore, tmdbImage } from '@/lib/tmdb'
+import { artUrl, formatScore } from '@/lib/format'
 
 /**
  * The card that leads a search: the one title the query probably meant.
@@ -34,14 +34,15 @@ export default function TopResult({
   useAvailabilityWatch(item)
 
   const availability = state.availability
-  const art = tmdbImage(item.backdrop_path, 'w780') ?? tmdbImage(item.poster_path, 'w500')
+  const isSeries = item.title_id.startsWith('tv-')
+  const art = artUrl(item.backdrop_path) ?? artUrl(item.poster_path)
   const score = formatScore(item.rating)
 
   // Opening the title from a search result also commits the query to recents:
   // a search you acted on is one worth remembering.
   const openDetail = () => {
     onAct()
-    open(item.tmdb_id, item.kind)
+    open(item.title_id)
   }
 
   return (
@@ -83,7 +84,7 @@ export default function TopResult({
         <div className="mt-2.5">
           <AvailabilityLine
             availability={availability}
-            isSeries={item.kind !== 'movie'}
+            isSeries={isSeries}
           />
         </div>
 
@@ -98,10 +99,9 @@ export default function TopResult({
               onClick={() => {
                 onAct()
                 play({
-                  tmdbId: item.tmdb_id,
-                  kind: item.kind,
-                  season: item.kind === 'movie' ? null : (item.progress?.season ?? 1),
-                  episode: item.kind === 'movie' ? null : (item.progress?.episode ?? 1),
+                  titleId: item.title_id,
+                  season: isSeries ? (item.progress?.season ?? 1) : null,
+                  episode: isSeries ? (item.progress?.episode ?? 1) : null,
                   title: item.title,
                   backdropPath: item.backdrop_path,
                 })
@@ -109,7 +109,7 @@ export default function TopResult({
               className="inline-flex h-10.5 items-center gap-2 rounded-card bg-accent px-4.5 text-sm font-semibold text-on-accent transition-colors hover:bg-accent-hover"
             >
               <Play className="size-4.5 fill-current" aria-hidden="true" />
-              {playLabel(item.progress, item.kind !== 'movie')}
+              {playLabel(item.progress, isSeries)}
             </button>
           ) : (
             state.status === 'missing' && (

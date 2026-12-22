@@ -5,11 +5,9 @@ SQLAlchemy database models for user authentication and account management.
 
 Defines the User model with password hashing, email verification, and password
 reset functionality using bcrypt for secure password storage, the RefreshToken
-model backing rotating refresh tokens, the title cache: Title (TMDB metadata),
-TitleAvailability (where a title stands on the server), and Episode; the files
-behind playback: MediaFile; the per-user state hanging off a title: Request,
-ListItem, Rating, and WatchProgress; and RecentSearch and UserPreferences,
-which are per-user but hang off nothing.
+model backing rotating refresh tokens;
+the per-user state about a title: Request, ListItem, Rating, and WatchProgress;
+and UserPreferences. Titles are not stored: they come from Sonarr and Radarr.
 
 Example:
     from app.db.models import User
@@ -30,17 +28,16 @@ Example:
     await db.commit()
 """
 
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, datetime, timedelta
 
 from passlib.context import CryptContext
 from sqlalchemy import (
-    BigInteger,
     Boolean,
     Column,
-    Date,
     DateTime,
     Float,
     ForeignKey,
+    Index,
     Integer,
     String,
     Text,
@@ -59,20 +56,17 @@ pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 ROLE_ADMIN = "admin"
 ROLE_USER = "user"
 
-# The kinds of title Grotto knows about. Anime is a show (or movie) that met
-# the anime rule in services/tmdb.py; it is a separate kind because it gets
-# its own browse surface and its own Sonarr root folder.
+# The kinds of title Grotto knows about. Anime is a show (or movie) that
+# looked like anime when its row was written; it is a separate kind because it
+# gets its own browse surface and its own Sonarr root folder.
 KIND_MOVIE = "movie"
 KIND_SHOW = "show"
 KIND_ANIME = "anime"
 
-# Which backend owns a title's availability.
-SOURCE_SONARR = "sonarr"
-SOURCE_RADARR = "radarr"
-
-# Which TMDB namespace an id belongs to. TMDB numbers movies and TV
-# separately, so an id only identifies a title together with one of these.
-# This is not the same thing as `kind`: anime can be either namespace.
+# Which catalogue a title's id comes from: films are TMDB ids (Radarr), series
+# are TVDB ids (Sonarr). The two number separately, so an id only identifies a
+# title together with one of these. This is not the same thing as `kind`:
+# anime can be either.
 NAMESPACE_MOVIE = "movie"
 NAMESPACE_TV = "tv"
 
@@ -101,10 +95,6 @@ REQUEST_OPEN_STATUSES = (REQUEST_PENDING, REQUEST_SENT)
 
 # How many dispatch attempts a request gets before it is given up on.
 REQUEST_MAX_ATTEMPTS = 3
-
-# How many recent searches one user keeps. The search start screen shows six,
-# and anything older is trimmed as the seventh is saved.
-RECENT_SEARCH_LIMIT = 6
 
 # Which transport the player was handed. Stored nowhere - it is recomputed on
 # every /play - but named here because both the stream route and the client
@@ -310,271 +300,36 @@ class RefreshToken(Base):
             self.revoked_at = utcnow()
 
 
-class Title(Base):
+class TitleKeyMixin:
     """
-    Grotto's cached copy of a TMDB title.
+    Which title a row is about.
 
-    Every screen keys off ``tmdb_id``. TMDB is the only metadata source, so
-    this table holds whatever the UI needs on a card without a round trip:
-    art, genres, rating, certification. The full detail payload (cast, videos,
-    recommendations) is not stored; it comes from the TMDB service's own cache.
-
-    ``tmdb_id`` is only unique within a namespace - TMDB numbers movies and TV
-    separately - so the natural key is (tmdb_id, tmdb_namespace). ``kind`` is
-    derived metadata rather than part of the key, because anime lives in
-    whichever namespace it was made in.
-
-    Attributes:
-        id: Primary key.
-        tmdb_id: The TMDB id, unique per namespace rather than globally.
-        tmdb_namespace: "movie" or "tv" - which TMDB endpoint the id is for.
-        kind: One of "movie", "show", "anime". What the UI files it under.
-        tvdb_id: TheTVDB id from TMDB's external_ids. Shows need it to reach
-            Sonarr; a show without one can't be requested.
-        imdb_id: IMDb id from external_ids, for outbound links.
-        title: Display title.
-        year: Release or first-air year.
-        poster_path: TMDB poster path, e.g. "/abc.jpg". Not a full URL: the
-            client builds those against the TMDB CDN at the size it needs.
-        backdrop_path: TMDB backdrop path, same form.
-        genres: Genre names, in TMDB's order.
-        tmdb_rating: TMDB's 0-10 vote average.
-        certification: Age rating for the configured region, e.g. "R", "TV-14".
-        runtime: Minutes. Episode runtime for shows.
-        overview: TMDB synopsis.
-        tmdb_fetched_at: When the metadata above was last refreshed.
+    Titles themselves live in Sonarr and Radarr (app/services/library.py), so
+    there is no table to point at.
     """
 
-    __tablename__ = "titles"
-    __table_args__ = (
-        UniqueConstraint("tmdb_id", "tmdb_namespace", name="uq_titles_tmdb_id_namespace"),
-    )
+    namespace = Column(String, nullable=False)
+    external_id = Column(Integer, nullable=False)
 
-    id = Column(Integer, primary_key=True, index=True)
-    tmdb_id = Column(Integer, nullable=False, index=True)
-    tmdb_namespace = Column(String, nullable=False)
-    kind = Column(String, nullable=False)
-    tvdb_id = Column(Integer, nullable=True, index=True)
-    imdb_id = Column(String, nullable=True)
+    @property
+    def title_key(self) -> tuple[str, int]:
+        return self.namespace, self.external_id
+
+
+class StoredTitleMixin(TitleKeyMixin):
+    """The same, plus enough to show a title neither library holds."""
+
     title = Column(String, nullable=False)
     year = Column(Integer, nullable=True)
-    poster_path = Column(String, nullable=True)
-    backdrop_path = Column(String, nullable=True)
-    genres = Column(JSON, nullable=False, default=list)
-    tmdb_rating = Column(Float, nullable=True)
-    certification = Column(String, nullable=True)
-    runtime = Column(Integer, nullable=True)
-    overview = Column(Text, nullable=True)
-    tmdb_fetched_at = Column(DateTime, nullable=True)
-
-    @property
-    def is_series(self) -> bool:
-        """True when this title lives in Sonarr rather than Radarr."""
-        return self.kind in (KIND_SHOW, KIND_ANIME)
+    kind = Column(String, nullable=False)
 
 
-class TitleAvailability(Base):
+class WatchProgress(TitleKeyMixin, Base):
     """
-    The latest snapshot of where a title stands on the server.
+    How far one user got through one film or episode.
 
-    One row per title. Written through whenever something reads a title and
-    finds the snapshot stale, so ``synced_at`` is both the cache timestamp and
-    the freshness check.
-
-    ``available_at`` is the one field that can't be recomputed after the fact:
-    it records the moment a title went from not-ready to ready, which is what
-    "Arrived yesterday" and the arrival notifications read. It is only ever
-    stamped on that transition, never backfilled.
-
-    Attributes:
-        id: Primary key.
-        title_id: The title this describes.
-        source: "sonarr" or "radarr", or None when the title is in neither.
-        source_id: The Sonarr series id or Radarr movie id.
-        status: One of the AvailabilityStatus values.
-        episodes_have: Episodes with a file. None for movies.
-        episodes_total: Episodes Sonarr knows about. None for movies.
-        progress_pct: Download progress 0-100 while status is "downloading".
-        quality: Quality of the file on disk, e.g. "Bluray-1080p".
-        audio_languages: Audio languages in the file, as Sonarr/Radarr's
-            mediaInfo reports them.
-        subtitle_languages: Subtitle languages embedded in the file.
-        monitored: Whether Sonarr/Radarr is watching for this title.
-        available_at: When the title first became ready.
-        synced_at: When this snapshot was taken.
-
-    The two language columns are what the detail page's "On your server" and
-    "Subtitles" lines read. They come from Sonarr/Radarr's mediaInfo, which is
-    free with the availability call. The streaming slice replaces them with
-    ffprobe's answer in ``media_files``, which also knows about external
-    Bazarr subtitles that Sonarr/Radarr can't see.
-    """
-
-    __tablename__ = "title_availability"
-
-    id = Column(Integer, primary_key=True, index=True)
-    title_id = Column(
-        Integer,
-        ForeignKey("titles.id", ondelete="CASCADE"),
-        nullable=False,
-        unique=True,
-        index=True,
-    )
-    source = Column(String, nullable=True)
-    source_id = Column(Integer, nullable=True)
-    status = Column(String, nullable=False)
-    episodes_have = Column(Integer, nullable=True)
-    episodes_total = Column(Integer, nullable=True)
-    progress_pct = Column(Integer, nullable=True)
-    quality = Column(String, nullable=True)
-    audio_languages = Column(JSON, nullable=False, default=list)
-    subtitle_languages = Column(JSON, nullable=False, default=list)
-    monitored = Column(Boolean, nullable=False, default=False)
-    available_at = Column(DateTime, nullable=True)
-    synced_at = Column(DateTime, nullable=False, default=func.now())
-
-    def is_fresh(self, ttl_seconds: int) -> bool:
-        """True when this snapshot is recent enough to serve without re-reading."""
-        if self.synced_at is None:
-            return False
-        return (utcnow() - self.synced_at).total_seconds() < ttl_seconds
-
-
-class Episode(Base):
-    """
-    One episode of a show, as Sonarr and TMDB together describe it.
-
-    Sonarr owns whether the file exists and what's downloading; TMDB owns the
-    name, synopsis, still, and air date. Rows are upserted by
-    (title_id, season, number) whenever a season is read.
-
-    Attributes:
-        id: Primary key.
-        title_id: The show this belongs to.
-        season: Season number. Season 0 is specials.
-        number: Episode number within the season.
-        name: Episode title from TMDB.
-        overview: Episode synopsis from TMDB.
-        air_date: First air date from TMDB.
-        runtime: Minutes.
-        still_path: TMDB still path, e.g. "/abc.jpg".
-        sonarr_episode_id: Sonarr's episode id, used to key the download queue.
-        has_file: Whether Sonarr reports a file on disk.
-        status: One of the AvailabilityStatus values, for this episode alone.
-        progress_pct: Download progress 0-100 while this episode is downloading.
-        synced_at: When this row was last written.
-    """
-
-    __tablename__ = "episodes"
-    __table_args__ = (
-        UniqueConstraint("title_id", "season", "number", name="uq_episodes_title_season_number"),
-    )
-
-    id = Column(Integer, primary_key=True, index=True)
-    title_id = Column(
-        Integer, ForeignKey("titles.id", ondelete="CASCADE"), nullable=False, index=True
-    )
-    season = Column(Integer, nullable=False)
-    number = Column(Integer, nullable=False)
-    name = Column(String, nullable=True)
-    overview = Column(Text, nullable=True)
-    air_date = Column(Date, nullable=True)
-    runtime = Column(Integer, nullable=True)
-    still_path = Column(String, nullable=True)
-    sonarr_episode_id = Column(Integer, nullable=True, index=True)
-    has_file = Column(Boolean, nullable=False, default=False)
-    status = Column(String, nullable=False)
-    progress_pct = Column(Integer, nullable=True)
-    synced_at = Column(DateTime, nullable=False, default=func.now())
-
-    @property
-    def has_aired(self) -> bool:
-        """True when the air date is in the past, or unknown."""
-        if self.air_date is None:
-            return True
-        return self.air_date <= date.today()
-
-
-class MediaFile(Base):
-    """
-    One file on disk, as ffprobe describes it.
-
-    The bridge between Sonarr/Radarr - which know *where* the file is - and the
-    player, which needs to know what is inside it before it can decide between
-    direct play and a transcode. Probed once and then reused: the contents of a
-    file don't change, so ``probed_at`` is a "have we looked at this" marker
-    rather than a cache expiry.
-
-    ``path`` is the path as *this process* can read it, already translated
-    through MEDIA_PATH_MAP, because that is the only form anything here can
-    open. The natural key is the path: Sonarr re-numbers its episode files on
-    an upgrade, and keying on their id would orphan a row - along with the
-    watch progress hanging off it - every time a file was replaced.
-
-    Attributes:
-        id: Primary key. What a signed stream URL names.
-        title_id: The title this file belongs to.
-        episode_id: The episode, for a series. None for a film.
-        path: Absolute path, as this process sees it.
-        size: Bytes, as of the probe. Range requests read the live size.
-        container: Format short name, e.g. "matroska,webm" or "mov,mp4".
-        video_codec: e.g. "h264", "hevc".
-        color_transfer: The transfer curve, e.g. "smpte2084" for HDR10. What
-            decides whether a transcode has to tone-map; stored so finding
-            out doesn't mean re-probing a 27 GB remux.
-        audio_tracks: ``[{index, codec, language, channels, title, default}]``
-            in the player's audio menu order.
-        subtitle_tracks: The same for text tracks, plus ``{source, forced,
-            sdh}``. External Bazarr files are in here too, with their path.
-        duration_s: Length in seconds. What the scrub bar is drawn against.
-        intro_start_s / intro_end_s: The intro's chapter bounds, when the file
-            has a chapter that reads like one. Drives Skip intro.
-        credits_start_s: Where the credits chapter begins, which is when the
-            up-next card is offered.
-        probe_error: Why the last probe failed, or None. A file that can't be
-            probed is still a row, so the next pass doesn't retry it forever
-            and the player can say something useful.
-        probed_at: When ffprobe last read it.
-    """
-
-    __tablename__ = "media_files"
-    __table_args__ = (UniqueConstraint("path", name="uq_media_files_path"),)
-
-    id = Column(Integer, primary_key=True, index=True)
-    title_id = Column(
-        Integer, ForeignKey("titles.id", ondelete="CASCADE"), nullable=False, index=True
-    )
-    episode_id = Column(
-        Integer, ForeignKey("episodes.id", ondelete="CASCADE"), nullable=True, index=True
-    )
-    path = Column(String, nullable=False)
-    size = Column(BigInteger, nullable=True)
-    container = Column(String, nullable=True)
-    video_codec = Column(String, nullable=True)
-    color_transfer = Column(String, nullable=True)
-    audio_tracks = Column(JSON, nullable=False, default=list)
-    subtitle_tracks = Column(JSON, nullable=False, default=list)
-    duration_s = Column(Float, nullable=True)
-    intro_start_s = Column(Float, nullable=True)
-    intro_end_s = Column(Float, nullable=True)
-    credits_start_s = Column(Float, nullable=True)
-    probe_error = Column(Text, nullable=True)
-    probed_at = Column(DateTime, nullable=True)
-
-    @property
-    def is_probed(self) -> bool:
-        """True when ffprobe has read this file and got an answer."""
-        return self.probed_at is not None and self.probe_error is None
-
-
-class WatchProgress(Base):
-    """
-    How far one user got through one file.
-
-    Keyed by (user, media file) rather than (user, title): a show's progress is
-    per episode, and the episode is the file. ``title_id`` is carried alongside
-    so Continue watching can group by title in one query instead of joining
-    back through the file.
+    Keyed by the film or episode rather than the file, so replacing the file
+    with a better copy doesn't lose anybody's place.
 
     ``completed`` is sticky. It is set when the viewer passes
     PROGRESS_COMPLETE_PCT and is never unset by a later save, because
@@ -585,9 +340,8 @@ class WatchProgress(Base):
     Attributes:
         id: Primary key.
         user_id: Whose progress.
-        media_file_id: The file they were watching.
-        title_id: Its title, denormalised for the Continue watching query.
-        episode_id: Its episode, for a series. None for a film.
+        namespace / external_id: The title.
+        season / episode: Which episode, for a series. Both 0 for a film.
         position_s: Where they stopped, in seconds.
         duration_s: The file's length as the player knew it, so "12 minutes
             left" can be computed without re-reading the file.
@@ -597,25 +351,22 @@ class WatchProgress(Base):
 
     __tablename__ = "watch_progress"
     __table_args__ = (
-        UniqueConstraint("user_id", "media_file_id", name="uq_watch_progress_user_file"),
+        UniqueConstraint(
+            "user_id",
+            "namespace",
+            "external_id",
+            "season",
+            "episode",
+            name="uq_watch_progress_user_key",
+        ),
     )
 
     id = Column(Integer, primary_key=True, index=True)
     user_id = Column(
         Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
     )
-    media_file_id = Column(
-        Integer,
-        ForeignKey("media_files.id", ondelete="CASCADE"),
-        nullable=False,
-        index=True,
-    )
-    title_id = Column(
-        Integer, ForeignKey("titles.id", ondelete="CASCADE"), nullable=False, index=True
-    )
-    episode_id = Column(
-        Integer, ForeignKey("episodes.id", ondelete="CASCADE"), nullable=True, index=True
-    )
+    season = Column(Integer, nullable=False, default=0)
+    episode = Column(Integer, nullable=False, default=0)
     position_s = Column(Float, nullable=False, default=0.0)
     duration_s = Column(Float, nullable=True)
     completed = Column(Boolean, nullable=False, default=False)
@@ -668,7 +419,7 @@ class UserPreferences(Base):
     )
 
 
-class Request(Base):
+class Request(StoredTitleMixin, Base):
     """
     One ask for something the server doesn't have yet.
 
@@ -687,7 +438,8 @@ class Request(Base):
         id: Primary key.
         user_id: Who asked. Requests are per-user even though the result is
             shared, because the quota and the arrival notification are per-user.
-        title_id: What was asked for.
+        namespace / external_id: What was asked for.
+        title / year / kind: What it is called, for when neither library has it.
         scope: One of SCOPE_TITLE, SCOPE_SEASON, SCOPE_EPISODES.
         seasons: Season numbers, for the season and episodes scopes.
         episodes: ``[[season, number], ...]`` for the episodes scope.
@@ -707,13 +459,11 @@ class Request(Base):
     """
 
     __tablename__ = "requests"
+    __table_args__ = (Index("ix_requests_key", "namespace", "external_id"),)
 
     id = Column(Integer, primary_key=True, index=True)
     user_id = Column(
         Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
-    )
-    title_id = Column(
-        Integer, ForeignKey("titles.id", ondelete="CASCADE"), nullable=False, index=True
     )
     scope = Column(String, nullable=False, default=SCOPE_TITLE)
     seasons = Column(JSON, nullable=False, default=list)
@@ -726,13 +476,8 @@ class Request(Base):
     dispatched_at = Column(DateTime, nullable=True)
     fulfilled_at = Column(DateTime, nullable=True)
 
-    @property
-    def is_open(self) -> bool:
-        """True while the request hasn't arrived and hasn't been given up on."""
-        return self.status in REQUEST_OPEN_STATUSES
 
-
-class ListItem(Base):
+class ListItem(StoredTitleMixin, Base):
     """
     One title on one user's list.
 
@@ -744,57 +489,26 @@ class ListItem(Base):
     Attributes:
         id: Primary key.
         user_id: Whose list.
-        title_id: What's on it.
+        namespace / external_id: What's on it.
+        title / year / kind: What it is called, for when neither library has it.
         added_at: When it was saved.
     """
 
     __tablename__ = "list_items"
     __table_args__ = (
-        UniqueConstraint("user_id", "title_id", name="uq_list_items_user_title"),
+        UniqueConstraint(
+            "user_id", "namespace", "external_id", name="uq_list_items_user_key"
+        ),
     )
 
     id = Column(Integer, primary_key=True, index=True)
     user_id = Column(
         Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
-    )
-    title_id = Column(
-        Integer, ForeignKey("titles.id", ondelete="CASCADE"), nullable=False, index=True
     )
     added_at = Column(DateTime, default=func.now(), nullable=False)
 
 
-class RecentSearch(Base):
-    """
-    One search a user finished, for the search start screen.
-
-    Only *committed* searches are written: pressing Enter, or opening a result.
-    Every keystroke would otherwise end up here, and a list of prefixes of what
-    you typed is not a list of things you searched for.
-
-    The last RECENT_SEARCH_LIMIT per user are kept, newest first. Saving a
-    query that is already there moves it to the top rather than repeating it,
-    which is why the text is matched case-insensitively instead of being a
-    unique column: "the matrix" and "The Matrix" are the same search.
-
-    Attributes:
-        id: Primary key. The DELETE endpoint takes it, so the client can
-            remove one chip without sending the text back.
-        user_id: Whose history.
-        query: What they searched for, as they typed it.
-        searched_at: When they last searched it.
-    """
-
-    __tablename__ = "recent_searches"
-
-    id = Column(Integer, primary_key=True, index=True)
-    user_id = Column(
-        Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
-    )
-    query = Column(String, nullable=False)
-    searched_at = Column(DateTime, default=func.now(), nullable=False, index=True)
-
-
-class Rating(Base):
+class Rating(TitleKeyMixin, Base):
     """
     One user's thumbs rating of one title.
 
@@ -806,7 +520,7 @@ class Rating(Base):
     Attributes:
         id: Primary key.
         user_id: Who rated it.
-        title_id: What they rated.
+        namespace / external_id: What they rated.
         value: One of RATING_VALUES.
         created_at: When they first rated it.
         updated_at: When they last changed it. "Because you loved" breaks ties
@@ -815,15 +529,14 @@ class Rating(Base):
 
     __tablename__ = "ratings"
     __table_args__ = (
-        UniqueConstraint("user_id", "title_id", name="uq_ratings_user_title"),
+        UniqueConstraint(
+            "user_id", "namespace", "external_id", name="uq_ratings_user_key"
+        ),
     )
 
     id = Column(Integer, primary_key=True, index=True)
     user_id = Column(
         Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
-    )
-    title_id = Column(
-        Integer, ForeignKey("titles.id", ondelete="CASCADE"), nullable=False, index=True
     )
     value = Column(Integer, nullable=False)
     created_at = Column(DateTime, default=func.now(), nullable=False)

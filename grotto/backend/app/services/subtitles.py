@@ -30,8 +30,9 @@ from pathlib import Path
 from typing import Any
 
 from app.config import get_settings
-from app.db.models import SUBTITLE_EXTERNAL, MediaFile
-from app.services.stream import StreamError, within_media_root
+from app.db.models import SUBTITLE_EXTERNAL
+from app.services.library import lock_for
+from app.services.stream import MediaFile, StreamError, converting, within_media_root
 from app.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
@@ -57,8 +58,9 @@ ASS_DIALOGUE_FIELDS = 9
 
 # ASS inline override codes, e.g. `{\i1}`. Stripped rather than translated:
 # WebVTT has no equivalent for most of them and leaving them in puts literal
-# braces on screen.
-ASS_OVERRIDE = re.compile(r"\{[^}]*\}")
+# braces on screen. `{` is excluded inside too, or a line full of them takes
+# quadratic time.
+ASS_OVERRIDE = re.compile(r"\{[^{}]*\}")
 
 
 class SubtitleError(Exception):
@@ -171,43 +173,39 @@ class SubtitleService:
         # Beside the HLS segments rather than next to the media, because the
         # media root is mounted read-only and this is derived data anyway.
         self.cache_dir = Path(settings.HLS_CACHE_DIR) / "subtitles"
-        self._locks: dict[str, asyncio.Lock] = {}
 
     @staticmethod
-    def track_for(row: MediaFile, track_index: int) -> dict[str, Any]:
+    def track_for(file: MediaFile, track_index: int) -> dict[str, Any]:
         """
-        One track off a media file's stored list, by its position in it.
+        One track off a media file's list, by its position in it.
 
         Addressed by position rather than by the stream's own index, because
         external sidecar files have no stream index at all and the player's
-        menu is a single list of both kinds. The position is stable for as
-        long as the row is, which is as long as the file is.
+        menu is a single list of both kinds.
 
         Raises:
             SubtitleError: There is no such track.
         """
-        tracks = list(row.subtitle_tracks or [])
+        tracks = file.probe.subtitle_tracks
         if track_index < 0 or track_index >= len(tracks):
-            raise SubtitleError(f"No subtitle track {track_index} on file {row.id}")
+            raise SubtitleError(f"No subtitle track {track_index} on file {file.id}")
         return tracks[track_index]
 
-    async def webvtt(self, row: MediaFile, track_index: int) -> str:
+    async def webvtt(self, file: MediaFile, track_index: int) -> str:
         """
         One track's text as WebVTT.
 
         Raises:
             SubtitleError: The track doesn't exist, or couldn't be read.
         """
-        track = self.track_for(row, track_index)
-        cache_path = self._cache_path(row, track_index)
+        track = self.track_for(file, track_index)
+        cache_path = self._cache_path(file, track)
 
         cached = await asyncio.to_thread(_read_if_present, cache_path)
         if cached is not None:
             return cached
 
-        key = str(cache_path)
-        lock = self._locks.setdefault(key, asyncio.Lock())
-        async with lock:
+        async with lock_for(str(cache_path)):
             cached = await asyncio.to_thread(_read_if_present, cache_path)
             if cached is not None:
                 return cached
@@ -215,10 +213,9 @@ class SubtitleService:
             if track.get("source") == SUBTITLE_EXTERNAL:
                 vtt = await self._from_sidecar(track)
             else:
-                vtt = await self._from_container(row, track)
+                vtt = await self._from_container(file, track)
 
             await asyncio.to_thread(_write, cache_path, vtt)
-        self._locks.pop(key, None)
         return vtt
 
     async def _from_sidecar(self, track: dict[str, Any]) -> str:
@@ -247,7 +244,7 @@ class SubtitleService:
         text = await asyncio.to_thread(_read)
         return to_webvtt(text, track.get("codec"))
 
-    async def _from_container(self, row: MediaFile, track: dict[str, Any]) -> str:
+    async def _from_container(self, file: MediaFile, track: dict[str, Any]) -> str:
         """Pull an embedded text track out with ffmpeg and convert it."""
         index = track.get("index")
         if index is None:
@@ -261,7 +258,7 @@ class SubtitleService:
             "error",
             "-nostdin",
             "-i",
-            row.path,
+            file.path,
             "-map",
             f"0:{index}",
             # ffmpeg's own WebVTT muxer, so there is nothing left to convert.
@@ -282,7 +279,8 @@ class SubtitleService:
             )
 
         try:
-            completed = await asyncio.to_thread(_run)
+            async with converting:
+                completed = await asyncio.to_thread(_run)
         except FileNotFoundError as e:
             raise SubtitleError(f"ffmpeg isn't installed or isn't on PATH: {e}") from e
         except subprocess.TimeoutExpired as e:
@@ -296,16 +294,16 @@ class SubtitleService:
 
         return to_webvtt(completed.stdout, "webvtt")
 
-    def _cache_path(self, row: MediaFile, track_index: int) -> Path:
+    def _cache_path(self, file: MediaFile, track: dict[str, Any]) -> Path:
         """
         Where one converted track is kept.
 
-        The media path is hashed into the name as well as the row id, so a
-        file replaced at the same path - a quality upgrade keeping its
-        name - can't be answered out of the old file's cached subtitles.
+        Named by what the track is rather than its place in the menu, which
+        moves when Bazarr adds another file.
         """
-        digest = hashlib.sha256(row.path.encode("utf-8")).hexdigest()[:16]
-        return self.cache_dir / f"{row.id}-{digest}-{track_index}.vtt"
+        source = f"{file.path}:{track.get('path') or track.get('index')}"
+        digest = hashlib.sha256(source.encode("utf-8")).hexdigest()[:16]
+        return self.cache_dir / f"{file.id}-{digest}.vtt"
 
 
 def _read_if_present(path: Path) -> str | None:

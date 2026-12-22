@@ -6,11 +6,11 @@ Reads what is actually inside a media file, with ffprobe.
 Sonarr and Radarr know where a file is and roughly what quality it is. They
 don't know whether a browser can play it, what the third audio track is, or
 where the intro ends - and those are the three things the player has to know
-before it can draw anything. So each file is probed once and the answer stored
-in `media_files`.
+before it can draw anything. So a file is probed when it is
+played, and app/services/stream.py keeps the answer in memory.
 
 Nothing here touches the database or the network. It takes a path and returns
-a ProbeResult; app/services/stream.py is what persists one.
+a ProbeResult.
 
 ffprobe is a subprocess, so every call goes through a thread: a 4K remux takes
 a few hundred milliseconds to open and that is not time to spend holding the

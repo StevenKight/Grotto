@@ -4,8 +4,8 @@ import { Bookmark, Download, Plus } from 'lucide-react'
 import {
   createRequestsApiRequestsBatchPost as requestBatch,
   getMyListApiMeListGet as getMyList,
-  removeFromMyListApiMeListTmdbIdDelete as removeFromList,
-  addToMyListApiMeListTmdbIdPut as addToList,
+  removeFromMyListApiMeListTitleIdDelete as removeFromList,
+  addToMyListApiMeListTitleIdPut as addToList,
 } from '@/api'
 import type {
   BrowseAvailability,
@@ -19,7 +19,7 @@ import Rail from '@/components/Rail'
 import { usePlayer } from '@/context/PlayerContext'
 import { useToast } from '@/context/ToastContext'
 import { useTitleState } from '@/context/TitleStateContext'
-import { tmdbImage } from '@/lib/tmdb'
+import { artUrl } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 /**
@@ -36,6 +36,8 @@ import { cn } from '@/lib/utils'
 
 const AVAILABILITIES: BrowseAvailability[] = ['all', 'on', 'coming', 'not']
 const SORTS: BrowseSort[] = ['added', 'az', 'rating']
+/** The most titles the server takes in one batch. */
+const MAX_BATCH = 100
 const KINDS: TitleKind[] = ['movie', 'show', 'anime']
 
 const CHIPS: { value: BrowseAvailability; label: string; dot?: string }[] = [
@@ -126,15 +128,14 @@ export default function MyList() {
    */
   const remove = useCallback(
     async (entry: MyListEntry) => {
-      apply(entry.tmdb_id, entry.kind, { in_my_list: false })
+      apply(entry.title_id, { in_my_list: false })
       try {
         await removeFromList({
-          path: { tmdb_id: entry.tmdb_id },
-          query: { kind: entry.kind },
+          path: { title_id: entry.title_id },
           throwOnError: true,
         })
       } catch {
-        apply(entry.tmdb_id, entry.kind, { in_my_list: true })
+        apply(entry.title_id, { in_my_list: true })
         showToast("That couldn't be removed from your list. Try again in a moment.")
         return
       }
@@ -145,17 +146,17 @@ export default function MyList() {
         </>,
         {
           undo: async () => {
-            apply(entry.tmdb_id, entry.kind, { in_my_list: true })
+            apply(entry.title_id, { in_my_list: true })
             try {
               await addToList({
-                path: { tmdb_id: entry.tmdb_id },
+                path: { title_id: entry.title_id },
                 // The original save date, so an undone removal doesn't
                 // reorder a list sorted by when things were saved.
-                query: { kind: entry.kind, added_at: entry.added_at },
+                query: { added_at: entry.added_at },
                 throwOnError: true,
               })
             } catch {
-              apply(entry.tmdb_id, entry.kind, { in_my_list: false })
+              apply(entry.title_id, { in_my_list: false })
               showToast("That couldn't be put back. Try again in a moment.")
               return
             }
@@ -205,7 +206,7 @@ export default function MyList() {
           <Rail label="Now on your server">
             {page.arrivals.map((entry) => (
               <PosterCard
-                key={cardKey(entry)}
+                key={entry.title_id}
                 item={entry}
                 size="rail"
                 onRemoveFromList={() => remove(entry)}
@@ -274,7 +275,7 @@ export default function MyList() {
         <div className="grid grid-cols-[repeat(auto-fill,minmax(var(--poster-w),1fr))] gap-x-3 gap-y-5.5 px-[var(--gutter)] pt-1">
           {page.items.map((entry) => (
             <PosterCard
-              key={cardKey(entry)}
+              key={entry.title_id}
               item={entry}
               onRemoveFromList={() => remove(entry)}
             />
@@ -323,23 +324,36 @@ function RequestAllBanner({
 
   async function requestAll() {
     setSending(true)
+    const titles = page.requestable.map(({ title_id }) => ({ title_id }))
+    let requested = 0
+    let skipped = 0
+    let failed = 0
     try {
-      const { data } = await requestBatch({
-        body: {
-          titles: page.requestable.map(({ tmdb_id, kind }) => ({ tmdb_id, kind })),
-        },
-        throwOnError: true,
-      })
-
-      for (const request of data?.requested ?? []) {
-        apply(request.tmdb_id, request.kind, {
-          availability: { status: request.availability },
+      for (let i = 0; i < titles.length && !skipped; i += MAX_BATCH) {
+        const { data } = await requestBatch({
+          body: { titles: titles.slice(i, i + MAX_BATCH) },
+          throwOnError: true,
         })
+        for (const request of data.requested) {
+          apply(request.title_id, {
+            availability: { status: request.availability },
+          })
+        }
+        requested += data.requested.length
+        skipped += data.skipped
+        failed += data.failed
       }
-      showToast(summarise(data?.requested.length ?? 0, data?.skipped ?? 0, data?.failed ?? 0))
+      // Out of requests, so the batches after that one weren't sent.
+      if (skipped) skipped = titles.length - requested - failed
+      showToast(summarise(requested, skipped, failed))
       onRequested()
     } catch {
-      showToast("Those couldn't be requested right now. Try again in a moment.")
+      if (requested) onRequested()
+      showToast(
+        requested
+          ? `${requested} requested, but the rest couldn't be right now. Try again in a moment.`
+          : "Those couldn't be requested right now. Try again in a moment.",
+      )
     } finally {
       setSending(false)
     }
@@ -349,10 +363,10 @@ function RequestAllBanner({
     <div className="mx-[var(--gutter)] mb-6 flex items-center gap-4 rounded-xl border border-line bg-surface p-4 max-nav:flex-col max-nav:items-start">
       <div className="flex shrink-0 -space-x-3" aria-hidden="true">
         {page.requestable.slice(0, 3).map((ref) => {
-          const poster = tmdbImage(ref.poster_path, 'w154')
+          const poster = artUrl(ref.poster_path)
           return (
             <span
-              key={`${ref.kind}-${ref.tmdb_id}`}
+              key={ref.title_id}
               className="size-14 overflow-hidden rounded-[6px] border-2 border-surface bg-card"
             >
               {poster && <img src={poster} alt="" className="size-full object-cover" />}
@@ -460,10 +474,6 @@ function Select({
 
 function Notice({ children }: { children: React.ReactNode }) {
   return <p className="gutter-x py-24 text-center text-muted">{children}</p>
-}
-
-function cardKey(entry: MyListEntry): string {
-  return `${entry.kind}-${entry.tmdb_id}`
 }
 
 function countFor(page: MyListPage, chip: BrowseAvailability): number {

@@ -48,9 +48,10 @@ class MediaResultResponse(BaseModel):
     id: int
     title: str
     monitored: bool
-    external_id: int  # tvdbId for TV, tmdbId for movies
-    # How the rest of Grotto keys a title. None for a series on a Sonarr
-    # that doesn't track one, which is the only case that can't be opened.
+    # tvdbId for TV, tmdbId for movies: the number in the rest of Grotto's
+    # title ids, "tv-81189" or "movie-603".
+    external_id: int
+    # None for a series on a Sonarr that doesn't track one.
     tmdb_id: int | None
     year: int | None
     overview: str | None

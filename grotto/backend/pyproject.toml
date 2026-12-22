@@ -50,9 +50,7 @@ dev = [
     "pytest==9.0.2",
     "pytest-asyncio==1.3.0",
     "pytest-cov==7.0.0",
-    # HTTP fakes for the tests: respx for httpx (TMDB), responses for the
-    # requests-based Sonarr and Radarr clients.
-    "respx==0.23.1",
+    # HTTP fakes for the requests-based Sonarr and Radarr clients.
     "responses==0.26.3",
     "coverage==7.13.4",
     "black==25.1.0",

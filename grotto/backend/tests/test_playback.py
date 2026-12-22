@@ -11,13 +11,19 @@ installed, which is the point of keeping the parsing separate from the
 subprocess that feeds it.
 """
 
+import asyncio
+import subprocess
+import threading
 import time
 from pathlib import Path
 
 import pytest
+from fastapi import HTTPException
 
 from app.config import get_settings
-from app.db.models import PLAY_DIRECT, PLAY_HLS, SUBTITLE_EMBEDDED, SUBTITLE_EXTERNAL, MediaFile
+from app.db.models import PLAY_DIRECT, PLAY_HLS, SUBTITLE_EMBEDDED, SUBTITLE_EXTERNAL
+from app.routes.turns import in_turn
+from app.services.availability import resolve_series
 from app.services.probe import (
     ProbeResult,
     chapter_markers,
@@ -26,14 +32,20 @@ from app.services.probe import (
     language_name,
     parse_probe,
 )
-from app.services.progress import time_left_label
+from app.services.progress import next_episode, time_left_label
+from app.services.sonarr import SonarrClient
 from app.services.stream import (
     TONEMAP_OPENCL,
     TONEMAP_SOFTWARE,
+    FileId,
     HlsService,
+    MediaFile,
     SignatureError,
     StreamError,
+    StreamService,
     build_playlist,
+    encoder_probe,
+    open_files,
     parse_range,
     resolve_media_path,
     segment_plan,
@@ -44,15 +56,10 @@ from app.services.stream import (
 )
 from app.services.subtitles import ass_to_vtt, srt_to_vtt, to_webvtt
 from tests.conftest import (
-    MOVIE_GENRES,
-    TV_GENRES,
+    RADARR_URL,
     radarr_movie,
     sonarr_episode,
     sonarr_series,
-    tmdb_movie,
-    tmdb_page,
-    tmdb_season,
-    tmdb_show,
 )
 
 # ---------------------------------------------------------------------------
@@ -487,15 +494,14 @@ class TestSegmentCommand:
         tonemap: str = TONEMAP_SOFTWARE,
     ):
         row = MediaFile(
-            id=1,
-            title_id=1,
+            id=FileId("movie", 1, 0, 0, 1),
             path="/media/movies/x.mkv",
-            container="matroska,webm",
-            video_codec=codec,
-            color_transfer=transfer,
-            duration_s=120.0,
-            audio_tracks=[],
-            subtitle_tracks=[],
+            probe=ProbeResult(
+                container="matroska,webm",
+                video_codec=codec,
+                color_transfer=transfer,
+                duration_s=120.0,
+            ),
         )
         service = HlsService()
         lengths = service.lengths(row)
@@ -558,6 +564,98 @@ class TestSegmentCommand:
         command = self.command(1)
         assert "format=yuv420p" in command[command.index("-vf") + 1]
         assert command[command.index("-pix_fmt") + 1] == "yuv420p"
+
+
+class TestSegmentsMadeTogether:
+    """Every request gets its own HlsService, so what they share is module-wide."""
+
+    @pytest.fixture
+    def ffmpeg(self, monkeypatch, tmp_path):
+        """A fake that writes its output, counting how many run at once."""
+        monkeypatch.setattr(get_settings(), "HLS_CACHE_DIR", str(tmp_path))
+        monkeypatch.setattr(encoder_probe, "_encoder", "libx264")
+        lock, seen = threading.Lock(), {"runs": 0, "now": 0, "most": 0}
+
+        def run(command, **_):
+            with lock:
+                seen["runs"] += 1
+                seen["now"] += 1
+                seen["most"] = max(seen["most"], seen["now"])
+            time.sleep(0.05)
+            Path(command[-1]).write_bytes(b"segment")
+            with lock:
+                seen["now"] -= 1
+            return subprocess.CompletedProcess(command, 0, "", "")
+
+        monkeypatch.setattr(subprocess, "run", run)
+        return seen
+
+    @staticmethod
+    async def make(indexes):
+        probe = ProbeResult(container="mp4", video_codec="h264", duration_s=600.0)
+        file = MediaFile(FileId("movie", 1, 0, 0, 1), "/media/x.mp4", probe)
+        await asyncio.gather(*(HlsService().segment(file, "720p", i, None) for i in indexes))
+
+    async def test_one_segment_is_made_once(self, ffmpeg):
+        await self.make([3] * 5)
+        assert ffmpeg["runs"] == 1
+
+    async def test_only_a_few_are_made_at_once(self, ffmpeg):
+        await self.make(range(24))
+        assert ffmpeg["runs"] == 24
+        assert 1 < ffmpeg["most"] <= 8
+
+
+class TestTurns:
+    """One viewer can't fill the queue every viewer's conversions wait in."""
+
+    class Player:
+        def __init__(self, left=False):
+            self.left = left
+
+        async def is_disconnected(self):
+            return self.left
+
+    async def test_a_viewer_has_a_few_at_once_and_others_dont_wait(self):
+        now = {1: 0, 2: 0}
+        most = {1: 0, 2: 0}
+
+        async def convert(user_id):
+            async with in_turn(self.Player(), "convert", user_id):
+                now[user_id] += 1
+                most[user_id] = max(most[user_id], now[user_id])
+                await asyncio.sleep(0.01)
+                now[user_id] -= 1
+                return time.monotonic()
+
+        busy = [asyncio.create_task(convert(1)) for _ in range(30)]
+        other = await convert(2)
+        assert other < max(await asyncio.gather(*busy))
+        assert most == {1: 3, 2: 1}
+
+    async def test_nothing_is_made_for_a_player_that_left(self):
+        with pytest.raises(HTTPException):
+            async with in_turn(self.Player(left=True), "convert", 1):
+                pytest.fail("made anyway")
+
+    async def test_files_are_opened_a_few_at_a_time(self, monkeypatch):
+        now = most = 0
+
+        class Locator:
+            async def movie_file(self, _):
+                nonlocal now, most
+                now += 1
+                most = max(most, now)
+                await asyncio.sleep(0.01)
+                now -= 1
+                raise StreamError("nothing here")
+
+        service = StreamService(Locator())
+        await asyncio.gather(
+            *(service.play(("movie", i), None, None) for i in range(30)),
+            return_exceptions=True,
+        )
+        assert most == 8
 
 
 class TestToneMapping:
@@ -689,6 +787,11 @@ class TestSubtitleConversion:
         assert "Hello there" in vtt
         assert "{" not in vtt
 
+    def test_a_line_of_open_braces_is_read_quickly(self):
+        started = time.perf_counter()
+        ass_to_vtt("Dialogue: 0,0:00:01.50,0:00:04.00,Default,,0,0,0,," + "{" * 100_000)
+        assert time.perf_counter() - started < 0.5
+
     def test_ass_line_breaks_become_real_ones(self):
         ass = (
             "Dialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,First\\NSecond\n"
@@ -736,28 +839,8 @@ class TestTimeLeftLabel:
 # ---------------------------------------------------------------------------
 
 
-def register_browse_lists(fake_tmdb):
-    """
-    Register the TMDB lists the browse surfaces read.
-
-    Home and the Featured views build trending rows and genre tiles whether or
-    not the test is about them, and every mock here is strict - so a playback
-    test that happens to call `/api/home` needs these present. Empty results:
-    these tests are about Continue watching, and other rows' contents would
-    only be noise in the assertions.
-    """
-    empty = {"results": []}
-    fake_tmdb.get(path="/trending/all/week").respond(json=empty)
-    fake_tmdb.get(path="/trending/movie/week").respond(json=empty)
-    fake_tmdb.get(path="/trending/tv/week").respond(json=empty)
-    fake_tmdb.get(path="/genre/movie/list").respond(json=MOVIE_GENRES)
-    fake_tmdb.get(path="/genre/tv/list").respond(json=TV_GENRES)
-    fake_tmdb.get(path="/discover/movie").respond(json=tmdb_page([]))
-    fake_tmdb.get(path="/discover/tv").respond(json=tmdb_page([]))
-
-
 @pytest.fixture
-def movie_server(fake_sonarr, fake_radarr, fake_tmdb, media_root, fake_probe):
+async def movie_server(fake_sonarr, fake_radarr, media_root, fake_probe):
     """
     A server holding one film, with its file really on disk.
 
@@ -778,8 +861,6 @@ def movie_server(fake_sonarr, fake_radarr, fake_tmdb, media_root, fake_probe):
         ]
     )
     fake_sonarr(library=[])
-    fake_tmdb.get(path="/movie/603").respond(json=tmdb_movie())
-    register_browse_lists(fake_tmdb)
     fake_probe()
     return fake_probe
 
@@ -789,7 +870,7 @@ class TestPlayMovie:
         self, client, user_headers, movie_server
     ):
         response = await client.post(
-            "/api/play", json={"tmdb_id": 603, "kind": "movie"}, headers=user_headers
+            "/api/play", json={"title_id": "movie-603"}, headers=user_headers
         )
         assert response.status_code == 200, response.text
         payload = response.json()
@@ -801,11 +882,17 @@ class TestPlayMovie:
         assert payload["duration_s"] == pytest.approx(5175.2)
         assert payload["resume_position_s"] == 0.0
 
+    async def test_a_film_is_never_an_episode(self, client, user_headers, movie_server):
+        asked = {"title_id": "movie-603", "season": 1, "episode": 1}
+        response = await client.post("/api/play", json=asked, headers=user_headers)
+        payload = response.json()
+        assert (payload["season"], payload["episode"]) == (None, None)
+
     async def test_hevc_file_gets_hls(self, client, user_headers, movie_server):
         movie_server(video_codec="hevc", container="matroska,webm")
         payload = (
             await client.post(
-                "/api/play", json={"tmdb_id": 603, "kind": "movie"}, headers=user_headers
+                "/api/play", json={"title_id": "movie-603"}, headers=user_headers
             )
         ).json()
 
@@ -822,7 +909,7 @@ class TestPlayMovie:
         payload = (
             await client.post(
                 "/api/play",
-                json={"tmdb_id": 603, "kind": "movie", "quality": "720p"},
+                json={"title_id": "movie-603", "quality": "720p"},
                 headers=user_headers,
             )
         ).json()
@@ -834,7 +921,7 @@ class TestPlayMovie:
     ):
         payload = (
             await client.post(
-                "/api/play", json={"tmdb_id": 603, "kind": "movie"}, headers=user_headers
+                "/api/play", json={"title_id": "movie-603"}, headers=user_headers
             )
         ).json()
         original = payload["qualities"][0]
@@ -847,7 +934,7 @@ class TestPlayMovie:
         movie_server(video_codec="h264", container="matroska,webm")
         payload = (
             await client.post(
-                "/api/play", json={"tmdb_id": 603, "kind": "movie"}, headers=user_headers
+                "/api/play", json={"title_id": "movie-603"}, headers=user_headers
             )
         ).json()
         assert payload["qualities"][0]["note"] == "Repackaged"
@@ -858,7 +945,7 @@ class TestPlayMovie:
         payload = (
             await client.post(
                 "/api/play",
-                json={"tmdb_id": 603, "kind": "movie", "quality": "4320p"},
+                json={"title_id": "movie-603", "quality": "4320p"},
                 headers=user_headers,
             )
         ).json()
@@ -885,7 +972,7 @@ class TestPlayMovie:
         )
         payload = (
             await client.post(
-                "/api/play", json={"tmdb_id": 603, "kind": "movie"}, headers=user_headers
+                "/api/play", json={"title_id": "movie-603"}, headers=user_headers
             )
         ).json()
 
@@ -898,7 +985,7 @@ class TestPlayMovie:
         movie_server(intro_start_s=12.0, intro_end_s=102.0, credits_start_s=5000.0)
         payload = (
             await client.post(
-                "/api/play", json={"tmdb_id": 603, "kind": "movie"}, headers=user_headers
+                "/api/play", json={"title_id": "movie-603"}, headers=user_headers
             )
         ).json()
         assert payload["markers"] == {
@@ -908,7 +995,7 @@ class TestPlayMovie:
         }
 
     async def test_a_film_radarr_has_no_file_for_is_a_conflict(
-        self, client, user_headers, fake_sonarr, fake_radarr, fake_tmdb, media_root, fake_probe
+        self, client, user_headers, fake_sonarr, fake_radarr, media_root, fake_probe
     ):
         """
         409 rather than 404: the title exists and the request is well formed,
@@ -917,15 +1004,14 @@ class TestPlayMovie:
         """
         fake_radarr(library=[radarr_movie(7, 603, "The Matrix", has_file=False)])
         fake_sonarr(library=[])
-        fake_tmdb.get(path="/movie/603").respond(json=tmdb_movie())
 
         response = await client.post(
-            "/api/play", json={"tmdb_id": 603, "kind": "movie"}, headers=user_headers
+            "/api/play", json={"title_id": "movie-603"}, headers=user_headers
         )
         assert response.status_code == 409
 
     async def test_a_file_that_has_gone_from_disk_is_a_conflict(
-        self, client, user_headers, fake_sonarr, fake_radarr, fake_tmdb, media_root, fake_probe
+        self, client, user_headers, fake_sonarr, fake_radarr, media_root, fake_probe
     ):
         fake_radarr(
             library=[
@@ -935,15 +1021,14 @@ class TestPlayMovie:
             ]
         )
         fake_sonarr(library=[])
-        fake_tmdb.get(path="/movie/603").respond(json=tmdb_movie())
 
         response = await client.post(
-            "/api/play", json={"tmdb_id": 603, "kind": "movie"}, headers=user_headers
+            "/api/play", json={"title_id": "movie-603"}, headers=user_headers
         )
         assert response.status_code == 409
 
     async def test_playback_needs_a_signed_in_user(self, client, movie_server):
-        response = await client.post("/api/play", json={"tmdb_id": 603, "kind": "movie"})
+        response = await client.post("/api/play", json={"title_id": "movie-603"})
         assert response.status_code == 401
 
 
@@ -956,7 +1041,7 @@ class TestStreamRoute:
     async def start(self, client, user_headers):
         return (
             await client.post(
-                "/api/play", json={"tmdb_id": 603, "kind": "movie"}, headers=user_headers
+                "/api/play", json={"title_id": "movie-603"}, headers=user_headers
             )
         ).json()
 
@@ -1066,7 +1151,7 @@ class TestHlsRoutes:
         movie_server(video_codec="hevc", container="matroska,webm", duration_s=30.0)
         payload = (
             await client.post(
-                "/api/play", json={"tmdb_id": 603, "kind": "movie"}, headers=user_headers
+                "/api/play", json={"title_id": "movie-603"}, headers=user_headers
             )
         ).json()
 
@@ -1082,7 +1167,7 @@ class TestHlsRoutes:
         movie_server(video_codec="hevc", container="matroska,webm", duration_s=30.0)
         payload = (
             await client.post(
-                "/api/play", json={"tmdb_id": 603, "kind": "movie"}, headers=user_headers
+                "/api/play", json={"title_id": "movie-603"}, headers=user_headers
             )
         ).json()
         response = await client.get(payload["url"].replace("sig=", "sig=0"))
@@ -1094,7 +1179,7 @@ class TestHlsRoutes:
         movie_server(video_codec="hevc", container="matroska,webm", duration_s=None)
         payload = (
             await client.post(
-                "/api/play", json={"tmdb_id": 603, "kind": "movie"}, headers=user_headers
+                "/api/play", json={"title_id": "movie-603"}, headers=user_headers
             )
         ).json()
         assert (await client.get(payload["url"])).status_code == 409
@@ -1105,7 +1190,7 @@ class TestHlsRoutes:
         movie_server(video_codec="hevc", container="matroska,webm", duration_s=30.0)
         payload = (
             await client.post(
-                "/api/play", json={"tmdb_id": 603, "kind": "movie"}, headers=user_headers
+                "/api/play", json={"title_id": "movie-603"}, headers=user_headers
             )
         ).json()
         query = payload["url"].split("?")[1]
@@ -1120,7 +1205,7 @@ class TestHlsRoutes:
         movie_server(video_codec="hevc", container="matroska,webm", duration_s=30.0)
         payload = (
             await client.post(
-                "/api/play", json={"tmdb_id": 603, "kind": "movie"}, headers=user_headers
+                "/api/play", json={"title_id": "movie-603"}, headers=user_headers
             )
         ).json()
         query = payload["url"].split("?")[1]
@@ -1166,7 +1251,7 @@ class TestSubtitleRoute:
     ):
         payload = (
             await client.post(
-                "/api/play", json={"tmdb_id": 603, "kind": "movie"}, headers=user_headers
+                "/api/play", json={"title_id": "movie-603"}, headers=user_headers
             )
         ).json()
 
@@ -1182,7 +1267,7 @@ class TestSubtitleRoute:
     ):
         payload = (
             await client.post(
-                "/api/play", json={"tmdb_id": 603, "kind": "movie"}, headers=user_headers
+                "/api/play", json={"title_id": "movie-603"}, headers=user_headers
             )
         ).json()
         query = payload["subtitle_tracks"][0]["url"].split("?")[1]
@@ -1196,7 +1281,7 @@ class TestSubtitleRoute:
     ):
         payload = (
             await client.post(
-                "/api/play", json={"tmdb_id": 603, "kind": "movie"}, headers=user_headers
+                "/api/play", json={"title_id": "movie-603"}, headers=user_headers
             )
         ).json()
         url = payload["subtitle_tracks"][0]["url"]
@@ -1212,7 +1297,7 @@ class TestProgressRoute:
     async def file_id(self, client, user_headers):
         payload = (
             await client.post(
-                "/api/play", json={"tmdb_id": 603, "kind": "movie"}, headers=user_headers
+                "/api/play", json={"title_id": "movie-603"}, headers=user_headers
             )
         ).json()
         return payload["file_id"]
@@ -1247,6 +1332,16 @@ class TestProgressRoute:
         )
         assert response.status_code == 200
         assert response.json()["saved"] is False
+
+    async def test_something_the_server_has_not_got_is_not_found(
+        self, client, user_headers, movie_server
+    ):
+        response = await client.put(
+            "/api/me/progress",
+            json={"file_id": "movie-999-1", "position_s": 1000, "duration_s": 2000},
+            headers=user_headers,
+        )
+        assert response.status_code == 404
 
     async def test_past_ninety_percent_counts_as_watched(
         self, client, user_headers, movie_server
@@ -1354,7 +1449,7 @@ class TestProgressRoute:
         )
         payload = (
             await client.post(
-                "/api/play", json={"tmdb_id": 603, "kind": "movie"}, headers=user_headers
+                "/api/play", json={"title_id": "movie-603"}, headers=user_headers
             )
         ).json()
         assert payload["resume_position_s"] == 0.0
@@ -1370,7 +1465,7 @@ class TestProgressRoute:
         )
         payload = (
             await client.post(
-                "/api/play", json={"tmdb_id": 603, "kind": "movie"}, headers=user_headers
+                "/api/play", json={"title_id": "movie-603"}, headers=user_headers
             )
         ).json()
         assert payload["resume_position_s"] == pytest.approx(812)
@@ -1390,20 +1485,20 @@ class TestProgressRoute:
 
         payload = (
             await client.post(
-                "/api/play", json={"tmdb_id": 603, "kind": "movie"}, headers=user_headers
+                "/api/play", json={"title_id": "movie-603"}, headers=user_headers
             )
         ).json()
         assert payload["resume_position_s"] == 0.0
 
-    async def test_progress_against_a_file_that_does_not_exist_is_a_404(
+    async def test_progress_against_a_malformed_file_id_is_refused(
         self, client, user_headers, movie_server
     ):
         response = await client.put(
             "/api/me/progress",
-            json={"file_id": 9999, "position_s": 100},
+            json={"file_id": "movie-603", "position_s": 100},
             headers=user_headers,
         )
-        assert response.status_code == 404
+        assert response.status_code == 422
 
     async def test_a_negative_position_is_rejected(
         self, client, user_headers, movie_server
@@ -1418,7 +1513,7 @@ class TestProgressRoute:
 
     async def test_progress_needs_a_signed_in_user(self, client, movie_server):
         response = await client.put(
-            "/api/me/progress", json={"file_id": 1, "position_s": 100}
+            "/api/me/progress", json={"file_id": "movie-603-70", "position_s": 100}
         )
         assert response.status_code == 401
 
@@ -1429,7 +1524,7 @@ class TestProgressIsolation:
     ):
         payload = (
             await client.post(
-                "/api/play", json={"tmdb_id": 603, "kind": "movie"}, headers=user_headers
+                "/api/play", json={"title_id": "movie-603"}, headers=user_headers
             )
         ).json()
         await client.put(
@@ -1442,7 +1537,7 @@ class TestProgressIsolation:
         other = await auth_headers("other@example.com")
         theirs = (
             await client.post(
-                "/api/play", json={"tmdb_id": 603, "kind": "movie"}, headers=other
+                "/api/play", json={"title_id": "movie-603"}, headers=other
             )
         ).json()
         assert theirs["resume_position_s"] == 0.0
@@ -1459,7 +1554,7 @@ class TestContinueWatching:
     ):
         payload = (
             await client.post(
-                "/api/play", json={"tmdb_id": 603, "kind": "movie"}, headers=user_headers
+                "/api/play", json={"title_id": "movie-603"}, headers=user_headers
             )
         ).json()
         await client.put(
@@ -1481,7 +1576,7 @@ class TestContinueWatching:
         """There is nothing to continue."""
         payload = (
             await client.post(
-                "/api/play", json={"tmdb_id": 603, "kind": "movie"}, headers=user_headers
+                "/api/play", json={"title_id": "movie-603"}, headers=user_headers
             )
         ).json()
         await client.put(
@@ -1504,7 +1599,7 @@ class TestContinueWatching:
         """
         payload = (
             await client.post(
-                "/api/play", json={"tmdb_id": 603, "kind": "movie"}, headers=user_headers
+                "/api/play", json={"title_id": "movie-603"}, headers=user_headers
             )
         ).json()
         await client.put(
@@ -1532,7 +1627,7 @@ class TestContinueWatching:
 
 
 @pytest.fixture
-def show_server(fake_sonarr, fake_radarr, fake_tmdb, media_root, fake_probe):
+async def show_server(fake_sonarr, fake_radarr, media_root, fake_probe):
     """
     A server holding the first two episodes of a show, both on disk.
 
@@ -1543,7 +1638,7 @@ def show_server(fake_sonarr, fake_radarr, fake_tmdb, media_root, fake_probe):
         media_root.write(f"tvshows/Show/Season 1/S01E{number:02d}.mkv", size=2048)
 
     fake_sonarr(
-        library=[sonarr_series(12, 81189, "Breaking Bad", tmdb_id=1396, have=2, total=3)],
+        library=[sonarr_series(12, 81189, "Breaking Bad", have=2, total=3)],
         episodes=[
             sonarr_episode(
                 1, file_path="/media/tvshows/Show/Season 1/S01E01.mkv"
@@ -1555,18 +1650,6 @@ def show_server(fake_sonarr, fake_radarr, fake_tmdb, media_root, fake_probe):
         ],
     )
     fake_radarr(library=[])
-    register_browse_lists(fake_tmdb)
-    fake_tmdb.get(path="/tv/1396").respond(json=tmdb_show())
-    fake_tmdb.get(path="/tv/1396/season/1").respond(
-        json=tmdb_season(
-            1,
-            episodes=[
-                {"episode_number": n, "name": f"Episode {n}", "air_date": "2008-01-20",
-                 "runtime": 47, "still_path": f"/s1e{n}.jpg"}
-                for n in (1, 2, 3)
-            ],
-        )
-    )
     fake_probe(duration_s=2820.0)
     return fake_probe
 
@@ -1577,7 +1660,7 @@ class TestPlayEpisode:
     ):
         response = await client.post(
             "/api/play",
-            json={"tmdb_id": 1396, "kind": "show", "season": 1, "episode": 1},
+            json={"title_id": "tv-81189", "season": 1, "episode": 1},
             headers=user_headers,
         )
         assert response.status_code == 200, response.text
@@ -1590,7 +1673,7 @@ class TestPlayEpisode:
         self, client, user_headers, show_server
     ):
         response = await client.post(
-            "/api/play", json={"tmdb_id": 1396, "kind": "show"}, headers=user_headers
+            "/api/play", json={"title_id": "tv-81189"}, headers=user_headers
         )
         assert response.status_code == 409
         assert "season and an episode" in response.json()["detail"]
@@ -1600,7 +1683,7 @@ class TestPlayEpisode:
     ):
         response = await client.post(
             "/api/play",
-            json={"tmdb_id": 1396, "kind": "show", "season": 1, "episode": 3},
+            json={"title_id": "tv-81189", "season": 1, "episode": 3},
             headers=user_headers,
         )
         assert response.status_code == 409
@@ -1608,13 +1691,10 @@ class TestPlayEpisode:
     async def test_the_next_episode_is_offered_when_it_is_on_disk(
         self, client, user_headers, show_server
     ):
-        # Opening the season is what writes the TMDB half of the episode rows.
-        await client.get("/api/titles/1396/seasons/1?kind=show", headers=user_headers)
-
         payload = (
             await client.post(
                 "/api/play",
-                json={"tmdb_id": 1396, "kind": "show", "season": 1, "episode": 1},
+                json={"title_id": "tv-81189", "season": 1, "episode": 1},
                 headers=user_headers,
             )
         ).json()
@@ -1623,7 +1703,6 @@ class TestPlayEpisode:
         assert upcoming["season"] == 1
         assert upcoming["number"] == 2
         assert upcoming["playable"] is True
-        assert upcoming["name"] == "Episode 2"
 
     async def test_a_missing_next_episode_is_still_reported_but_not_playable(
         self, client, user_headers, show_server
@@ -1632,12 +1711,10 @@ class TestPlayEpisode:
         The end card has something to say either way: a countdown when it is
         ready, Request or Notify me when it isn't. Silence is not useful.
         """
-        await client.get("/api/titles/1396/seasons/1?kind=show", headers=user_headers)
-
         payload = (
             await client.post(
                 "/api/play",
-                json={"tmdb_id": 1396, "kind": "show", "season": 1, "episode": 2},
+                json={"title_id": "tv-81189", "season": 1, "episode": 2},
                 headers=user_headers,
             )
         ).json()
@@ -1647,34 +1724,13 @@ class TestPlayEpisode:
         assert upcoming["playable"] is False
         assert upcoming["status"] == "missing"
 
-    async def test_the_last_episode_has_nothing_after_it(
-        self, client, user_headers, show_server, db
-    ):
-        from sqlalchemy import delete
-
-        from app.db.models import Episode
-
-        await client.get("/api/titles/1396/seasons/1?kind=show", headers=user_headers)
-        # Drop episode 3 entirely, so episode 2 really is the last one.
-        await db.execute(delete(Episode).where(Episode.number == 3))
-        await db.commit()
-
-        payload = (
-            await client.post(
-                "/api/play",
-                json={"tmdb_id": 1396, "kind": "show", "season": 1, "episode": 2},
-                headers=user_headers,
-            )
-        ).json()
-        assert payload["next_episode"] is None
-
     async def test_episode_rows_carry_this_viewers_watch_state(
         self, client, user_headers, show_server
     ):
         payload = (
             await client.post(
                 "/api/play",
-                json={"tmdb_id": 1396, "kind": "show", "season": 1, "episode": 1},
+                json={"title_id": "tv-81189", "season": 1, "episode": 1},
                 headers=user_headers,
             )
         ).json()
@@ -1686,7 +1742,7 @@ class TestPlayEpisode:
 
         season = (
             await client.get(
-                "/api/titles/1396/seasons/1?kind=show", headers=user_headers
+                "/api/titles/tv-81189/seasons/1", headers=user_headers
             )
         ).json()
         first = next(e for e in season["episodes"] if e["number"] == 1)
@@ -1699,56 +1755,30 @@ class TestPlayEpisode:
 
 
 class TestNextEpisodeOrdering:
-    async def test_the_next_episode_crosses_a_season_boundary(
-        self, client, user_headers, show_server, db
-    ):
-        """
-        Finishing the last episode of a season should offer the first of the
-        next, not nothing.
-        """
-        from app.db.models import Episode, Title
-        from app.services.progress import WatchProgressService
+    EPISODES = resolve_series(
+        SonarrClient._to_series_result(sonarr_series(12, 81189, "Breaking Bad"), None),
+        [
+            sonarr_episode(1, season=0),
+            sonarr_episode(1),
+            sonarr_episode(2),
+            sonarr_episode(1, season=2),
+        ],
+    ).episodes
 
-        await client.get("/api/titles/1396/seasons/1?kind=show", headers=user_headers)
-
-        title = await db.scalar(
-            __import__("sqlalchemy").select(Title).where(Title.tmdb_id == 1396)
-        )
-        db.add(
-            Episode(
-                title_id=title.id, season=2, number=1, name="Seven Thirty-Seven",
-                status="ready", has_file=True,
-            )
-        )
-        await db.commit()
-
-        upcoming = await WatchProgressService().next_episode(db, title, 1, 3)
-        assert (upcoming.season, upcoming.number) == (2, 1)
-
-    async def test_specials_are_never_the_next_episode(
-        self, client, user_headers, show_server, db
-    ):
-        """
-        Season 0 sorts before every real episode, so without excluding it
-        "next after S1E1" would be a making-of featurette.
-        """
-        from sqlalchemy import select
-
-        from app.db.models import Episode, Title
-        from app.services.progress import WatchProgressService
-
-        await client.get("/api/titles/1396/seasons/1?kind=show", headers=user_headers)
-        title = await db.scalar(select(Title).where(Title.tmdb_id == 1396))
-        db.add(
-            Episode(
-                title_id=title.id, season=0, number=1, name="Making of",
-                status="ready", has_file=True,
-            )
-        )
-        await db.commit()
-
-        upcoming = await WatchProgressService().next_episode(db, title, 1, 1)
-        assert (upcoming.season, upcoming.number) == (1, 2)
+    @pytest.mark.parametrize(
+        "season,number,expected",
+        [
+            (1, 1, (1, 2)),
+            # The last of a season leads into the first of the next.
+            (1, 2, (2, 1)),
+            (2, 1, None),
+            # Never a special, though season 0 sorts first.
+            (0, 1, (1, 1)),
+        ],
+    )
+    def test_what_comes_next(self, season, number, expected):
+        upcoming = next_episode(self.EPISODES, season, number)
+        assert (upcoming and (upcoming.season, upcoming.number)) == expected
 
 
 class TestContinueWatchingForSeries:
@@ -1759,11 +1789,10 @@ class TestContinueWatchingForSeries:
         The whole point of the row for a series: having finished S1E1, the
         card is about S1E2 and shows "Up next" rather than a progress bar.
         """
-        await client.get("/api/titles/1396/seasons/1?kind=show", headers=user_headers)
         payload = (
             await client.post(
                 "/api/play",
-                json={"tmdb_id": 1396, "kind": "show", "season": 1, "episode": 1},
+                json={"title_id": "tv-81189", "season": 1, "episode": 1},
                 headers=user_headers,
             )
         ).json()
@@ -1786,11 +1815,10 @@ class TestContinueWatchingForSeries:
     async def test_a_part_watched_episode_shows_its_own_progress(
         self, client, user_headers, show_server
     ):
-        await client.get("/api/titles/1396/seasons/1?kind=show", headers=user_headers)
         payload = (
             await client.post(
                 "/api/play",
-                json={"tmdb_id": 1396, "kind": "show", "season": 1, "episode": 1},
+                json={"title_id": "tv-81189", "season": 1, "episode": 1},
                 headers=user_headers,
             )
         ).json()
@@ -1810,11 +1838,10 @@ class TestContinueWatchingForSeries:
     async def test_the_category_page_narrows_to_its_own_kind(
         self, client, user_headers, show_server
     ):
-        await client.get("/api/titles/1396/seasons/1?kind=show", headers=user_headers)
         payload = (
             await client.post(
                 "/api/play",
-                json={"tmdb_id": 1396, "kind": "show", "season": 1, "episode": 1},
+                json={"title_id": "tv-81189", "season": 1, "episode": 1},
                 headers=user_headers,
             )
         ).json()
@@ -1922,33 +1949,109 @@ class TestPreferences:
 
 
 # ---------------------------------------------------------------------------
-# The media file row
+# Finding a file again by its id
 # ---------------------------------------------------------------------------
 
 
-class TestMediaFileRow:
-    async def test_a_file_is_probed_once_and_reused(
-        self, client, user_headers, movie_server, db
+class TestFileId:
+    @pytest.mark.parametrize(
+        "text,expected",
+        [
+            ("movie-603-70", FileId("movie", 603, 0, 0, 70)),
+            ("tv-81189-1-2-55", FileId("tv", 81189, 1, 2, 55)),
+        ],
+    )
+    def test_round_trip(self, text, expected):
+        assert FileId.parse(text) == expected
+        assert str(expected) == text
+
+    @pytest.mark.parametrize(
+        "text",
+        ["", "1", "movie-603", "movie-603-1-2-70", "tv-81189-70", "movie-603-../x", "movie-603-70\n"],
+    )
+    def test_anything_else_is_refused(self, text):
+        with pytest.raises(StreamError):
+            FileId.parse(text)
+
+    async def play(self, client, user_headers) -> dict:
+        response = await client.post(
+            "/api/play", json={"title_id": "movie-603"}, headers=user_headers
+        )
+        return response.json()
+
+    async def test_a_stream_url_survives_a_restart(
+        self, client, user_headers, movie_server
     ):
-        """
-        The contents of a file don't change, so `probed_at` is a "have we
-        looked at this" marker rather than a cache expiry.
-        """
-        from sqlalchemy import select
+        """Nothing about an open file is stored, so it has to be found again."""
+        payload = await self.play(client, user_headers)
+        open_files.clear()
+        response = await client.get(payload["url"], headers={"Range": "bytes=0-9"})
+        assert response.status_code == 206
 
-        first = (
-            await client.post(
-                "/api/play", json={"tmdb_id": 603, "kind": "movie"}, headers=user_headers
-            )
-        ).json()
-        second = (
-            await client.post(
-                "/api/play", json={"tmdb_id": 603, "kind": "movie"}, headers=user_headers
-            )
-        ).json()
+    async def test_a_slow_file_holds_up_only_itself(self, monkeypatch):
+        opened, release = [], asyncio.Event()
 
-        assert first["file_id"] == second["file_id"]
-        rows = list(await db.scalars(select(MediaFile)))
-        assert len(rows) == 1
-        assert rows[0].probed_at is not None
-        assert rows[0].probe_error is None
+        async def slow_first(self, namespace, external_id, season, episode):
+            opened.append(external_id)
+            if external_id == 1:
+                await release.wait()
+            file = MediaFile(
+                FileId(namespace, external_id, season, episode, 7), __file__, ProbeResult()
+            )
+            open_files[str(file.id)] = file
+            return file
+
+        monkeypatch.setattr(StreamService, "_open", slow_first)
+        slow = [asyncio.create_task(StreamService().file("movie-1-7")) for _ in range(3)]
+        await asyncio.sleep(0)
+        async with asyncio.timeout(5):
+            await StreamService().file("movie-2-7")
+            release.set()
+            await asyncio.gather(*slow)
+        assert opened == [1, 2]
+
+    async def test_an_old_url_never_serves_the_replacement(
+        self, client, user_headers, movie_server, mock_requests
+    ):
+        payload = await self.play(client, user_headers)
+        open_files.clear()
+        mock_requests.replace(
+            "GET",
+            f"{RADARR_URL}/movie",
+            json=[
+                radarr_movie(
+                    7, 603, "The Matrix", file_id=71,
+                    file_path="/media/movies/The Matrix (1999)/The Matrix.mp4",
+                )
+            ],
+        )
+        response = await client.get(payload["url"])
+        assert response.status_code == 404
+        assert "replaced" in response.json()["detail"]
+
+    async def test_progress_survives_the_file_being_replaced(
+        self, client, user_headers, movie_server, media_root, mock_requests
+    ):
+        """An upgrade is a new file and the same film."""
+        play = {"json": {"title_id": "movie-603"}, "headers": user_headers}
+        first = (await client.post("/api/play", **play)).json()
+        await client.put(
+            "/api/me/progress",
+            json={"file_id": first["file_id"], "position_s": 900, "duration_s": 5175},
+            headers=user_headers,
+        )
+
+        media_root.write("movies/The Matrix (1999)/better.mp4", size=4096)
+        mock_requests.replace(
+            "GET",
+            f"{RADARR_URL}/movie",
+            json=[
+                radarr_movie(
+                    7, 603, "The Matrix", file_id=71,
+                    file_path="/media/movies/The Matrix (1999)/better.mp4",
+                )
+            ],
+        )
+        second = (await client.post("/api/play", **play)).json()
+        assert second["file_id"] != first["file_id"]
+        assert second["resume_position_s"] == 900

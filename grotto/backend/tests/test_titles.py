@@ -1,43 +1,40 @@
 """
 test_titles.py
 
-The title endpoints end to end: TMDB metadata joined with Sonarr/Radarr
-availability, through the API, with every external service faked.
+The title endpoints end to end: details and availability from
+Sonarr/Radarr, through the API, with both backends faked.
 
 What these guard, beyond "it returns 200":
 
 - the shape the whole client depends on (the title card), and that the detail
   payload is a superset of it,
-- that the two sources are joined correctly - TMDB never supplies
-  availability, Sonarr/Radarr never supply metadata,
-- that the write-through cache actually prevents a second read.
+- that a title in neither library is looked up by id, and an unknown id is a 404,
+- that the cache actually prevents a second read, and outlives an outage.
 """
 
-from datetime import timedelta
+import asyncio
 from urllib.parse import urlparse
 
 import pytest
-from sqlalchemy import select
-from sqlalchemy.exc import IntegrityError
+import requests
+from sqlalchemy import event
 
 from app.config import get_settings
-from app.db.models import Title, TitleAvailability, utcnow
-from app.services.library import ServerLibrary, snapshot_cache
-from app.services.titles import TitleService, get_or_create
-from app.services.tmdb import detail_cache
+from app.services.library import episode_cache, lookup_cache, snapshot_cache
+from app.services.titles import TitleService
 from tests.conftest import (
-    MOVIE_GENRES,
+    PROWLARR_URL,
+    SHOKO_URL,
     SONARR_LIBRARY,
+    SONARR_URL,
+    TMDB_URL,
+    UNKNOWN_ID,
     radarr_movie,
+    release,
     sonarr_episode,
     sonarr_queue_entry,
-    tmdb_list_entry,
-    tmdb_movie,
-    tmdb_season,
-    tmdb_show,
+    sonarr_series,
 )
-
-NO_TVDB_SHOW = {"external_ids": {"imdb_id": "tt9999999"}}
 
 
 def backend_calls(mock_requests, path: str) -> int:
@@ -56,22 +53,315 @@ def backend_calls(mock_requests, path: str) -> int:
 
 class TestAccess:
     async def test_detail_requires_a_token(self, client):
-        response = await client.get("/api/titles/603", params={"kind": "movie"})
+        response = await client.get("/api/titles/movie-603")
         assert response.status_code == 401
 
-    async def test_kind_is_required(self, client, user_headers):
-        """
-        A TMDB id alone is ambiguous, so the API refuses to guess rather than
-        returning the wrong title under the right id.
-        """
-        response = await client.get("/api/titles/603", headers=user_headers)
+    @pytest.mark.parametrize("title_id", ["603", "film-603", "movie-0", "movie-99999999999"])
+    async def test_a_malformed_id_is_refused(self, client, user_headers, title_id):
+        response = await client.get(f"/api/titles/{title_id}", headers=user_headers)
         assert response.status_code == 422
 
-    async def test_kind_must_be_one_we_know(self, client, user_headers):
-        response = await client.get(
-            "/api/titles/603", params={"kind": "documentary"}, headers=user_headers
+
+@pytest.mark.parametrize("page,method", [("recommended", "get_recommended"), ("anime", "get_anime")])
+async def test_one_user_has_a_few_slow_reads_at_once(
+    client, user_headers, monkeypatch, page, method
+):
+    now = most = 0
+
+    async def slow(*_, **__):
+        nonlocal now, most
+        now += 1
+        most = max(most, now)
+        await asyncio.sleep(0.02)
+        now -= 1
+        return [] if page == "recommended" else None
+
+    monkeypatch.setattr(TitleService, method, slow)
+    answers = await asyncio.gather(
+        *(client.get(f"/api/titles/tv-{i}/{page}", headers=user_headers) for i in range(1, 9))
+    )
+    assert {r.status_code for r in answers} == {200}
+    assert most == 3
+
+
+# ---------------------------------------------------------------------------
+# Anime
+# ---------------------------------------------------------------------------
+
+
+def _anidb(anidb_id: int, **fields) -> dict:
+    titles = [
+        {"Name": "Fruits Basket", "Language": "en", "Type": "Official"},
+        {"Name": "Furuba", "Language": "x-jat", "Type": "Short"},
+        {"Name": "Fruits Basket (2019)", "Language": "x-jat", "Type": "Main"},
+        {"Name": "フルーツバスケット", "Language": "ja", "Type": "Official"},
+    ]
+    return {"ID": anidb_id, "Type": "TVSeries", "Titles": titles, **fields}
+
+
+class TestAnimeDetail:
+    @pytest.fixture
+    def shoko(self, fake_sonarr, mock_requests, monkeypatch):
+        """Two anime of one name, neither of which Shoko has read yet."""
+        monkeypatch.setattr(get_settings(), "SHOKO_API_KEY", "test-shoko-key")
+        fake_sonarr(
+            library=[],
+            lookup={"title": "Fruits Basket", "year": 2019, "seriesType": "anime"},
         )
-        assert response.status_code == 422
+        mock_requests.add(
+            "GET",
+            f"{SHOKO_URL}/Series/AniDB/Search",
+            json={"List": [_anidb(1), _anidb(2), {**_anidb(3), "Type": "Movie"}]},
+        )
+        return mock_requests
+
+    async def get(self, client, headers, title_id="tv-9"):
+        response = await client.get(f"/api/titles/{title_id}/anime", headers=headers)
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    async def test_the_one_of_that_year_is_downloaded_once(
+        self, client, user_headers, shoko, monkeypatch
+    ):
+        shoko.add("GET", f"{SHOKO_URL}/Series/AniDB/1", json=_anidb(1, AirDate="2001-07-05"))
+        shoko.add("GET", f"{SHOKO_URL}/Series/AniDB/2", status=404)
+        shoko.add("POST", f"{SHOKO_URL}/Series/AniDB/2/Refresh", json=True)
+        record = _anidb(
+            2,
+            AirDate="2019-04-06",
+            EndDate="2019-09",
+            EpisodeCount=25,
+            Rating={"Value": 850, "MaxValue": 1000, "Votes": 1200},
+            ShokoID=7,
+        )
+        shoko.add("GET", f"{SHOKO_URL}/Series/AniDB/2", json=record)
+        role = {"Staff": {"Name": "Iwami Manaka"}, "Character": {"Name": "Honda Tooru"}}
+        shoko.add("GET", f"{SHOKO_URL}/Series/7/Cast", json=[role])
+
+        anime = await self.get(client, user_headers)
+        assert anime == {
+            "anidb_id": 2,
+            "other_titles": ["フルーツバスケット"],
+            "rating": 8.5,
+            "votes": 1200,
+            "aired_from": "2019-04-06",
+            "aired_to": "2019-09",
+            "episode_count": 25,
+            "cast": [
+                {"name": "Iwami Manaka", "character": "Honda Tooru"}
+            ],
+        }
+        refresh = next(c for c in shoko.calls if c.request.method == "POST")
+        assert refresh.request.params["createSeriesEntry"] == "false"
+
+        # Kept, so it doesn't wait for a turn either.
+        monkeypatch.setattr("app.routes.titles.in_turn", None)
+        assert await self.get(client, user_headers) == anime
+        assert backend_calls(shoko, "/Series/AniDB/Search") == 1
+
+    async def test_a_banned_shoko_is_not_asked_again_at_once(
+        self, client, user_headers, shoko
+    ):
+        shoko.add("GET", f"{SHOKO_URL}/Series/AniDB/1", status=404)
+        shoko.add("POST", f"{SHOKO_URL}/Series/AniDB/1/Refresh", json=False)
+        assert await self.get(client, user_headers) is None
+        assert await self.get(client, user_headers) is None
+        assert backend_calls(shoko, "/Refresh") == 1
+
+    async def test_only_so_many_are_downloaded_a_day(
+        self, client, user_headers, shoko, monkeypatch
+    ):
+        monkeypatch.setattr("app.services.shoko.MAX_DOWNLOADS_A_DAY", 1)
+        shoko.add("GET", f"{SHOKO_URL}/Series/AniDB/1", status=404)
+        shoko.add("POST", f"{SHOKO_URL}/Series/AniDB/1/Refresh", json=False)
+        for title_id in ("tv-9", "tv-10"):
+            assert await self.get(client, user_headers, title_id) is None
+        assert backend_calls(shoko, "/Series/AniDB/1") == 3
+        assert backend_calls(shoko, "/Refresh") == 1
+
+    async def test_other_kinds_have_none(self, client, user_headers, fake_radarr):
+        fake_radarr()
+        assert await self.get(client, user_headers, "movie-603") is None
+
+
+# ---------------------------------------------------------------------------
+# TMDB
+# ---------------------------------------------------------------------------
+
+
+class TestTmdb:
+    @pytest.fixture
+    def tmdb(self, mock_requests, monkeypatch):
+        monkeypatch.setattr(get_settings(), "TMDB_API_KEY", "secret-key")
+        return mock_requests
+
+    async def get(self, client, headers, path, status=200, **params):
+        response = await client.get(f"/api/titles/{path}", params=params, headers=headers)
+        assert response.status_code == status, response.text
+        return response.json()
+
+    async def test_a_show_nobody_has_gets_its_episodes(
+        self, client, user_headers, fake_sonarr, tmdb
+    ):
+        fake_sonarr(library=[])
+        tmdb.add("GET", f"{TMDB_URL}/find/1399", json={"tv_results": [{"id": 50}]})
+        show = {
+            "id": 50,
+            "created_by": [{"name": "A Creator"}],
+            "credits": {"cast": [{"name": "An Actor", "character": "Somebody"}]},
+            "videos": {
+                "results": [
+                    {"site": "YouTube", "key": "teaser", "type": "Teaser", "official": True},
+                    {"site": "YouTube", "key": "trailer", "type": "Trailer"},
+                ]
+            },
+            "seasons": [
+                {"season_number": 0, "episode_count": 3},
+                {"season_number": 1, "episode_count": 2, "air_date": "2011-04-17"},
+            ],
+        }
+        tmdb.add("GET", f"{TMDB_URL}/tv/50", json=show)
+        episodes = [
+            {"episode_number": 1, "name": "Pilot", "air_date": "2011-04-17", "still_path": "/a.jpg"},
+            {"episode_number": 2, "name": "", "air_date": None},
+        ]
+        tmdb.add("GET", f"{TMDB_URL}/tv/50/season/1", json={"episodes": episodes})
+
+        detail = await self.get(client, user_headers, "tv-1399")
+        assert [s["season_number"] for s in detail["seasons"]] == [1]
+        assert detail["crew"] == [{"name": "A Creator", "job": "Creator"}]
+        assert detail["cast"][0]["name"] == "An Actor"
+        assert detail["trailer_key"] == "trailer"
+
+        season = await self.get(client, user_headers, "tv-1399/seasons/1")
+        assert [(e["name"], e["status"]) for e in season["episodes"]] == [
+            ("Pilot", "missing"),
+            (None, "upcoming"),
+        ]
+        assert season["episodes"][0]["still_path"] == "https://image.tmdb.org/t/p/w300/a.jpg"
+
+    async def test_episodes_sonarr_cannot_list_are_not_called_missing(
+        self, client, user_headers, fake_sonarr, tmdb
+    ):
+        fake_sonarr(library=[sonarr_series(12, 1399, "Owned Show")])
+        tmdb.replace("GET", f"{SONARR_URL}/episode", status=500)
+        tmdb.add("GET", f"{TMDB_URL}/find/1399", json={"tv_results": [{"id": 50}]})
+        show = {"id": 50, "seasons": [{"season_number": 1, "episode_count": 1}]}
+        tmdb.add("GET", f"{TMDB_URL}/tv/50", json=show)
+
+        detail = await self.get(client, user_headers, "tv-1399")
+        assert detail["availability"]["status"] == "ready"
+        assert detail["seasons"] == []
+        await self.get(client, user_headers, "tv-1399/seasons/1", status=503)
+
+    async def test_without_tmdb_the_page_still_works(
+        self, client, user_headers, fake_radarr, tmdb, caplog
+    ):
+        fake_radarr()
+        tmdb.add("GET", f"{TMDB_URL}/movie/603", status=500)
+        for _ in range(2):
+            detail = await self.get(client, user_headers, "movie-603")
+            assert detail["title"] == "The Matrix"
+        # Left alone for a while, and its key kept out of the log.
+        assert backend_calls(tmdb, "/3/movie/603") == 1
+        assert "secret-key" not in caplog.text
+
+    async def test_a_refusal_only_costs_its_own_page(
+        self, client, user_headers, fake_radarr, tmdb
+    ):
+        fake_radarr(library=[radarr_movie(1, 603, "The Matrix"), radarr_movie(2, 11, "Other")])
+        tmdb.add("GET", f"{TMDB_URL}/movie/603", status=414)
+        tmdb.add("GET", f"{TMDB_URL}/movie/11", json={"id": 11, "tagline": "Still here"})
+        await self.get(client, user_headers, "movie-603")
+        assert (await self.get(client, user_headers, "movie-11"))["tagline"] == "Still here"
+
+    async def test_a_season_number_has_a_limit(self, client, user_headers):
+        await self.get(client, user_headers, "tv-1399/seasons/10000", status=422)
+
+    async def test_recommendations_must_be_on_the_server_or_an_indexer(
+        self, client, user_headers, fake_radarr, fake_prowlarr, tmdb
+    ):
+        fake_radarr(library=[radarr_movie(1, 603, "The Matrix"), radarr_movie(2, 11, "Owned")])
+        fake_prowlarr([release("Findable.Film.2020.1080p")])
+        results = [
+            {"id": 12, "title": "Lost Film", "release_date": "2020-01-01"},
+            {"id": 13, "title": "Findable: Film", "release_date": "2020-01-01"},
+            {"id": 11, "title": "Owned", "release_date": "1999-01-01"},
+        ]
+        tmdb.add(
+            "GET", f"{TMDB_URL}/movie/603", json={"recommendations": {"results": results}}
+        )
+        path = "movie-603/recommended"
+        at_once = await self.get(client, user_headers, path, indexers=False)
+        assert [c["title_id"] for c in at_once] == ["movie-11"]
+        for _ in range(2):
+            cards = await self.get(client, user_headers, path)
+            assert [c["title_id"] for c in cards] == ["movie-13", "movie-11"]
+        searches = [c for c in tmdb.calls if c.request.url.startswith(PROWLARR_URL)]
+        assert len(searches) == 2
+
+    @pytest.mark.parametrize(
+        "path, body",
+        [
+            ("titles/movie-603/recommended", None),
+            ("titles/tv-81189", None),
+            ("search?q=lost", None),
+            ("home", None),
+            ("browse/show/featured", None),
+            ("browse/show?audio=dub", None),
+            ("me/list", None),
+            ("titles/availability", {"titles": [{"title_id": "tv-81189"}]}),
+            ("requests", {"title_id": "movie-27205"}),
+            ("requests/batch", {"titles": [{"title_id": "movie-27205"}] * 2}),
+            ("me/progress", {"file_id": "movie-603-1", "position_s": 900, "duration_s": 2000}),
+        ],
+    )
+    async def test_no_connection_is_held_while_another_service_answers(
+        self, client, user_headers, fake_radarr, fake_sonarr, fake_prowlarr, tmdb, engine, path, body
+    ):
+        """There are 30, so a few slow pages would lock everybody out."""
+        fake_sonarr(
+            library=[sonarr_series(12, 81189, "Show")], episodes=[sonarr_episode(1)]
+        )
+        fake_radarr(library=[radarr_movie(1, 603, "The Matrix")])
+        fake_prowlarr([])
+        results = [{"id": 12, "title": "Lost Film", "release_date": "2020-01-01"}]
+        tmdb.add(
+            "GET", f"{TMDB_URL}/movie/603", json={"recommendations": {"results": results}}
+        )
+        await client.put("/api/me/list/movie-999", headers=user_headers)
+        watched = {"file_id": "tv-81189-1-1-1", "position_s": 900, "duration_s": 2000}
+        await client.put("/api/me/progress", json=watched, headers=user_headers)
+        # Everything has to be asked for again.
+        for cache in (snapshot_cache, episode_cache, lookup_cache):
+            cache.clear()
+
+        held = 0
+
+        def count(change):
+            def listener(_):
+                nonlocal held
+                held += change
+
+            return listener
+
+        for name, change in (("begin", 1), ("commit", -1), ("rollback", -1)):
+            event.listen(engine.sync_engine, name, count(change))
+        during = []
+        send = requests.Session.request
+
+        def counted(self, *args, **kwargs):
+            during.append(held)
+            return send(self, *args, **kwargs)
+
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(requests.Session, "request", counted)
+            method = "GET" if body is None else "PUT" if path == "me/progress" else "POST"
+            response = await client.request(
+                method, f"/api/{path}", json=body, headers=user_headers
+            )
+        assert response.status_code == 200, response.text
+        assert during and set(during) == {0}
 
 
 # ---------------------------------------------------------------------------
@@ -81,19 +371,18 @@ class TestAccess:
 
 class TestMovieDetail:
     @pytest.fixture(autouse=True)
-    def _fakes(self, fake_tmdb, fake_radarr, fake_sonarr):
-        fake_tmdb.get("/movie/603").respond(json=tmdb_movie())
+    async def _fakes(self, fake_radarr, fake_sonarr):
         fake_radarr()
         fake_sonarr()
 
-    async def test_metadata_comes_from_tmdb(self, client, user_headers):
+    async def test_metadata_comes_from_radarr(self, client, user_headers):
         response = await client.get(
-            "/api/titles/603", params={"kind": "movie"}, headers=user_headers
+            "/api/titles/movie-603", headers=user_headers
         )
         assert response.status_code == 200, response.text
         body = response.json()
 
-        assert body["tmdb_id"] == 603
+        assert body["title_id"] == "movie-603"
         assert body["kind"] == "movie"
         assert body["title"] == "The Matrix"
         assert body["year"] == 1999
@@ -101,46 +390,15 @@ class TestMovieDetail:
         assert body["rating"] == 8.2
         assert body["runtime"] == 136
         assert body["imdb_id"] == "tt0133093"
-        assert body["tagline"] == "Welcome to the real world."
-
-    async def test_poster_is_a_path_not_a_url(self, client, user_headers):
-        """
-        The client builds CDN URLs at the size each slot needs, so the API
-        hands it the path TMDB gave and nothing more.
-        """
-        response = await client.get(
-            "/api/titles/603", params={"kind": "movie"}, headers=user_headers
-        )
-        assert response.json()["poster_path"] == "/matrix-poster.jpg"
-
-    async def test_certification_is_the_configured_region(self, client, user_headers):
-        """TMDB returns every country's rating; only one belongs on the page."""
-        response = await client.get(
-            "/api/titles/603", params={"kind": "movie"}, headers=user_headers
-        )
-        assert response.json()["certification"] == "R"
-
-    async def test_trailer_prefers_an_official_youtube_trailer(self, client, user_headers):
-        """A teaser is a fallback, and anything not on YouTube can't be embedded."""
-        response = await client.get(
-            "/api/titles/603", params={"kind": "movie"}, headers=user_headers
-        )
-        assert response.json()["trailer_key"] == "trailer-key"
-
-    async def test_cast_and_crew(self, client, user_headers):
-        response = await client.get(
-            "/api/titles/603", params={"kind": "movie"}, headers=user_headers
-        )
-        body = response.json()
-        assert [c["name"] for c in body["cast"]] == ["Keanu Reeves", "Carrie-Anne Moss"]
-        assert body["cast"][0]["character"] == "Neo"
-        # The design shows one crew line: a film's directors, not its producers.
-        assert [c["name"] for c in body["crew"]] == ["Lana Wachowski", "Lilly Wachowski"]
-        assert {c["job"] for c in body["crew"]} == {"Director"}
+        assert body["certification"] == "R"
+        assert body["poster_path"] == "https://img.test/matrix.jpg"
+        # Nothing supplies these at the moment.
+        assert body["cast"] == body["crew"] == []
+        assert body["trailer_key"] is None
 
     async def test_availability_comes_from_radarr(self, client, user_headers):
         response = await client.get(
-            "/api/titles/603", params={"kind": "movie"}, headers=user_headers
+            "/api/titles/movie-603", headers=user_headers
         )
         availability = response.json()["availability"]
         assert availability["status"] == "ready"
@@ -148,7 +406,7 @@ class TestMovieDetail:
 
     async def test_languages_come_from_the_file_on_disk(self, client, user_headers):
         response = await client.get(
-            "/api/titles/603", params={"kind": "movie"}, headers=user_headers
+            "/api/titles/movie-603", headers=user_headers
         )
         body = response.json()
         assert body["audio_languages"] == ["English", "Spanish"]
@@ -156,7 +414,7 @@ class TestMovieDetail:
 
     async def test_a_movie_has_no_seasons(self, client, user_headers):
         response = await client.get(
-            "/api/titles/603", params={"kind": "movie"}, headers=user_headers
+            "/api/titles/movie-603", headers=user_headers
         )
         assert response.json()["seasons"] == []
 
@@ -167,7 +425,7 @@ class TestMovieDetail:
         mock_requests.reset()
         fake_radarr(library=[])
         response = await client.get(
-            "/api/titles/603", params={"kind": "movie"}, headers=user_headers
+            "/api/titles/movie-603", headers=user_headers
         )
         assert response.json()["availability"]["status"] == "missing"
 
@@ -179,15 +437,21 @@ class TestMovieDetail:
 
 class TestShowDetail:
     @pytest.fixture(autouse=True)
-    def _fakes(self, fake_tmdb, fake_radarr, fake_sonarr):
-        fake_tmdb.get("/tv/1396").respond(json=tmdb_show())
+    async def _fakes(self, fake_radarr, fake_sonarr):
         fake_radarr()
         self.fake_sonarr = fake_sonarr
-        fake_sonarr(episodes=[sonarr_episode(1), sonarr_episode(2)])
+        fake_sonarr(
+            episodes=[
+                sonarr_episode(1, season=0, episode_id=900),
+                sonarr_episode(1),
+                sonarr_episode(2),
+                sonarr_episode(1, season=2, episode_id=2001),
+            ]
+        )
 
     async def test_metadata_and_ids(self, client, user_headers):
         response = await client.get(
-            "/api/titles/1396", params={"kind": "show"}, headers=user_headers
+            "/api/titles/tv-81189", headers=user_headers
         )
         assert response.status_code == 200, response.text
         body = response.json()
@@ -196,57 +460,28 @@ class TestShowDetail:
         assert body["title"] == "Breaking Bad"
         assert body["year"] == 2008
         assert body["certification"] == "TV-MA"
-        # TMDB reports TV runtimes as a list of typical episode lengths.
         assert body["runtime"] == 47
-
-    async def test_tvdb_id_is_carried_through(self, client, user_headers):
-        """Requesting a show needs it, so the detail payload has to expose it."""
-        response = await client.get(
-            "/api/titles/1396", params={"kind": "show"}, headers=user_headers
-        )
-        assert response.json()["tvdb_id"] == 81189
-
-    async def test_creator_is_the_crew_line_for_a_show(self, client, user_headers):
-        response = await client.get(
-            "/api/titles/1396", params={"kind": "show"}, headers=user_headers
-        )
-        assert response.json()["crew"] == [{"name": "Vince Gilligan", "job": "Creator"}]
 
     async def test_season_picker_skips_specials(self, client, user_headers):
         """
-        TMDB files specials as season 0. A picker that opens on Specials is
+        Sonarr files specials as season 0. A picker that opens on Specials is
         wrong far more often than it's right.
         """
         response = await client.get(
-            "/api/titles/1396", params={"kind": "show"}, headers=user_headers
+            "/api/titles/tv-81189", headers=user_headers
         )
         seasons = response.json()["seasons"]
         assert [s["season_number"] for s in seasons] == [1, 2]
-        assert seasons[0]["episode_count"] == 7
+        assert seasons[0]["episode_count"] == 2
 
     async def test_availability_counts_come_from_sonarr(self, client, user_headers):
         response = await client.get(
-            "/api/titles/1396", params={"kind": "show"}, headers=user_headers
+            "/api/titles/tv-81189", headers=user_headers
         )
         availability = response.json()["availability"]
         assert availability["status"] == "ready"
         assert availability["episodes_have"] == 62
         assert availability["episodes_total"] == 62
-
-    async def test_a_show_with_no_tvdb_id_cannot_be_requested(
-        self, client, user_headers, fake_tmdb
-    ):
-        """
-        Sonarr is reached by TVDB id. Without one the Request button would
-        fail, so the status says so instead of offering it.
-        """
-        detail_cache.clear()
-        fake_tmdb.get("/tv/777").respond(json=tmdb_show(id=777, **NO_TVDB_SHOW))
-        response = await client.get(
-            "/api/titles/777", params={"kind": "show"}, headers=user_headers
-        )
-        assert response.json()["availability"]["status"] == "unavailable"
-        assert response.json()["tvdb_id"] is None
 
     async def test_partial_show_reports_both_counts(
         self, client, user_headers, fake_sonarr, mock_requests
@@ -258,7 +493,7 @@ class TestShowDetail:
             episodes=[sonarr_episode(n, has_file=n <= 3) for n in range(1, 9)],
         )
         response = await client.get(
-            "/api/titles/1396", params={"kind": "show"}, headers=user_headers
+            "/api/titles/tv-81189", headers=user_headers
         )
         availability = response.json()["availability"]
         assert availability["status"] == "partial"
@@ -285,7 +520,7 @@ class TestShowDetail:
             ],
         )
         response = await client.get(
-            "/api/titles/1396", params={"kind": "show"}, headers=user_headers
+            "/api/titles/tv-81189", headers=user_headers
         )
         availability = response.json()["availability"]
         assert availability["status"] == "downloading"
@@ -299,49 +534,59 @@ class TestShowDetail:
 
 class TestSeasons:
     @pytest.fixture(autouse=True)
-    def _fakes(self, fake_tmdb, fake_radarr, fake_sonarr):
-        fake_tmdb.get("/tv/1396").respond(json=tmdb_show())
-        fake_tmdb.get("/tv/1396/season/1").respond(json=tmdb_season())
+    async def _fakes(self, fake_radarr, fake_sonarr):
         fake_radarr()
         fake_sonarr(
             episodes=[
                 sonarr_episode(1, has_file=True),
                 sonarr_episode(2, has_file=False, episode_id=1002),
+                sonarr_episode(1, season=2, has_file=False, episode_id=2001),
+                sonarr_episode(
+                    2, season=2, has_file=False, episode_id=2002, air_date="2095-01-01"
+                ),
             ]
         )
 
-    async def test_episode_metadata_comes_from_tmdb(self, client, user_headers):
+    async def test_names_and_stills_come_from_sonarr(self, client, user_headers):
         response = await client.get(
-            "/api/titles/1396/seasons/1", params={"kind": "show"}, headers=user_headers
+            "/api/titles/tv-81189/seasons/1", headers=user_headers
         )
-        assert response.status_code == 200, response.text
-        body = response.json()
+        first = response.json()["episodes"][0]
+        assert (first["name"], first["still_path"]) == (
+            "Episode 1",
+            "https://img.test/still.jpg",
+        )
 
-        assert body["season_number"] == 1
-        assert [e["name"] for e in body["episodes"]] == ["Pilot", "Cat's in the Bag..."]
-        assert body["episodes"][0]["runtime"] == 58
-        assert body["episodes"][0]["still_path"] == "/s1e1.jpg"
-        assert body["episodes"][0]["air_date"] == "2008-01-20"
+    async def test_opening_a_show_after_browsing_still_lists_its_seasons(
+        self, client, user_headers
+    ):
+        """
+        A browse page reads the library without episodes, which must not leave
+        the season picker empty.
+        """
+        await client.get("/api/browse/show", headers=user_headers)
+        response = await client.get(
+            "/api/titles/tv-81189", headers=user_headers
+        )
+        assert [s["season_number"] for s in response.json()["seasons"]] == [1, 2]
 
     async def test_episode_status_comes_from_sonarr(self, client, user_headers):
         """
-        The join the whole page rests on: TMDB says what the episode is,
-        Sonarr says whether you can watch it.
+        Sonarr says whether you can watch each episode.
         """
-        # The detail page is what populates the episode cache.
-        await client.get("/api/titles/1396", params={"kind": "show"}, headers=user_headers)
+        await client.get("/api/titles/tv-81189", headers=user_headers)
 
         response = await client.get(
-            "/api/titles/1396/seasons/1", params={"kind": "show"}, headers=user_headers
+            "/api/titles/tv-81189/seasons/1", headers=user_headers
         )
         statuses = {e["number"]: e["status"] for e in response.json()["episodes"]}
         assert statuses == {1: "ready", 2: "missing"}
 
     async def test_counts_reflect_what_is_on_disk(self, client, user_headers):
-        await client.get("/api/titles/1396", params={"kind": "show"}, headers=user_headers)
+        await client.get("/api/titles/tv-81189", headers=user_headers)
 
         response = await client.get(
-            "/api/titles/1396/seasons/1", params={"kind": "show"}, headers=user_headers
+            "/api/titles/tv-81189/seasons/1", headers=user_headers
         )
         body = response.json()
         assert (body["episodes_have"], body["episodes_total"]) == (1, 2)
@@ -349,38 +594,28 @@ class TestSeasons:
     async def test_a_season_opened_directly_still_works(self, client, user_headers):
         """
         A shared link lands on the season endpoint with nothing cached, so it
-        has to be able to fetch the show itself.
+        has to be able to read the episodes itself.
         """
         response = await client.get(
-            "/api/titles/1396/seasons/1", params={"kind": "show"}, headers=user_headers
+            "/api/titles/tv-81189/seasons/1", headers=user_headers
         )
         assert response.status_code == 200
         assert len(response.json()["episodes"]) == 2
 
-    async def test_unaired_episodes_are_upcoming(self, client, user_headers, fake_tmdb):
+    async def test_unaired_episodes_are_upcoming(self, client, user_headers):
         """
         An episode that hasn't aired gets "Notify me" rather than a Request
         button, so it can't be lumped in with missing.
         """
-        detail_cache.clear()
-        fake_tmdb.get("/tv/1396/season/2").respond(
-            json=tmdb_season(
-                season_number=2,
-                episodes=[
-                    {"episode_number": 1, "name": "Seven Thirty-Seven", "air_date": "2009-03-08"},
-                    {"episode_number": 2, "name": "Grilled", "air_date": "2095-01-01"},
-                ],
-            )
-        )
         response = await client.get(
-            "/api/titles/1396/seasons/2", params={"kind": "show"}, headers=user_headers
+            "/api/titles/tv-81189/seasons/2", headers=user_headers
         )
         statuses = {e["number"]: e["status"] for e in response.json()["episodes"]}
         assert statuses == {1: "missing", 2: "upcoming"}
 
     async def test_movies_have_no_seasons(self, client, user_headers):
         response = await client.get(
-            "/api/titles/603/seasons/1", params={"kind": "movie"}, headers=user_headers
+            "/api/titles/movie-603/seasons/1", headers=user_headers
         )
         assert response.status_code == 404
 
@@ -392,163 +627,91 @@ class TestSeasons:
 
 class TestCaching:
     async def test_availability_is_not_re_read_within_the_ttl(
-        self, client, user_headers, fake_tmdb, fake_radarr, fake_sonarr, mock_requests
+        self, client, user_headers, fake_radarr, fake_sonarr, mock_requests
     ):
         """
-        The write-through cache exists so opening a title twice doesn't read
+        The cache exists so opening a title twice doesn't read
         Radarr twice. Without this the browse slice would hammer both
         backends once there is more than one card on screen.
         """
-        fake_tmdb.get("/movie/603").respond(json=tmdb_movie())
         fake_radarr()
         fake_sonarr()
 
-        await client.get("/api/titles/603", params={"kind": "movie"}, headers=user_headers)
+        await client.get("/api/titles/movie-603", headers=user_headers)
         after_first = backend_calls(mock_requests, "/movie")
 
-        await client.get("/api/titles/603", params={"kind": "movie"}, headers=user_headers)
+        await client.get("/api/titles/movie-603", headers=user_headers)
 
         assert after_first > 0
         assert backend_calls(mock_requests, "/movie") == after_first
 
     async def test_stale_availability_is_re_read(
-        self, client, db, user_headers, fake_tmdb, fake_radarr, fake_sonarr, mock_requests
+        self, client, user_headers, fake_radarr, fake_sonarr, mock_requests
     ):
         """
         A snapshot that has aged out is refreshed, so a download that
         finished while the page was open is picked up on the next read.
         """
-        fake_tmdb.get("/movie/603").respond(json=tmdb_movie())
         fake_radarr()
         fake_sonarr()
 
-        await client.get("/api/titles/603", params={"kind": "movie"}, headers=user_headers)
+        await client.get("/api/titles/movie-603", headers=user_headers)
         after_first = backend_calls(mock_requests, "/movie")
 
-        row = await db.scalar(select(TitleAvailability))
-        row.synced_at = utcnow() - timedelta(hours=1)
-        await db.commit()
+        snapshot_cache.expire()
 
-        await client.get("/api/titles/603", params={"kind": "movie"}, headers=user_headers)
+        await client.get("/api/titles/movie-603", headers=user_headers)
         assert backend_calls(mock_requests, "/movie") > after_first
 
-    async def test_unknown_title_is_a_404(self, client, user_headers, fake_tmdb):
-        fake_tmdb.get("/movie/999999").respond(status_code=404, json={"status_code": 34})
+    @pytest.mark.parametrize("namespace", ["movie", "tv"])
+    async def test_unknown_title_is_a_404(
+        self, client, user_headers, fake_radarr, fake_sonarr, namespace
+    ):
+        fake_radarr()
+        fake_sonarr()
         response = await client.get(
-            "/api/titles/999999", params={"kind": "movie"}, headers=user_headers
+            f"/api/titles/{namespace}-{UNKNOWN_ID}", headers=user_headers
         )
         assert response.status_code == 404
 
-    async def test_tmdb_failure_is_a_502_not_a_500(self, client, user_headers, fake_tmdb):
-        fake_tmdb.get("/movie/603").respond(status_code=500, text="boom")
-        response = await client.get(
-            "/api/titles/603", params={"kind": "movie"}, headers=user_headers
-        )
-        assert response.status_code == 502
-
-    async def test_an_unreachable_radarr_does_not_take_the_page_down(
-        self, client, user_headers, fake_tmdb, mock_requests
+    async def test_a_title_in_neither_library_is_looked_up_once(
+        self, client, user_headers, fake_radarr, fake_sonarr, mock_requests
     ):
-        """
-        Metadata is still worth showing when the server's own libraries are
-        unreachable; the title just reads as not on the server.
-        """
-        fake_tmdb.get("/movie/603").respond(json=tmdb_movie())
-        response = await client.get(
-            "/api/titles/603", params={"kind": "movie"}, headers=user_headers
-        )
-        assert response.status_code == 200
-        assert response.json()["title"] == "The Matrix"
-        assert response.json()["availability"]["status"] == "missing"
+        fake_radarr()
+        fake_sonarr()
+        for _ in range(2):
+            response = await client.get("/api/titles/movie-27205", headers=user_headers)
+            assert response.json()["title"] == "Inception"
+            assert response.json()["availability"]["status"] == "missing"
+        assert backend_calls(mock_requests, "/movie/lookup/tmdb") == 1
 
-
-class TestCardsAndTheStoredSnapshot:
-    """
-    Which of two disagreeing snapshots a card is built from.
-
-    A library snapshot can be LIBRARY_TTL_SECONDS old while a stored row is at
-    most AVAILABILITY_TTL_SECONDS old, so the two can genuinely disagree about
-    a download in flight. Cards used to write the library's answer over the
-    stored one regardless, which is what made a download watched to 100% on
-    the detail page fall back to an older percentage on the way out.
-    """
-
-    @pytest.fixture(autouse=True)
-    def _genres(self, fake_tmdb):
-        fake_tmdb.get(path="/genre/movie/list").respond(json=MOVIE_GENRES)
-
-    async def test_a_fresh_stored_row_beats_the_library_snapshot(
-        self, db, fake_tmdb, fake_radarr, fake_sonarr
+    async def test_an_outage_keeps_serving_the_last_good_copy(
+        self, client, user_headers, fake_radarr, fake_sonarr, mock_requests
     ):
-        fake_radarr(
-            library=[radarr_movie(2, 102, "Downloading Film", has_file=False)],
-            queue=[
-                {
-                    "movieId": 2,
-                    "status": "downloading",
-                    "size": 1000.0,
-                    "sizeleft": 400.0,
-                    "title": "Downloading Film",
-                }
-            ],
-        )
-        fake_sonarr(library=[])
+        fake_radarr()
+        fake_sonarr(episodes=[sonarr_episode(1)])
+        await client.get("/api/titles/movie-603", headers=user_headers)
 
-        service = TitleService()
-        entries = [tmdb_list_entry(102, "Downloading Film")]
-        library = await ServerLibrary().snapshot()
+        mock_requests.reset()
+        snapshot_cache.expire()
+        episode_cache.clear()
 
-        # The first pass has nothing stored, so the library's 60% is written.
-        cards = await service.cards_for_entries(db, entries, library)
-        await db.commit()
-        assert cards[0].availability.progress_pct == 60
+        for title_id, name in (("movie-603", "The Matrix"), ("tv-81189", "Breaking Bad")):
+            response = await client.get(f"/api/titles/{title_id}", headers=user_headers)
+            assert response.status_code == 200, response.text
+            assert response.json()["title"] == name
+            assert response.json()["availability"]["status"] == "ready"
 
-        # Something newer - a poll, or an opened detail page - then records 95%.
-        row = await db.scalar(select(TitleAvailability))
-        row.progress_pct = 95
-        row.synced_at = utcnow()
-        await db.commit()
-
-        # The same stale library snapshot must not undo that.
-        cards = await service.cards_for_entries(db, entries, library)
-        assert cards[0].availability.progress_pct == 95
-
-    async def test_a_stale_stored_row_is_refreshed_from_the_library(
-        self, db, fake_tmdb, fake_radarr, fake_sonarr
+    async def test_one_app_being_down_does_not_hide_the_other(
+        self, client, user_headers, fake_sonarr
     ):
-        """
-        The guard is about which snapshot is newer, not about never writing.
-
-        A row that has aged out is exactly what the library read is for.
-        """
-        fake_radarr(
-            library=[radarr_movie(2, 102, "Downloading Film", has_file=False)],
-            queue=[
-                {
-                    "movieId": 2,
-                    "status": "downloading",
-                    "size": 1000.0,
-                    "sizeleft": 400.0,
-                    "title": "Downloading Film",
-                }
-            ],
-        )
-        fake_sonarr(library=[])
-
-        service = TitleService()
-        entries = [tmdb_list_entry(102, "Downloading Film")]
-        library = await ServerLibrary().snapshot()
-
-        await service.cards_for_entries(db, entries, library)
-        await db.commit()
-
-        row = await db.scalar(select(TitleAvailability))
-        row.progress_pct = 95
-        row.synced_at = utcnow() - timedelta(hours=1)
-        await db.commit()
-
-        cards = await service.cards_for_entries(db, entries, library)
-        assert cards[0].availability.progress_pct == 60
+        """Nothing cached and no Radarr: shows work, films say to try again."""
+        fake_sonarr()
+        show = await client.get("/api/titles/tv-81189", headers=user_headers)
+        assert show.status_code == 200
+        film = await client.get("/api/titles/movie-603", headers=user_headers)
+        assert film.status_code == 503
+        assert "Radarr" in film.json()["detail"]
 
 
 # ---------------------------------------------------------------------------
@@ -565,11 +728,8 @@ class TestAvailabilityPoll:
     """
 
     @pytest.fixture
-    def downloading(self, fake_tmdb, fake_radarr, fake_sonarr):
+    async def downloading(self, fake_radarr, fake_sonarr):
         """A film Radarr is 60% through."""
-        fake_tmdb.get(path="/movie/102").respond(
-            json=tmdb_movie(id=102, title="Downloading Film")
-        )
         fake_radarr(
             library=[radarr_movie(2, 102, "Downloading Film", has_file=False)],
             queue=[
@@ -593,14 +753,13 @@ class TestAvailabilityPoll:
     ):
         response = await client.post(
             "/api/titles/availability",
-            json={"titles": [{"tmdb_id": 102, "kind": "movie"}]},
+            json={"titles": [{"title_id": "movie-102"}]},
             headers=user_headers,
         )
         assert response.status_code == 200
         items = response.json()["items"]
         assert len(items) == 1
-        assert items[0]["tmdb_id"] == 102
-        assert items[0]["kind"] == "movie"
+        assert items[0]["title_id"] == "movie-102"
         assert items[0]["availability"]["status"] == "downloading"
         assert items[0]["availability"]["progress_pct"] == 60
 
@@ -614,7 +773,7 @@ class TestAvailabilityPoll:
         is why polling the detail endpoint instead would just return the same
         percentage until the TTL expired.
         """
-        body = {"titles": [{"tmdb_id": 102, "kind": "movie"}]}
+        body = {"titles": [{"title_id": "movie-102"}]}
         await client.post("/api/titles/availability", json=body, headers=user_headers)
         after_first = backend_calls(mock_requests, "/movie")
 
@@ -635,31 +794,20 @@ class TestAvailabilityPoll:
         assert response.json()["items"] == []
         assert backend_calls(mock_requests, "/movie") == 0
 
-    async def test_a_title_tmdb_cannot_place_is_skipped(
-        self, client, user_headers, downloading, fake_tmdb
+    async def test_a_title_in_neither_library_is_missing(
+        self, client, user_headers, downloading
     ):
-        """
-        One bad id shouldn't cost the caller the rest of its badges.
-
-        The client polls ids it already has cards for, so this is a title that
-        has gone away rather than a typo - and the right answer is to leave
-        that one card alone, not to fail the batch.
-        """
-        fake_tmdb.get(path="/movie/999999").respond(
-            status_code=404, json={"status_code": 34}
-        )
+        """One id nothing has shouldn't cost the caller the rest of its badges."""
         response = await client.post(
             "/api/titles/availability",
-            json={
-                "titles": [
-                    {"tmdb_id": 999999, "kind": "movie"},
-                    {"tmdb_id": 102, "kind": "movie"},
-                ]
-            },
+            json={"titles": [{"title_id": "movie-55"}, {"title_id": "movie-102"}]},
             headers=user_headers,
         )
         assert response.status_code == 200
-        assert [item["tmdb_id"] for item in response.json()["items"]] == [102]
+        assert [
+            (item["title_id"], item["availability"]["status"])
+            for item in response.json()["items"]
+        ] == [("movie-55", "missing"), ("movie-102", "downloading")]
 
     async def test_an_oversized_batch_is_refused(self, client, user_headers):
         limit = get_settings().AVAILABILITY_BATCH_LIMIT
@@ -667,231 +815,9 @@ class TestAvailabilityPoll:
             "/api/titles/availability",
             json={
                 "titles": [
-                    {"tmdb_id": 100 + n, "kind": "movie"} for n in range(limit + 1)
+                    {"title_id": f"movie-{100 + n}"} for n in range(limit + 1)
                 ]
             },
             headers=user_headers,
         )
         assert response.status_code == 413
-
-    async def test_the_fresh_snapshot_is_written_through(
-        self, client, db, user_headers, downloading
-    ):
-        """
-        A poll updates the stored row, not just its own response.
-
-        Otherwise closing the detail page and landing back on the card would
-        show the percentage the last library read happened to catch.
-        """
-        await client.post(
-            "/api/titles/availability",
-            json={"titles": [{"tmdb_id": 102, "kind": "movie"}]},
-            headers=user_headers,
-        )
-        row = await db.scalar(select(TitleAvailability))
-        assert row.status == "downloading"
-        assert row.progress_pct == 60
-
-
-# ---------------------------------------------------------------------------
-# Recommendations
-# ---------------------------------------------------------------------------
-
-
-class TestRecommendations:
-    async def test_similar_titles_are_cards_with_availability(
-        self, client, user_headers, fake_tmdb, fake_radarr, fake_sonarr
-    ):
-        """
-        "More like this" shows a badge on every tile, so each one has to come
-        back as a full title card rather than bare metadata.
-        """
-        fake_tmdb.get("/movie/603").respond(
-            json=tmdb_movie(
-                recommendations={
-                    "results": [
-                        {
-                            "id": 604,
-                            "title": "The Matrix Reloaded",
-                            "release_date": "2003-05-15",
-                            "poster_path": "/reloaded.jpg",
-                            "vote_average": 7.0,
-                            "genre_ids": [28],
-                        },
-                        {
-                            "id": 7,
-                            "title": "Not On This Server",
-                            "release_date": "2011-01-01",
-                            "poster_path": "/nope.jpg",
-                            "vote_average": 5.5,
-                            "genre_ids": [18],
-                        },
-                    ]
-                }
-            )
-        )
-        fake_radarr()
-        fake_sonarr()
-
-        response = await client.get(
-            "/api/titles/603", params={"kind": "movie"}, headers=user_headers
-        )
-        similar = response.json()["similar"]
-
-        assert [s["tmdb_id"] for s in similar] == [604, 7]
-        assert similar[0]["title"] == "The Matrix Reloaded"
-        # Neither recommendation is in the faked Radarr library (which holds
-        # TMDB id 603), so both read as requestable.
-        assert {s["availability"]["status"] for s in similar} == {"missing"}
-
-    async def test_a_recommendation_already_on_the_server_says_so(
-        self, client, user_headers, fake_tmdb, fake_radarr, fake_sonarr
-    ):
-        fake_tmdb.get("/movie/550").respond(
-            json=tmdb_movie(
-                id=550,
-                title="Fight Club",
-                recommendations={
-                    "results": [
-                        {
-                            "id": 603,
-                            "title": "The Matrix",
-                            "release_date": "1999-03-30",
-                            "poster_path": "/matrix-poster.jpg",
-                            "vote_average": 8.2,
-                            "genre_ids": [28],
-                        }
-                    ]
-                },
-            )
-        )
-        fake_radarr()
-        fake_sonarr()
-
-        response = await client.get(
-            "/api/titles/550", params={"kind": "movie"}, headers=user_headers
-        )
-        similar = response.json()["similar"]
-        assert similar[0]["availability"]["status"] == "ready"
-
-
-# ---------------------------------------------------------------------------
-# Concurrent writes
-# ---------------------------------------------------------------------------
-
-
-class TestConcurrentCacheWrites:
-    """
-    Two requests for the same uncached title arriving together.
-
-    This isn't a corner case: React fires every request twice in
-    development, two people can open the same title at once, and the browse
-    grids will upsert dozens of titles in parallel. Both requests select
-    nothing, both insert, and one of them has to survive losing.
-    """
-
-    async def test_losing_the_insert_race_returns_the_other_request_s_row(
-        self, db, monkeypatch
-    ):
-        existing = Title(
-            tmdb_id=603,
-            tmdb_namespace="movie",
-            kind="movie",
-            title="The Matrix",
-            genres=[],
-        )
-        db.add(existing)
-        await db.flush()
-
-        # Make the first lookup miss, the way it would if the other request
-        # hadn't committed yet when this one looked.
-        real_scalar = db.scalar
-        seen = {"lookups": 0}
-
-        async def miss_once(*args, **kwargs):
-            seen["lookups"] += 1
-            if seen["lookups"] == 1:
-                return None
-            return await real_scalar(*args, **kwargs)
-
-        monkeypatch.setattr(db, "scalar", miss_once)
-
-        row, created = await get_or_create(
-            db,
-            Title,
-            defaults={"kind": "movie", "title": "The Matrix", "genres": []},
-            tmdb_id=603,
-            tmdb_namespace="movie",
-        )
-
-        assert created is False
-        assert row is existing
-
-    async def test_the_surrounding_transaction_survives_the_conflict(
-        self, db, monkeypatch
-    ):
-        """
-        The failed insert happens in a savepoint, so the session is still
-        usable afterwards. Without that, one lost race would poison the
-        whole request and 500 it.
-        """
-        db.add(
-            Title(
-                tmdb_id=603, tmdb_namespace="movie", kind="movie", title="M", genres=[]
-            )
-        )
-        await db.flush()
-
-        real_scalar = db.scalar
-        seen = {"lookups": 0}
-
-        async def miss_once(*args, **kwargs):
-            seen["lookups"] += 1
-            if seen["lookups"] == 1:
-                return None
-            return await real_scalar(*args, **kwargs)
-
-        monkeypatch.setattr(db, "scalar", miss_once)
-
-        await get_or_create(
-            db,
-            Title,
-            defaults={"kind": "movie", "title": "M", "genres": []},
-            tmdb_id=603,
-            tmdb_namespace="movie",
-        )
-        monkeypatch.undo()
-
-        db.add(
-            Title(
-                tmdb_id=604, tmdb_namespace="movie", kind="movie", title="R", genres=[]
-            )
-        )
-        await db.flush()
-        assert await db.scalar(select(Title).where(Title.tmdb_id == 604)) is not None
-
-    async def test_a_conflict_on_a_different_key_is_not_swallowed(self, db, monkeypatch):
-        """
-        Absorbing the race must not turn every integrity error into a silent
-        success; only a conflict on the key we asked for is ours to recover
-        from.
-        """
-        real_scalar = db.scalar
-
-        async def always_miss(*args, **kwargs):
-            return None
-
-        monkeypatch.setattr(db, "scalar", always_miss)
-
-        with pytest.raises(IntegrityError):
-            await get_or_create(
-                db,
-                Title,
-                # kind and title are NOT NULL, so omitting them makes the
-                # insert fail for a reason that has nothing to do with a race.
-                defaults={"genres": []},
-                tmdb_id=999,
-                tmdb_namespace="movie",
-            )
-
-        monkeypatch.setattr(db, "scalar", real_scalar)

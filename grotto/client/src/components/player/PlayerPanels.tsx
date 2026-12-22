@@ -1,9 +1,9 @@
 import { useEffect, useState } from 'react'
 import { Check } from 'lucide-react'
-import { getTitleSeasonApiTitlesTmdbIdSeasonsSeasonNumberGet as getSeason } from '@/api'
+import { getTitleSeasonApiTitlesTitleIdSeasonsSeasonNumberGet as getSeason } from '@/api'
 import type { EpisodeDetail, PlayStart, SeasonDetail } from '@/api'
 import { CAPTION_SIZE_OPTIONS, SPEED_OPTIONS } from '@/lib/playback'
-import { formatAirDate, tmdbImage } from '@/lib/tmdb'
+import { artUrl, formatAirDate } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 /**
@@ -268,7 +268,7 @@ export function SettingsPanel({
           options={SPEED_OPTIONS.map((rate) => ({ value: rate, label: `${rate}×` }))}
         />
 
-        {payload.kind !== 'movie' && (
+        {payload.title_id.startsWith('tv-') && (
           <>
             <Heading gap>Next episode</Heading>
             <Segmented
@@ -307,17 +307,16 @@ export function EpisodesPanel({
   // Keyed by the request it answers, so a slow response for the previous
   // episode's season can't land over the one asked for. Same shape as
   // EpisodeList in the detail modal.
-  const requestKey = `${payload.tmdb_id}:${payload.kind}:${season}`
+  const requestKey = `${payload.title_id}:${season}`
   const answered = result?.key === requestKey
   const loaded = answered ? (result?.season ?? null) : null
 
   useEffect(() => {
     let active = true
-    const key = `${payload.tmdb_id}:${payload.kind}:${season}`
+    const key = `${payload.title_id}:${season}`
 
     getSeason({
-      path: { tmdb_id: payload.tmdb_id, season_number: season },
-      query: { kind: payload.kind },
+      path: { title_id: payload.title_id, season_number: season },
     })
       .then(({ data, error }) => {
         if (active) setResult({ key, season: error || !data ? undefined : data })
@@ -329,7 +328,7 @@ export function EpisodesPanel({
     return () => {
       active = false
     }
-  }, [payload.tmdb_id, payload.kind, season])
+  }, [payload.title_id, season])
 
   return (
     <Panel label="Episodes">
@@ -365,7 +364,7 @@ function EpisodeRow({
   onPick: () => void
 }) {
   const playable = PLAYABLE.has(episode.status)
-  const still = tmdbImage(episode.still_path, 'w185')
+  const still = artUrl(episode.still_path)
 
   return (
     <button

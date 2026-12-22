@@ -1,7 +1,11 @@
 import { useEffect, useState } from 'react'
-import { ArrowLeft, X } from 'lucide-react'
-import { getTitleApiTitlesTmdbIdGet as getTitle } from '@/api'
-import type { TitleDetail as TitleDetailPayload, TitleKind } from '@/api'
+import { ArrowLeft, LoaderCircle, X } from 'lucide-react'
+import {
+  getRecommendedTitlesApiTitlesTitleIdRecommendedGet as getRecommended,
+  getTitleAnimeApiTitlesTitleIdAnimeGet as getAnime,
+  getTitleApiTitlesTitleIdGet as getTitle,
+} from '@/api'
+import type { AnimeDetail, TitleCard, TitleDetail as TitleDetailPayload } from '@/api'
 import AvailabilityLine from '@/components/detail/AvailabilityLine'
 import DetailActions from '@/components/detail/DetailActions'
 import DetailFacts from '@/components/detail/DetailFacts'
@@ -10,7 +14,12 @@ import TrailerEmbed from '@/components/detail/TrailerEmbed'
 import PosterCard from '@/components/PosterCard'
 import { useTitleModal } from '@/context/TitleModalContext'
 import { useAvailabilityWatch, useTitleState } from '@/context/TitleStateContext'
-import { formatRuntime, formatScore, tmdbImage } from '@/lib/tmdb'
+import { artUrl, formatRuntime, formatScore } from '@/lib/format'
+import { loadServerFirst } from '@/lib/serverFirst'
+
+// How long an anime waits for AniDB's details. They usually take about a second,
+// but the first download of one can take half a minute.
+const ANIME_WAIT_MS = 5000
 
 /**
  * A title's details, over whatever page is underneath.
@@ -28,23 +37,23 @@ export default function TitleModal() {
   // another's layout, and it opens scrolled to the top.
   return (
     <Panel
-      key={`${target.depth}-${target.kind}-${target.tmdbId}`}
-      tmdbId={target.tmdbId}
-      kind={target.kind}
+      key={`${target.depth}-${target.titleId}`}
+      titleId={target.titleId}
     />
   )
 }
 
-function Panel({ tmdbId, kind }: { tmdbId: number; kind: TitleKind }) {
+function Panel({ titleId }: { titleId: string }) {
   const { close, back, canGoBack } = useTitleModal()
 
   // The fetch result carries the request it answers, so "is this loading?"
   // is derived rather than toggled. Changing title mid-flight can't leave
   // the old one on screen, and nothing has to reset state on the way in.
-  const requestKey = `${tmdbId}:${kind}`
+  const requestKey = titleId
   const [result, setResult] = useState<{
     key: string
     title?: TitleDetailPayload
+    anime?: AnimeDetail | null
     error?: string
   } | null>(null)
   const [trailerOpen, setTrailerOpen] = useState(false)
@@ -56,11 +65,24 @@ function Panel({ tmdbId, kind }: { tmdbId: number; kind: TitleKind }) {
 
   useEffect(() => {
     let active = true
-    const key = `${tmdbId}:${kind}`
+    const key = titleId
 
-    getTitle({ path: { tmdb_id: tmdbId }, query: { kind } })
-      .then(({ data, response }) => {
+    getTitle({ path: { title_id: titleId } })
+      .then(async ({ data, response }) => {
         if (!active) return
+        if (data?.kind === 'anime') {
+          const details = getAnime({ path: { title_id: titleId } })
+            .then((answer) => answer.data ?? null)
+            // The page is complete without it.
+            .catch(() => null)
+          const show = (anime: AnimeDetail | null) => {
+            if (active) setResult({ key, title: data, anime })
+          }
+          const timer = setTimeout(() => show(null), ANIME_WAIT_MS)
+          show(await details)
+          clearTimeout(timer)
+          return
+        }
         setResult(
           data
             ? { key, title: data }
@@ -82,7 +104,7 @@ function Panel({ tmdbId, kind }: { tmdbId: number; kind: TitleKind }) {
     return () => {
       active = false
     }
-  }, [tmdbId, kind])
+  }, [titleId])
 
   // Escape closes the modal, and the body behind it doesn't scroll while
   // it's open.
@@ -98,12 +120,9 @@ function Panel({ tmdbId, kind }: { tmdbId: number; kind: TitleKind }) {
     }
   }, [close])
 
-  const backdrop = tmdbImage(title?.backdrop_path, 'w1280')
-  // Kind alone can't answer this: an anime film and an anime series share a
-  // kind. Having seasons, or episode counts from Sonarr, can.
-  const isSeries = Boolean(
-    title && (title.seasons.length > 0 || title.availability.episodes_total !== null),
-  )
+  const backdrop = artUrl(title?.backdrop_path, 'w1280')
+  // Kind can't answer this: an anime film and an anime series share one.
+  const isSeries = titleId.startsWith('tv-')
 
   return (
     <div
@@ -112,71 +131,76 @@ function Panel({ tmdbId, kind }: { tmdbId: number; kind: TitleKind }) {
         if (event.target === event.currentTarget) close()
       }}
     >
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="detail-title"
-        className="relative mx-auto max-w-[940px] overflow-hidden rounded-xl bg-surface shadow-[0_30px_80px_rgba(0,0,0,0.8),0_0_0_1px_rgba(255,255,255,0.06)] max-nav:min-h-full max-nav:rounded-none"
-      >
-        <div className="absolute right-3.5 top-3.5 z-10 flex items-center gap-2">
-          {/* Only when this title was opened from another one, because that is
-              the only time there is anywhere to go back to. Close dismisses
-              the whole chain either way. */}
-          {canGoBack && (
+      {loading ? (
+        <div
+          role="status"
+          className="pointer-events-none fixed inset-0 grid place-items-center text-fg"
+        >
+          <LoaderCircle className="size-9 animate-spin" aria-hidden="true" />
+          <span className="sr-only">Loading…</span>
+        </div>
+      ) : (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="detail-title"
+          className="relative mx-auto max-w-[940px] overflow-hidden rounded-xl bg-surface shadow-[0_30px_80px_rgba(0,0,0,0.8),0_0_0_1px_rgba(255,255,255,0.06)] max-nav:min-h-full max-nav:rounded-none"
+        >
+          <div className="absolute right-3.5 top-3.5 z-10 flex items-center gap-2">
+            {/* Only when this title was opened from another one, because that is
+                the only time there is anywhere to go back to. Close dismisses
+                the whole chain either way. */}
+            {canGoBack && (
+              <button
+                type="button"
+                onClick={back}
+                aria-label="Back to the previous title"
+                title="Back"
+                className="grid size-10 place-items-center rounded-full bg-bg/80 text-fg transition-colors hover:bg-bg"
+              >
+                <ArrowLeft className="size-5" aria-hidden="true" />
+              </button>
+            )}
             <button
               type="button"
-              onClick={back}
-              aria-label="Back to the previous title"
-              title="Back"
+              onClick={close}
+              aria-label="Close"
+              title="Close"
               className="grid size-10 place-items-center rounded-full bg-bg/80 text-fg transition-colors hover:bg-bg"
             >
-              <ArrowLeft className="size-5" aria-hidden="true" />
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={close}
-            aria-label="Close"
-            title="Close"
-            className="grid size-10 place-items-center rounded-full bg-bg/80 text-fg transition-colors hover:bg-bg"
-          >
-            <X className="size-5" aria-hidden="true" />
-          </button>
-        </div>
-
-        {loading && (
-          <p className="px-9 py-24 text-center text-muted" id="detail-title">
-            Loading…
-          </p>
-        )}
-
-        {error && !loading && (
-          <div className="px-9 py-24 text-center">
-            <h2 id="detail-title" className="font-display text-2xl font-semibold">
-              {error}
-            </h2>
-            {/* A title that wouldn't load is worth stepping back from when
-                there is something to step back to, rather than losing the
-                title you were reading to get here. */}
-            <button
-              type="button"
-              onClick={canGoBack ? back : close}
-              className="mt-5 rounded-card bg-fg px-5 py-2.5 font-semibold text-bg"
-            >
-              {canGoBack ? 'Back' : 'Close'}
+              <X className="size-5" aria-hidden="true" />
             </button>
           </div>
-        )}
 
-        {title && !loading && !error && (
-          <Body
-            title={title}
-            isSeries={isSeries}
-            backdrop={backdrop}
-            onPlayTrailer={() => setTrailerOpen(true)}
-          />
-        )}
-      </div>
+          {error && (
+            <div className="px-9 py-24 text-center">
+              <h2 id="detail-title" className="font-display text-2xl font-semibold">
+                {error}
+              </h2>
+              {/* A title that wouldn't load is worth stepping back from when
+                  there is something to step back to, rather than losing the
+                  title you were reading to get here. */}
+              <button
+                type="button"
+                onClick={canGoBack ? back : close}
+                className="mt-5 rounded-card bg-fg px-5 py-2.5 font-semibold text-bg"
+              >
+                {canGoBack ? 'Back' : 'Close'}
+              </button>
+            </div>
+          )}
+
+          {title && !error && (
+            <Body
+              title={title}
+              anime={result?.anime ?? null}
+              isSeries={isSeries}
+              backdrop={backdrop}
+              onPlayTrailer={() => setTrailerOpen(true)}
+            />
+          )}
+        </div>
+      )}
 
       {trailerOpen && title?.trailer_key && (
         <TrailerEmbed
@@ -197,11 +221,13 @@ function Panel({ tmdbId, kind }: { tmdbId: number; kind: TitleKind }) {
  */
 function Body({
   title,
+  anime,
   isSeries,
   backdrop,
   onPlayTrailer,
 }: {
   title: TitleDetailPayload
+  anime: AnimeDetail | null
   isSeries: boolean
   backdrop: string | null
   onPlayTrailer: () => void
@@ -252,24 +278,64 @@ function Body({
             </p>
           )}
         </div>
-        <DetailFacts title={title} />
+        <DetailFacts title={title} anime={anime} />
       </div>
 
       {title.seasons.length > 0 && <EpisodeList title={title} />}
 
-      {title.similar.length > 0 && (
-        <section aria-labelledby="similar-heading" className="px-9 pb-7 pt-1.5 max-nav:px-4">
-          <h3 id="similar-heading" className="mb-3.5 font-display text-xl font-semibold">
-            More like this
-          </h3>
-          <div className="grid grid-cols-[repeat(auto-fill,minmax(128px,1fr))] gap-3.5">
-            {title.similar.map((item) => (
-              <PosterCard key={`${item.kind}-${item.tmdb_id}`} item={item} size="compact" />
-            ))}
-          </div>
-        </section>
-      )}
+      <Recommended titleId={title.title_id} />
     </>
+  )
+}
+
+/**
+ * "More like this": what TMDB recommends that can actually be had.
+ *
+ * Last on the page and not waited for: the first time, the indexers are
+ * searched for each one, and here they can arrive without moving anything.
+ */
+function Recommended({ titleId }: { titleId: string }) {
+  const [items, setItems] = useState<TitleCard[]>([])
+  const [checking, setChecking] = useState(true)
+
+  useEffect(() => {
+    // Closing the title tells the server to stop searching for it.
+    const controller = new AbortController()
+    const cancel = loadServerFirst<TitleCard[]>(
+      (indexers) =>
+        getRecommended({
+          path: { title_id: titleId },
+          query: { indexers },
+          signal: controller.signal,
+        }),
+      (data, partial) => {
+        setItems(data)
+        if (!partial) setChecking(false)
+      },
+      () => setChecking(false),
+    )
+    return () => {
+      cancel()
+      controller.abort()
+    }
+  }, [titleId])
+
+  if (!items.length && !checking) return null
+
+  return (
+    <section aria-label="More like this" className="px-9 pb-7 pt-1.5 max-nav:px-4">
+      <h3 className="mb-3.5 font-display text-xl font-semibold">More like this</h3>
+      <div className="grid grid-cols-[repeat(auto-fill,minmax(128px,1fr))] gap-3.5">
+        {items.map((item) => (
+          <PosterCard key={item.title_id} item={item} size="compact" />
+        ))}
+      </div>
+      {checking && (
+        <p role="status" className="mt-3.5 text-sm text-muted">
+          Checking your indexers for more…
+        </p>
+      )}
+    </section>
   )
 }
 
@@ -302,7 +368,7 @@ function MetaLine({
     parts.push(
       <span key="score">
         <span className="font-semibold text-accent">{score}</span>{' '}
-        <span className="text-faint">TMDB</span>
+        <span className="text-faint">/ 10</span>
       </span>,
     )
   }

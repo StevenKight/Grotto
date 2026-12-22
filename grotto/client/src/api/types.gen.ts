@@ -5,6 +5,54 @@ export type ClientOptions = {
 };
 
 /**
+ * AnimeDetail
+ *
+ * What AniDB adds to an anime's detail page. A series is its first season.
+ */
+export type AnimeDetail = {
+    /**
+     * Anidb Id
+     */
+    anidb_id: number;
+    /**
+     * Other Titles
+     *
+     * Its romanized and Japanese titles.
+     */
+    other_titles: Array<string>;
+    /**
+     * Rating
+     *
+     * 0-10.
+     */
+    rating?: number | null;
+    /**
+     * Votes
+     */
+    votes: number;
+    /**
+     * Aired From
+     *
+     * As much as is known: 2024, 2024-03 or 2024-03-09.
+     */
+    aired_from?: string | null;
+    /**
+     * Aired To
+     */
+    aired_to?: string | null;
+    /**
+     * Episode Count
+     */
+    episode_count?: number | null;
+    /**
+     * Cast
+     *
+     * Voice cast, for anime in Shoko's collection.
+     */
+    cast: Array<CastMember>;
+};
+
+/**
  * AudioTrack
  *
  * One audio option in the captions panel.
@@ -119,10 +167,9 @@ export type AvailabilityCounts = {
  */
 export type AvailabilityEntry = {
     /**
-     * Tmdb Id
+     * Title Id
      */
-    tmdb_id: number;
-    kind: TitleKind;
+    title_id: string;
     availability: Availability;
 };
 
@@ -131,9 +178,7 @@ export type AvailabilityEntry = {
  *
  * Availability for a batch of titles, read fresh.
  *
- * Titles TMDB no longer recognises are simply absent rather than reported as
- * errors: the caller is redrawing badges, and one id it can't place is not a
- * reason to leave the rest stale.
+ * A title neither Sonarr nor Radarr has is reported as missing.
  */
 export type AvailabilityPage = {
     /**
@@ -219,11 +264,7 @@ export type BrowseAvailability = 'all' | 'on' | 'coming' | 'not';
  *
  * One page of the Browse all grid.
  *
- * There is no total. The candidate set is the server's library plus however
- * much of TMDB's catalogue the filters reach, and TMDB's half is effectively
- * unbounded - any number here would be a number about Grotto's paging rather
- * than about how many titles match. `has_more` is the question that can be
- * answered honestly, and it's the only one Load more asks.
+ * There is no total: `has_more` is the only question Load more asks.
  */
 export type BrowsePage = {
     /**
@@ -243,7 +284,7 @@ export type BrowsePage = {
     /**
      * Genres
      *
-     * TMDB's genre names for this kind, for the genre filter.
+     * Genre names for the genre filter.
      */
     genres: Array<string>;
 };
@@ -254,15 +295,14 @@ export type BrowsePage = {
  * Browse all's sort order.
  *
  * ADDED is when *this server* got the title, which is the one people
- * actually want and the one TMDB can't answer. Titles the server doesn't
- * have fall to the end of that order.
+ * actually want and the default.
  */
 export type BrowseSort = 'added' | 'rating' | 'year' | 'az';
 
 /**
  * CastMember
  *
- * One performer, in TMDB's billing order.
+ * One performer, in billing order.
  */
 export type CastMember = {
     /**
@@ -273,10 +313,6 @@ export type CastMember = {
      * Character
      */
     character?: string | null;
-    /**
-     * Profile Path
-     */
-    profile_path?: string | null;
 };
 
 /**
@@ -444,9 +480,9 @@ export type HeroKicker = 'check' | 'sparkle';
  */
 export type HeroSlide = {
     /**
-     * Tmdb Id
+     * Title Id
      */
-    tmdb_id: number;
+    title_id: string;
     kind: TitleKind;
     /**
      * Title
@@ -471,7 +507,7 @@ export type HeroSlide = {
     /**
      * Rating
      *
-     * TMDB vote average, 0-10.
+     * 0-10.
      */
     rating?: number | null;
     availability: Availability;
@@ -506,7 +542,7 @@ export type HeroSlide = {
     /**
      * Season Count
      *
-     * Seasons TMDB lists. None for films.
+     * How many seasons, when known.
      */
     season_count?: number | null;
 };
@@ -538,10 +574,9 @@ export type KindCounts = {
  */
 export type ListItemResponse = {
     /**
-     * Tmdb Id
+     * Title Id
      */
-    tmdb_id: number;
-    kind: TitleKind;
+    title_id: string;
     /**
      * In My List
      */
@@ -737,9 +772,9 @@ export type MessageResponse = {
  */
 export type MyListEntry = {
     /**
-     * Tmdb Id
+     * Title Id
      */
-    tmdb_id: number;
+    title_id: string;
     kind: TitleKind;
     /**
      * Title
@@ -764,7 +799,7 @@ export type MyListEntry = {
     /**
      * Rating
      *
-     * TMDB vote average, 0-10.
+     * 0-10.
      */
     rating?: number | null;
     availability: Availability;
@@ -895,61 +930,6 @@ export type PasswordResetTokenRequest = {
 };
 
 /**
- * PersonDetail
- *
- * Everything the person view shows: who they are and what they were in.
- *
- * Their titles arrive in the same three groups the search results use, so
- * the person view is the results page with a different heading rather than a
- * second layout - and "what of theirs can I actually watch" is answered the
- * same way everywhere else in the app answers it.
- */
-export type PersonDetail = {
-    /**
-     * Tmdb Id
-     */
-    tmdb_id: number;
-    /**
-     * Name
-     */
-    name: string;
-    /**
-     * Role
-     *
-     * What they are, e.g. "Actor" or "Director".
-     */
-    role: string;
-    /**
-     * Profile Path
-     */
-    profile_path?: string | null;
-    /**
-     * Known For
-     *
-     * A couple of titles TMDB knows them for.
-     */
-    known_for?: Array<string>;
-    /**
-     * Groups
-     *
-     * Their titles, grouped by where each stands on the server.
-     */
-    groups: Array<TitleRow>;
-    /**
-     * Title Count
-     *
-     * How many of their titles are listed.
-     */
-    title_count: number;
-    /**
-     * On Server
-     *
-     * How many of those the server has.
-     */
-    on_server: number;
-};
-
-/**
  * PlayRequest
  *
  * What to play.
@@ -960,10 +940,9 @@ export type PersonDetail = {
  */
 export type PlayRequest = {
     /**
-     * Tmdb Id
+     * Title Id
      */
-    tmdb_id: number;
-    kind: TitleKind;
+    title_id: string;
     /**
      * Season
      */
@@ -995,7 +974,7 @@ export type PlayStart = {
     /**
      * File Id
      */
-    file_id: number;
+    file_id: string;
     /**
      * Mode
      *
@@ -1020,9 +999,9 @@ export type PlayStart = {
     title: string;
     kind: TitleKind;
     /**
-     * Tmdb Id
+     * Title Id
      */
-    tmdb_id: number;
+    title_id: string;
     /**
      * Year
      */
@@ -1141,7 +1120,7 @@ export type ProgressRequest = {
     /**
      * File Id
      */
-    file_id: number;
+    file_id: string;
     /**
      * Position S
      */
@@ -1169,7 +1148,7 @@ export type ProgressResponse = {
     /**
      * File Id
      */
-    file_id: number;
+    file_id: string;
     /**
      * Position S
      */
@@ -1235,34 +1214,13 @@ export type RatingRequest = {
  */
 export type RatingResponse = {
     /**
-     * Tmdb Id
+     * Title Id
      */
-    tmdb_id: number;
-    kind: TitleKind;
+    title_id: string;
     /**
      * Value
      */
     value: number | null;
-};
-
-/**
- * RecentSearchEntry
- *
- * One remembered query. The id is what the remove button sends.
- */
-export type RecentSearchEntry = {
-    /**
-     * Id
-     */
-    id: number;
-    /**
-     * Query
-     */
-    query: string;
-    /**
-     * Searched At
-     */
-    searched_at: string;
 };
 
 /**
@@ -1298,10 +1256,9 @@ export type RequestResponse = {
      */
     id: number;
     /**
-     * Tmdb Id
+     * Title Id
      */
-    tmdb_id: number;
-    kind: TitleKind;
+    title_id: string;
     /**
      * Scope
      */
@@ -1328,10 +1285,9 @@ export type RequestResponse = {
  */
 export type RequestScope = {
     /**
-     * Tmdb Id
+     * Title Id
      */
-    tmdb_id: number;
-    kind: TitleKind;
+    title_id: string;
     /**
      * Scope
      *
@@ -1365,10 +1321,9 @@ export type RequestScope = {
  */
 export type RequestableTitle = {
     /**
-     * Tmdb Id
+     * Title Id
      */
-    tmdb_id: number;
-    kind: TitleKind;
+    title_id: string;
     /**
      * Title
      */
@@ -1396,28 +1351,12 @@ export type RowsPage = {
 };
 
 /**
- * SaveSearchRequest
- *
- * A search worth remembering.
- *
- * In the body rather than the query string, because it is what somebody
- * typed and search terms have no business in an access log.
- */
-export type SaveSearchRequest = {
-    /**
-     * Query
-     */
-    query: string;
-};
-
-/**
  * SearchCounts
  *
  * What each type chip says next to its label.
  *
  * Counted after the "On my server only" switch and before the type chip, so
- * each number is what pressing that chip would show. `all` includes the
- * people, because the All chip shows them too.
+ * each number is what pressing that chip would show.
  */
 export type SearchCounts = {
     /**
@@ -1436,10 +1375,6 @@ export type SearchCounts = {
      * Anime
      */
     anime: number;
-    /**
-     * People
-     */
-    people: number;
 };
 
 /**
@@ -1459,52 +1394,10 @@ export type SearchGenre = {
 };
 
 /**
- * SearchPerson
- *
- * One person in the results, or at the head of the person view.
- *
- * ``known_for`` stands in for the title count the design shows under a
- * person's name. A count would mean reading every result's full credits -
- * six extra TMDB calls per keystroke-worth of search - and the two titles
- * TMDB already sends with a search hit say more about who this is anyway.
- * The person *view* does know the real count, because it has the credits.
- */
-export type SearchPerson = {
-    /**
-     * Tmdb Id
-     */
-    tmdb_id: number;
-    /**
-     * Name
-     */
-    name: string;
-    /**
-     * Role
-     *
-     * What they are, e.g. "Actor" or "Director".
-     */
-    role: string;
-    /**
-     * Profile Path
-     */
-    profile_path?: string | null;
-    /**
-     * Known For
-     *
-     * A couple of titles TMDB knows them for.
-     */
-    known_for?: Array<string>;
-};
-
-/**
  * SearchResults
  *
- * One search: the best answer, the people, the genres, and everything else
- * grouped by where it stands on the server.
- *
- * `via_person` is set when the query matched nobody's title but exactly one
- * person's name - "weir" finds no film called that, so the results are what
- * Peter Weir directed, and the client says so.
+ * One search: the best answer, the genres, and everything else grouped by
+ * where it stands on the server.
  */
 export type SearchResults = {
     /**
@@ -1516,10 +1409,6 @@ export type SearchResults = {
      */
     top_result?: SearchTopResult | null;
     /**
-     * People
-     */
-    people: Array<SearchPerson>;
-    /**
      * Genres
      */
     genres: Array<SearchGenre>;
@@ -1530,34 +1419,36 @@ export type SearchResults = {
      */
     groups: Array<TitleRow>;
     counts: SearchCounts;
-    via_person?: SearchPerson | null;
+    /**
+     * Has More
+     *
+     * Whether asking for another page would add any.
+     */
+    has_more: boolean;
+    /**
+     * Indexers Searched
+     *
+     * False when Prowlarr couldn't be asked, so only the server was.
+     */
+    indexers_searched: boolean;
 };
 
 /**
  * SearchSuggestions
  *
- * The search start screen: what you searched for, what everyone is
- * searching for, and somewhere to go if neither helps.
- *
- * `popular` is TMDB's trending list joined with this server's availability,
- * which is why it is cards rather than strings - the point of the list is
- * that you can see what you already have.
+ * The search start screen: somewhere to go before anything is typed.
  */
 export type SearchSuggestions = {
-    /**
-     * Recent
-     */
-    recent: Array<RecentSearchEntry>;
-    /**
-     * Popular
-     */
-    popular: Array<TitleCard>;
     /**
      * Genres
      *
      * Genre tiles, strongest on this server first.
      */
     genres: Array<SearchGenre>;
+    /**
+     * What is popular on the indexers. Empty until that is known.
+     */
+    popular: TitleRow;
 };
 
 /**
@@ -1572,9 +1463,9 @@ export type SearchSuggestions = {
  */
 export type SearchTopResult = {
     /**
-     * Tmdb Id
+     * Title Id
      */
-    tmdb_id: number;
+    title_id: string;
     kind: TitleKind;
     /**
      * Title
@@ -1599,7 +1490,7 @@ export type SearchTopResult = {
     /**
      * Rating
      *
-     * TMDB vote average, 0-10.
+     * 0-10.
      */
     rating?: number | null;
     availability: Availability;
@@ -1632,10 +1523,6 @@ export type SeasonDetail = {
      * Name
      */
     name: string;
-    /**
-     * Overview
-     */
-    overview?: string | null;
     /**
      * Episodes Have
      */
@@ -1672,10 +1559,6 @@ export type SeasonSummary = {
      * Air Date
      */
     air_date?: string | null;
-    /**
-     * Poster Path
-     */
-    poster_path?: string | null;
 };
 
 /**
@@ -1734,9 +1617,9 @@ export type SubtitleTrack = {
  */
 export type TitleCard = {
     /**
-     * Tmdb Id
+     * Title Id
      */
-    tmdb_id: number;
+    title_id: string;
     kind: TitleKind;
     /**
      * Title
@@ -1761,7 +1644,7 @@ export type TitleCard = {
     /**
      * Rating
      *
-     * TMDB vote average, 0-10.
+     * 0-10.
      */
     rating?: number | null;
     availability: Availability;
@@ -1786,9 +1669,9 @@ export type TitleCard = {
  */
 export type TitleDetail = {
     /**
-     * Tmdb Id
+     * Title Id
      */
-    tmdb_id: number;
+    title_id: string;
     kind: TitleKind;
     /**
      * Title
@@ -1813,7 +1696,7 @@ export type TitleDetail = {
     /**
      * Rating
      *
-     * TMDB vote average, 0-10.
+     * 0-10.
      */
     rating?: number | null;
     availability: Availability;
@@ -1826,10 +1709,6 @@ export type TitleDetail = {
      */
     my_rating?: number | null;
     progress?: TitleProgress | null;
-    /**
-     * Tvdb Id
-     */
-    tvdb_id?: number | null;
     /**
      * Imdb Id
      */
@@ -1876,10 +1755,6 @@ export type TitleDetail = {
      * Seasons
      */
     seasons: Array<SeasonSummary>;
-    /**
-     * Similar
-     */
-    similar: Array<TitleCard>;
 };
 
 /**
@@ -1908,12 +1783,6 @@ export type TitleKind = 'movie' | 'show' | 'anime';
  * disagree.
  */
 export type TitleProgress = {
-    /**
-     * Media File Id
-     *
-     * The file this progress is against.
-     */
-    media_file_id: number;
     /**
      * Position S
      */
@@ -1955,7 +1824,7 @@ export type TitleProgress = {
     /**
      * Still Path
      *
-     * TMDB still path for the episode, for still cards.
+     * Artwork URL for the episode, for still cards.
      */
     still_path?: string | null;
     /**
@@ -1975,16 +1844,13 @@ export type TitleProgress = {
 /**
  * TitleRef
  *
- * The smallest way to name a title: an id plus which namespace it's in.
- *
- * A TMDB id alone is ambiguous, so everything that names a title takes both.
+ * The smallest way to name a title.
  */
 export type TitleRef = {
     /**
-     * Tmdb Id
+     * Title Id
      */
-    tmdb_id: number;
-    kind: TitleKind;
+    title_id: string;
 };
 
 /**
@@ -2281,9 +2147,25 @@ export type ResetPasswordApiAuthResetPasswordPostResponse = ResetPasswordApiAuth
 export type GetHomeApiHomeGetData = {
     body?: never;
     path?: never;
-    query?: never;
+    query?: {
+        /**
+         * Indexers
+         *
+         * False answers from the server alone, without waiting on Prowlarr.
+         */
+        indexers?: boolean;
+    };
     url: '/api/home';
 };
+
+export type GetHomeApiHomeGetErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type GetHomeApiHomeGetError = GetHomeApiHomeGetErrors[keyof GetHomeApiHomeGetErrors];
 
 export type GetHomeApiHomeGetResponses = {
     /**
@@ -2299,7 +2181,14 @@ export type GetFeaturedApiBrowseKindFeaturedGetData = {
     path: {
         kind: TitleKind;
     };
-    query?: never;
+    query?: {
+        /**
+         * Indexers
+         *
+         * False answers from the server alone, without waiting on Prowlarr.
+         */
+        indexers?: boolean;
+    };
     url: '/api/browse/{kind}/featured';
 };
 
@@ -2331,7 +2220,7 @@ export type BrowseTitlesApiBrowseKindGetData = {
         /**
          * Genre
          *
-         * A TMDB genre name, e.g. "Drama". Omit for all.
+         * A genre name, e.g. "Drama". Omit for all.
          */
         genre?: string | null;
         sort?: BrowseSort;
@@ -2415,54 +2304,45 @@ export type GetMyListApiMeListGetResponses = {
 
 export type GetMyListApiMeListGetResponse = GetMyListApiMeListGetResponses[keyof GetMyListApiMeListGetResponses];
 
-export type RemoveFromMyListApiMeListTmdbIdDeleteData = {
+export type RemoveFromMyListApiMeListTitleIdDeleteData = {
     body?: never;
     path: {
         /**
-         * Tmdb Id
+         * Title Id
          */
-        tmdb_id: number;
+        title_id: string;
     };
-    query: {
-        /**
-         * Which TMDB namespace the id belongs to. Required: TMDB numbers movies and TV separately, so an id alone is ambiguous.
-         */
-        kind: TitleKind;
-    };
-    url: '/api/me/list/{tmdb_id}';
+    query?: never;
+    url: '/api/me/list/{title_id}';
 };
 
-export type RemoveFromMyListApiMeListTmdbIdDeleteErrors = {
+export type RemoveFromMyListApiMeListTitleIdDeleteErrors = {
     /**
      * Validation Error
      */
     422: HttpValidationError;
 };
 
-export type RemoveFromMyListApiMeListTmdbIdDeleteError = RemoveFromMyListApiMeListTmdbIdDeleteErrors[keyof RemoveFromMyListApiMeListTmdbIdDeleteErrors];
+export type RemoveFromMyListApiMeListTitleIdDeleteError = RemoveFromMyListApiMeListTitleIdDeleteErrors[keyof RemoveFromMyListApiMeListTitleIdDeleteErrors];
 
-export type RemoveFromMyListApiMeListTmdbIdDeleteResponses = {
+export type RemoveFromMyListApiMeListTitleIdDeleteResponses = {
     /**
      * Successful Response
      */
     200: ListItemResponse;
 };
 
-export type RemoveFromMyListApiMeListTmdbIdDeleteResponse = RemoveFromMyListApiMeListTmdbIdDeleteResponses[keyof RemoveFromMyListApiMeListTmdbIdDeleteResponses];
+export type RemoveFromMyListApiMeListTitleIdDeleteResponse = RemoveFromMyListApiMeListTitleIdDeleteResponses[keyof RemoveFromMyListApiMeListTitleIdDeleteResponses];
 
-export type AddToMyListApiMeListTmdbIdPutData = {
+export type AddToMyListApiMeListTitleIdPutData = {
     body?: never;
     path: {
         /**
-         * Tmdb Id
+         * Title Id
          */
-        tmdb_id: number;
+        title_id: string;
     };
-    query: {
-        /**
-         * Which TMDB namespace the id belongs to. Required: TMDB numbers movies and TV separately, so an id alone is ambiguous.
-         */
-        kind: TitleKind;
+    query?: {
         /**
          * Added At
          *
@@ -2470,167 +2350,86 @@ export type AddToMyListApiMeListTmdbIdPutData = {
          */
         added_at?: string | null;
     };
-    url: '/api/me/list/{tmdb_id}';
+    url: '/api/me/list/{title_id}';
 };
 
-export type AddToMyListApiMeListTmdbIdPutErrors = {
+export type AddToMyListApiMeListTitleIdPutErrors = {
     /**
      * Validation Error
      */
     422: HttpValidationError;
 };
 
-export type AddToMyListApiMeListTmdbIdPutError = AddToMyListApiMeListTmdbIdPutErrors[keyof AddToMyListApiMeListTmdbIdPutErrors];
+export type AddToMyListApiMeListTitleIdPutError = AddToMyListApiMeListTitleIdPutErrors[keyof AddToMyListApiMeListTitleIdPutErrors];
 
-export type AddToMyListApiMeListTmdbIdPutResponses = {
+export type AddToMyListApiMeListTitleIdPutResponses = {
     /**
      * Successful Response
      */
     200: ListItemResponse;
 };
 
-export type AddToMyListApiMeListTmdbIdPutResponse = AddToMyListApiMeListTmdbIdPutResponses[keyof AddToMyListApiMeListTmdbIdPutResponses];
+export type AddToMyListApiMeListTitleIdPutResponse = AddToMyListApiMeListTitleIdPutResponses[keyof AddToMyListApiMeListTitleIdPutResponses];
 
-export type ClearRatingApiMeRatingsTmdbIdDeleteData = {
+export type ClearRatingApiMeRatingsTitleIdDeleteData = {
     body?: never;
     path: {
         /**
-         * Tmdb Id
+         * Title Id
          */
-        tmdb_id: number;
+        title_id: string;
     };
-    query: {
-        /**
-         * Which TMDB namespace the id belongs to. Required: TMDB numbers movies and TV separately, so an id alone is ambiguous.
-         */
-        kind: TitleKind;
-    };
-    url: '/api/me/ratings/{tmdb_id}';
+    query?: never;
+    url: '/api/me/ratings/{title_id}';
 };
 
-export type ClearRatingApiMeRatingsTmdbIdDeleteErrors = {
+export type ClearRatingApiMeRatingsTitleIdDeleteErrors = {
     /**
      * Validation Error
      */
     422: HttpValidationError;
 };
 
-export type ClearRatingApiMeRatingsTmdbIdDeleteError = ClearRatingApiMeRatingsTmdbIdDeleteErrors[keyof ClearRatingApiMeRatingsTmdbIdDeleteErrors];
+export type ClearRatingApiMeRatingsTitleIdDeleteError = ClearRatingApiMeRatingsTitleIdDeleteErrors[keyof ClearRatingApiMeRatingsTitleIdDeleteErrors];
 
-export type ClearRatingApiMeRatingsTmdbIdDeleteResponses = {
+export type ClearRatingApiMeRatingsTitleIdDeleteResponses = {
     /**
      * Successful Response
      */
     200: RatingResponse;
 };
 
-export type ClearRatingApiMeRatingsTmdbIdDeleteResponse = ClearRatingApiMeRatingsTmdbIdDeleteResponses[keyof ClearRatingApiMeRatingsTmdbIdDeleteResponses];
+export type ClearRatingApiMeRatingsTitleIdDeleteResponse = ClearRatingApiMeRatingsTitleIdDeleteResponses[keyof ClearRatingApiMeRatingsTitleIdDeleteResponses];
 
-export type RateTitleApiMeRatingsTmdbIdPutData = {
+export type RateTitleApiMeRatingsTitleIdPutData = {
     body: RatingRequest;
     path: {
         /**
-         * Tmdb Id
+         * Title Id
          */
-        tmdb_id: number;
+        title_id: string;
     };
-    query: {
-        /**
-         * Which TMDB namespace the id belongs to. Required: TMDB numbers movies and TV separately, so an id alone is ambiguous.
-         */
-        kind: TitleKind;
-    };
-    url: '/api/me/ratings/{tmdb_id}';
+    query?: never;
+    url: '/api/me/ratings/{title_id}';
 };
 
-export type RateTitleApiMeRatingsTmdbIdPutErrors = {
+export type RateTitleApiMeRatingsTitleIdPutErrors = {
     /**
      * Validation Error
      */
     422: HttpValidationError;
 };
 
-export type RateTitleApiMeRatingsTmdbIdPutError = RateTitleApiMeRatingsTmdbIdPutErrors[keyof RateTitleApiMeRatingsTmdbIdPutErrors];
+export type RateTitleApiMeRatingsTitleIdPutError = RateTitleApiMeRatingsTitleIdPutErrors[keyof RateTitleApiMeRatingsTitleIdPutErrors];
 
-export type RateTitleApiMeRatingsTmdbIdPutResponses = {
+export type RateTitleApiMeRatingsTitleIdPutResponses = {
     /**
      * Successful Response
      */
     200: RatingResponse;
 };
 
-export type RateTitleApiMeRatingsTmdbIdPutResponse = RateTitleApiMeRatingsTmdbIdPutResponses[keyof RateTitleApiMeRatingsTmdbIdPutResponses];
-
-export type ClearSearchesApiMeSearchesDeleteData = {
-    body?: never;
-    path?: never;
-    query?: never;
-    url: '/api/me/searches';
-};
-
-export type ClearSearchesApiMeSearchesDeleteResponses = {
-    /**
-     * Successful Response
-     */
-    204: void;
-};
-
-export type ClearSearchesApiMeSearchesDeleteResponse = ClearSearchesApiMeSearchesDeleteResponses[keyof ClearSearchesApiMeSearchesDeleteResponses];
-
-export type SaveSearchApiMeSearchesPostData = {
-    body: SaveSearchRequest;
-    path?: never;
-    query?: never;
-    url: '/api/me/searches';
-};
-
-export type SaveSearchApiMeSearchesPostErrors = {
-    /**
-     * Validation Error
-     */
-    422: HttpValidationError;
-};
-
-export type SaveSearchApiMeSearchesPostError = SaveSearchApiMeSearchesPostErrors[keyof SaveSearchApiMeSearchesPostErrors];
-
-export type SaveSearchApiMeSearchesPostResponses = {
-    /**
-     * Successful Response
-     */
-    200: RecentSearchEntry;
-};
-
-export type SaveSearchApiMeSearchesPostResponse = SaveSearchApiMeSearchesPostResponses[keyof SaveSearchApiMeSearchesPostResponses];
-
-export type ForgetSearchApiMeSearchesSearchIdDeleteData = {
-    body?: never;
-    path: {
-        /**
-         * Search Id
-         */
-        search_id: number;
-    };
-    query?: never;
-    url: '/api/me/searches/{search_id}';
-};
-
-export type ForgetSearchApiMeSearchesSearchIdDeleteErrors = {
-    /**
-     * Validation Error
-     */
-    422: HttpValidationError;
-};
-
-export type ForgetSearchApiMeSearchesSearchIdDeleteError = ForgetSearchApiMeSearchesSearchIdDeleteErrors[keyof ForgetSearchApiMeSearchesSearchIdDeleteErrors];
-
-export type ForgetSearchApiMeSearchesSearchIdDeleteResponses = {
-    /**
-     * Successful Response
-     */
-    204: void;
-};
-
-export type ForgetSearchApiMeSearchesSearchIdDeleteResponse = ForgetSearchApiMeSearchesSearchIdDeleteResponses[keyof ForgetSearchApiMeSearchesSearchIdDeleteResponses];
+export type RateTitleApiMeRatingsTitleIdPutResponse = RateTitleApiMeRatingsTitleIdPutResponses[keyof RateTitleApiMeRatingsTitleIdPutResponses];
 
 export type SaveProgressApiMeProgressPutData = {
     body: ProgressRequest;
@@ -2663,7 +2462,7 @@ export type ClearProgressApiMeProgressFileIdDeleteData = {
         /**
          * File Id
          */
-        file_id: number;
+        file_id: string;
     };
     query?: never;
     url: '/api/me/progress/{file_id}';
@@ -2869,7 +2668,7 @@ export type StreamFileApiStreamFileIdGetData = {
         /**
          * File Id
          */
-        file_id: number;
+        file_id: string;
     };
     query: {
         /**
@@ -2916,7 +2715,7 @@ export type HlsPlaylistApiHlsFileIdQualityIndexM3U8GetData = {
         /**
          * File Id
          */
-        file_id: number;
+        file_id: string;
         /**
          * Quality
          */
@@ -2973,7 +2772,7 @@ export type HlsSegmentApiHlsFileIdQualityIndexTsGetData = {
         /**
          * File Id
          */
-        file_id: number;
+        file_id: string;
         /**
          * Quality
          */
@@ -3034,7 +2833,7 @@ export type SubtitleTrackApiSubtitlesFileIdTrackIdVttGetData = {
         /**
          * File Id
          */
-        file_id: number;
+        file_id: string;
         /**
          * Track Id
          */
@@ -3148,9 +2947,21 @@ export type SearchApiSearchGetData = {
         /**
          * On Server
          *
-         * The "On my server only" switch. People are unaffected.
+         * The "On my server only" switch.
          */
         on_server?: boolean;
+        /**
+         * Indexers
+         *
+         * False answers from the server alone, without waiting on Prowlarr.
+         */
+        indexers?: boolean;
+        /**
+         * Pages
+         *
+         * How many pages of results to return, from the first.
+         */
+        pages?: number;
     };
     url: '/api/search';
 };
@@ -3189,36 +3000,6 @@ export type SearchSuggestionsApiSearchSuggestionsGetResponses = {
 
 export type SearchSuggestionsApiSearchSuggestionsGetResponse = SearchSuggestionsApiSearchSuggestionsGetResponses[keyof SearchSuggestionsApiSearchSuggestionsGetResponses];
 
-export type GetPersonApiPeopleTmdbIdGetData = {
-    body?: never;
-    path: {
-        /**
-         * Tmdb Id
-         */
-        tmdb_id: number;
-    };
-    query?: never;
-    url: '/api/people/{tmdb_id}';
-};
-
-export type GetPersonApiPeopleTmdbIdGetErrors = {
-    /**
-     * Validation Error
-     */
-    422: HttpValidationError;
-};
-
-export type GetPersonApiPeopleTmdbIdGetError = GetPersonApiPeopleTmdbIdGetErrors[keyof GetPersonApiPeopleTmdbIdGetErrors];
-
-export type GetPersonApiPeopleTmdbIdGetResponses = {
-    /**
-     * Successful Response
-     */
-    200: PersonDetail;
-};
-
-export type GetPersonApiPeopleTmdbIdGetResponse = GetPersonApiPeopleTmdbIdGetResponses[keyof GetPersonApiPeopleTmdbIdGetResponses];
-
 export type GetAvailabilityApiTitlesAvailabilityPostData = {
     body: AvailabilityBody;
     path?: never;
@@ -3244,76 +3025,135 @@ export type GetAvailabilityApiTitlesAvailabilityPostResponses = {
 
 export type GetAvailabilityApiTitlesAvailabilityPostResponse = GetAvailabilityApiTitlesAvailabilityPostResponses[keyof GetAvailabilityApiTitlesAvailabilityPostResponses];
 
-export type GetTitleApiTitlesTmdbIdGetData = {
+export type GetTitleApiTitlesTitleIdGetData = {
     body?: never;
     path: {
         /**
-         * Tmdb Id
+         * Title Id
          */
-        tmdb_id: number;
+        title_id: string;
     };
-    query: {
-        /**
-         * Which TMDB namespace the id belongs to. Required: TMDB numbers movies and TV separately, so an id alone is ambiguous.
-         */
-        kind: TitleKind;
-    };
-    url: '/api/titles/{tmdb_id}';
+    query?: never;
+    url: '/api/titles/{title_id}';
 };
 
-export type GetTitleApiTitlesTmdbIdGetErrors = {
+export type GetTitleApiTitlesTitleIdGetErrors = {
     /**
      * Validation Error
      */
     422: HttpValidationError;
 };
 
-export type GetTitleApiTitlesTmdbIdGetError = GetTitleApiTitlesTmdbIdGetErrors[keyof GetTitleApiTitlesTmdbIdGetErrors];
+export type GetTitleApiTitlesTitleIdGetError = GetTitleApiTitlesTitleIdGetErrors[keyof GetTitleApiTitlesTitleIdGetErrors];
 
-export type GetTitleApiTitlesTmdbIdGetResponses = {
+export type GetTitleApiTitlesTitleIdGetResponses = {
     /**
      * Successful Response
      */
     200: TitleDetail;
 };
 
-export type GetTitleApiTitlesTmdbIdGetResponse = GetTitleApiTitlesTmdbIdGetResponses[keyof GetTitleApiTitlesTmdbIdGetResponses];
+export type GetTitleApiTitlesTitleIdGetResponse = GetTitleApiTitlesTitleIdGetResponses[keyof GetTitleApiTitlesTitleIdGetResponses];
 
-export type GetTitleSeasonApiTitlesTmdbIdSeasonsSeasonNumberGetData = {
+export type GetTitleAnimeApiTitlesTitleIdAnimeGetData = {
     body?: never;
     path: {
         /**
-         * Tmdb Id
+         * Title Id
          */
-        tmdb_id: number;
-        /**
-         * Season Number
-         */
-        season_number: number;
+        title_id: string;
     };
-    query: {
-        /**
-         * Which TMDB namespace the id belongs to. Required: TMDB numbers movies and TV separately, so an id alone is ambiguous.
-         */
-        kind: TitleKind;
-    };
-    url: '/api/titles/{tmdb_id}/seasons/{season_number}';
+    query?: never;
+    url: '/api/titles/{title_id}/anime';
 };
 
-export type GetTitleSeasonApiTitlesTmdbIdSeasonsSeasonNumberGetErrors = {
+export type GetTitleAnimeApiTitlesTitleIdAnimeGetErrors = {
     /**
      * Validation Error
      */
     422: HttpValidationError;
 };
 
-export type GetTitleSeasonApiTitlesTmdbIdSeasonsSeasonNumberGetError = GetTitleSeasonApiTitlesTmdbIdSeasonsSeasonNumberGetErrors[keyof GetTitleSeasonApiTitlesTmdbIdSeasonsSeasonNumberGetErrors];
+export type GetTitleAnimeApiTitlesTitleIdAnimeGetError = GetTitleAnimeApiTitlesTitleIdAnimeGetErrors[keyof GetTitleAnimeApiTitlesTitleIdAnimeGetErrors];
 
-export type GetTitleSeasonApiTitlesTmdbIdSeasonsSeasonNumberGetResponses = {
+export type GetTitleAnimeApiTitlesTitleIdAnimeGetResponses = {
+    /**
+     * Response Get Title Anime Api Titles  Title Id  Anime Get
+     *
+     * Successful Response
+     */
+    200: AnimeDetail | null;
+};
+
+export type GetTitleAnimeApiTitlesTitleIdAnimeGetResponse = GetTitleAnimeApiTitlesTitleIdAnimeGetResponses[keyof GetTitleAnimeApiTitlesTitleIdAnimeGetResponses];
+
+export type GetRecommendedTitlesApiTitlesTitleIdRecommendedGetData = {
+    body?: never;
+    path: {
+        /**
+         * Title Id
+         */
+        title_id: string;
+    };
+    query?: {
+        /**
+         * Indexers
+         */
+        indexers?: boolean;
+    };
+    url: '/api/titles/{title_id}/recommended';
+};
+
+export type GetRecommendedTitlesApiTitlesTitleIdRecommendedGetErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type GetRecommendedTitlesApiTitlesTitleIdRecommendedGetError = GetRecommendedTitlesApiTitlesTitleIdRecommendedGetErrors[keyof GetRecommendedTitlesApiTitlesTitleIdRecommendedGetErrors];
+
+export type GetRecommendedTitlesApiTitlesTitleIdRecommendedGetResponses = {
+    /**
+     * Response Get Recommended Titles Api Titles  Title Id  Recommended Get
+     *
+     * Successful Response
+     */
+    200: Array<TitleCard>;
+};
+
+export type GetRecommendedTitlesApiTitlesTitleIdRecommendedGetResponse = GetRecommendedTitlesApiTitlesTitleIdRecommendedGetResponses[keyof GetRecommendedTitlesApiTitlesTitleIdRecommendedGetResponses];
+
+export type GetTitleSeasonApiTitlesTitleIdSeasonsSeasonNumberGetData = {
+    body?: never;
+    path: {
+        /**
+         * Title Id
+         */
+        title_id: string;
+        /**
+         * Season Number
+         */
+        season_number: number;
+    };
+    query?: never;
+    url: '/api/titles/{title_id}/seasons/{season_number}';
+};
+
+export type GetTitleSeasonApiTitlesTitleIdSeasonsSeasonNumberGetErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type GetTitleSeasonApiTitlesTitleIdSeasonsSeasonNumberGetError = GetTitleSeasonApiTitlesTitleIdSeasonsSeasonNumberGetErrors[keyof GetTitleSeasonApiTitlesTitleIdSeasonsSeasonNumberGetErrors];
+
+export type GetTitleSeasonApiTitlesTitleIdSeasonsSeasonNumberGetResponses = {
     /**
      * Successful Response
      */
     200: SeasonDetail;
 };
 
-export type GetTitleSeasonApiTitlesTmdbIdSeasonsSeasonNumberGetResponse = GetTitleSeasonApiTitlesTmdbIdSeasonsSeasonNumberGetResponses[keyof GetTitleSeasonApiTitlesTmdbIdSeasonsSeasonNumberGetResponses];
+export type GetTitleSeasonApiTitlesTitleIdSeasonsSeasonNumberGetResponse = GetTitleSeasonApiTitlesTitleIdSeasonsSeasonNumberGetResponses[keyof GetTitleSeasonApiTitlesTitleIdSeasonsSeasonNumberGetResponses];

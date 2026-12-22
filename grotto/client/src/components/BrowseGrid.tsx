@@ -1,4 +1,5 @@
 import type { TitleCard } from '@/api'
+import LoadMore from '@/components/LoadMore'
 import PosterCard from '@/components/PosterCard'
 
 /**
@@ -7,7 +8,7 @@ import PosterCard from '@/components/PosterCard'
  * A button rather than infinite scroll: it can be reached with a keyboard, it
  * doesn't move the footer out of reach, and it doesn't fetch pages nobody
  * asked for. `hasMore` comes from the API, because the client can't know
- * whether TMDB has another page.
+ * whether there is another page.
  */
 export default function BrowseGrid({
   items,
@@ -46,22 +47,11 @@ export default function BrowseGrid({
     <>
       <div className="grid grid-cols-[repeat(auto-fill,minmax(var(--poster-w),1fr))] gap-x-3 gap-y-5.5 px-[var(--gutter)] pb-10 pt-1">
         {items.map((item) => (
-          <PosterCard key={`${item.kind}-${item.tmdb_id}`} item={item} />
+          <PosterCard key={item.title_id} item={item} />
         ))}
       </div>
 
-      {hasMore && (
-        <div className="pb-16 text-center">
-          <button
-            type="button"
-            onClick={onLoadMore}
-            disabled={loadingMore}
-            className="inline-flex h-11.5 items-center rounded-card bg-white/15 px-6 font-semibold text-fg transition-colors hover:bg-white/22 disabled:text-muted"
-          >
-            {loadingMore ? 'Loading…' : 'Load more'}
-          </button>
-        </div>
-      )}
+      {hasMore && <LoadMore loading={loadingMore} onClick={onLoadMore} />}
     </>
   )
 }

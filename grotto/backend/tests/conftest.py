@@ -12,11 +12,11 @@ Three things are set up here:
   metadata and torn down per test. Production schema still comes from Alembic;
   tests don't run migrations.
 - **HTTP fakes.** Sonarr and Radarr (which use ``requests``) are faked with
-  ``responses``, and TMDB (``httpx``) with ``respx``. Both are strict: an
-  unregistered request fails the test rather than reaching the network, so no
+  ``responses``. It is strict: an unregistered request fails the test rather than reaching the network, so no
   test can ever talk to a live service.
 """
 
+import json
 import os
 
 # Must happen before importing anything from app: config reads the
@@ -32,7 +32,14 @@ os.environ.update(
         "RADARR_HOST": "radarr.test",
         "RADARR_PORT": "7878",
         "RADARR_API_KEY": "test-radarr-key",
-        "TMDB_API_KEY": "test-tmdb-key",
+        "PROWLARR_HOST": "prowlarr.test",
+        "PROWLARR_PORT": "9696",
+        "PROWLARR_API_KEY": "test-prowlarr-key",
+        # No key, so Shoko is only asked by the tests that set one.
+        "SHOKO_HOST": "shoko.test",
+        "SHOKO_PORT": "8111",
+        "SHOKO_API_KEY": "",
+        "TMDB_API_KEY": "",
         # Generous limits so ordinary tests aren't throttled. The rate limit
         # test tightens them itself.
         "LOGIN_RATE_LIMIT": "1000",
@@ -62,7 +69,6 @@ os.environ.update(
 import httpx  # noqa: E402
 import pytest  # noqa: E402
 import responses as responses_lib  # noqa: E402
-import respx  # noqa: E402
 from sqlalchemy.ext.asyncio import (  # noqa: E402
     AsyncSession,
     async_sessionmaker,
@@ -74,15 +80,25 @@ from app.config import get_settings  # noqa: E402
 from app.db.database import Base, get_db  # noqa: E402
 from app.db.models import ROLE_ADMIN, User  # noqa: E402
 from app.main import app  # noqa: E402
-from app.services.library import snapshot_cache  # noqa: E402
+from app.services.library import (  # noqa: E402
+    anime_cache,
+    episode_cache,
+    lookup_cache,
+    release_cache,
+    search_cache,
+    snapshot_cache,
+)
 from app.services.probe import ProbeResult  # noqa: E402
 from app.services.rate_limit import ALL_LIMITERS  # noqa: E402
-from app.services.stream import encoder_probe, tonemap_probe  # noqa: E402
-from app.services.tmdb import detail_cache  # noqa: E402
+from app.services.shoko import _downloads  # noqa: E402
+from app.services.stream import encoder_probe, open_files, tonemap_probe  # noqa: E402
+from app.services.tmdb import tmdb_cache  # noqa: E402
 
 SONARR_URL = "http://sonarr.test:8989/api/v3"
 RADARR_URL = "http://radarr.test:7878/api/v3"
+PROWLARR_URL = "http://prowlarr.test:9696/api/v1"
 TMDB_URL = "https://api.themoviedb.org/3"
+SHOKO_URL = "http://shoko.test:8111/api/v3"
 
 # The test client's origin. It needs a dot in it: http.cookiejar refuses to
 # send a cookie whose domain was set by hand for a dotless host, which would
@@ -223,7 +239,7 @@ def reset_rate_limits():
 
 
 # ---------------------------------------------------------------------------
-# HTTP fakes: Sonarr, Radarr, TMDB
+# HTTP fakes: Sonarr, Radarr
 # ---------------------------------------------------------------------------
 
 
@@ -254,9 +270,10 @@ def fake_sonarr(mock_requests):
         queue: list[dict] | None = None,
         episodes: list[dict] | None = None,
         delete_status: int = 200,
-        lookup: list[dict] | None = None,
+        lookup: dict | None = None,
         add_status: int = 201,
         added: dict | None = None,
+        search: list[dict] | None = None,
     ):
         library = SONARR_LIBRARY if library is None else library
         queue = [] if queue is None else queue
@@ -287,16 +304,20 @@ def fake_sonarr(mock_requests):
         # The request path: lookup by tvdb id, add, then monitor and search
         # specific episodes. `/series/lookup` is registered after `/series`
         # above because `responses` matches on the full path, not a prefix.
-        mock_requests.add(
-            responses_lib.GET,
-            f"{SONARR_URL}/series/lookup",
-            json=lookup if lookup is not None else [SONARR_LOOKUP],
-            status=200,
+        def look_up(request):
+            if not request.params["term"].startswith("tvdb:"):
+                return 200, {}, json.dumps(search or [])
+            tvdb_id = int(request.params["term"].removeprefix("tvdb:"))
+            known = {**(lookup or SONARR_LOOKUP), "tvdbId": tvdb_id}
+            return 200, {}, json.dumps([] if tvdb_id == UNKNOWN_ID else [known])
+
+        mock_requests.add_callback(
+            responses_lib.GET, f"{SONARR_URL}/series/lookup", callback=look_up
         )
         mock_requests.add(
             responses_lib.POST,
             f"{SONARR_URL}/series",
-            json=added if added is not None else {**SONARR_LOOKUP, "id": 99},
+            json=added if added is not None else {**SONARR_LOOKUP, "id": 99, "monitored": True},
             status=add_status,
         )
         mock_requests.add(
@@ -337,6 +358,7 @@ def fake_radarr(mock_requests):
         lookup: dict | None = None,
         add_status: int = 201,
         added: dict | None = None,
+        search: list[dict] | None = None,
     ):
         library = RADARR_LIBRARY if library is None else library
         queue = [] if queue is None else queue
@@ -359,11 +381,16 @@ def fake_radarr(mock_requests):
             )
 
         # The request path: lookup by tmdb id, then add.
+        def look_up(request):
+            tmdb_id = int(request.params["tmdbId"])
+            known = {**(lookup or RADARR_LOOKUP), "tmdbId": tmdb_id}
+            return 200, {}, json.dumps({} if tmdb_id == UNKNOWN_ID else known)
+
+        mock_requests.add_callback(
+            responses_lib.GET, f"{RADARR_URL}/movie/lookup/tmdb", callback=look_up
+        )
         mock_requests.add(
-            responses_lib.GET,
-            f"{RADARR_URL}/movie/lookup/tmdb",
-            json=lookup if lookup is not None else RADARR_LOOKUP,
-            status=200,
+            responses_lib.GET, f"{RADARR_URL}/movie/lookup", json=search or []
         )
         mock_requests.add(
             responses_lib.POST,
@@ -389,17 +416,29 @@ def fake_radarr(mock_requests):
 
 
 @pytest.fixture
-def fake_tmdb():
+def fake_prowlarr(mock_requests):
     """
-    Strict ``respx`` mock for TMDB.
+    Register Prowlarr's search with canned releases.
 
-    Every httpx call is intercepted, and an unmocked one fails the test, so
-    nothing here can reach the real TMDB.
-
-        fake_tmdb.get(path="/movie/603").respond(json=tmdb_movie())
+    Pages like an indexer that supports it when ``paged``, and like most
+    torrent indexers, which answer any later offset with nothing, when not.
     """
-    with respx.mock(base_url=TMDB_URL, assert_all_called=False) as mock:
-        yield mock
+
+    def _fake_prowlarr(releases: list[dict], paged: bool = False):
+        def search(request):
+            limit, offset = int(request.params["limit"]), int(request.params["offset"])
+            if paged:
+                found = releases[offset : offset + limit]
+            else:
+                found = [] if offset else releases
+            return 200, {}, json.dumps(found)
+
+        mock_requests.add_callback(
+            responses_lib.GET, f"{PROWLARR_URL}/search", callback=search
+        )
+        return mock_requests
+
+    return _fake_prowlarr
 
 
 @pytest.fixture(autouse=True)
@@ -407,18 +446,27 @@ def clear_caches():
     """
     Empty the process-global caches around every test.
 
-    Both outlive a test by design - TMDB responses for 24 h, the library
-    snapshot for 5 minutes - so without this one test's canned payload would
-    answer the next test's request, and a test that registers a different
-    Sonarr library would never be asked for it.
+    The library snapshot outlives a test by design, so without this a test
+    that registers a different Sonarr library would never be asked for it.
     """
-    detail_cache.clear()
-    snapshot_cache.clear()
+    caches = (
+        snapshot_cache,
+        episode_cache,
+        lookup_cache,
+        release_cache,
+        search_cache,
+        anime_cache,
+        tmdb_cache,
+        open_files,
+        _downloads,
+    )
+    for cache in caches:
+        cache.clear()
     encoder_probe.reset()
     tonemap_probe.reset()
     yield
-    detail_cache.clear()
-    snapshot_cache.clear()
+    for cache in caches:
+        cache.clear()
     encoder_probe.reset()
     tonemap_probe.reset()
 
@@ -533,13 +581,17 @@ def fake_probe(monkeypatch):
 # Canned payloads, shaped like the real APIs
 # ---------------------------------------------------------------------------
 
+# The one id neither faked lookup recognises. Any other id is echoed back.
+UNKNOWN_ID = 999999
+
 SONARR_LIBRARY = [
     {
         "id": 12,
         "tvdbId": 81189,
-        # Recent Sonarr versions track a TMDB id alongside the TVDB one,
-        # which is the only id the title endpoints accept.
         "tmdbId": 1396,
+        "imdbId": "tt0903747",
+        "certification": "TV-MA",
+        "seriesType": "standard",
         "title": "Breaking Bad",
         "year": 2008,
         "monitored": True,
@@ -586,6 +638,8 @@ RADARR_LIBRARY = [
         "hasFile": True,
         "overview": "A hacker learns the truth about his reality.",
         "studio": "Warner Bros.",
+        "imdbId": "tt0133093",
+        "certification": "R",
         "runtime": 136,
         "genres": ["Action", "Science Fiction"],
         "ratings": {"tmdb": {"value": 8.2}},
@@ -601,260 +655,6 @@ RADARR_LIBRARY = [
 ]
 
 
-# ---------------------------------------------------------------------------
-# Canned TMDB payloads
-#
-# Trimmed to the fields Grotto reads, but shaped exactly as TMDB returns
-# them, including the parts that differ between the movie and TV endpoints
-# (title vs name, release_dates vs content_ratings).
-# ---------------------------------------------------------------------------
-
-
-def tmdb_movie(**overrides) -> dict:
-    """A movie detail payload with credits, videos, ratings, and ids."""
-    payload = {
-        "id": 603,
-        "title": "The Matrix",
-        "release_date": "1999-03-30",
-        "overview": "A hacker learns the truth about his reality.",
-        "tagline": "Welcome to the real world.",
-        "runtime": 136,
-        "vote_average": 8.2,
-        "original_language": "en",
-        "poster_path": "/matrix-poster.jpg",
-        "backdrop_path": "/matrix-backdrop.jpg",
-        "genres": [{"id": 28, "name": "Action"}, {"id": 878, "name": "Science Fiction"}],
-        "credits": {
-            "cast": [
-                {"name": "Keanu Reeves", "character": "Neo", "profile_path": "/keanu.jpg"},
-                {"name": "Carrie-Anne Moss", "character": "Trinity", "profile_path": None},
-            ],
-            "crew": [
-                {"name": "Lana Wachowski", "job": "Director"},
-                {"name": "Lilly Wachowski", "job": "Director"},
-                {"name": "Joel Silver", "job": "Producer"},
-            ],
-        },
-        "videos": {
-            "results": [
-                {"site": "YouTube", "type": "Teaser", "key": "teaser-key", "official": True},
-                {"site": "YouTube", "type": "Trailer", "key": "trailer-key", "official": True},
-                {"site": "Vimeo", "type": "Trailer", "key": "vimeo-key", "official": True},
-            ]
-        },
-        "release_dates": {
-            "results": [
-                {"iso_3166_1": "GB", "release_dates": [{"certification": "15"}]},
-                {"iso_3166_1": "US", "release_dates": [{"certification": "R"}]},
-            ]
-        },
-        "external_ids": {"imdb_id": "tt0133093"},
-        "recommendations": {"results": []},
-    }
-    payload.update(overrides)
-    return payload
-
-
-def tmdb_show(**overrides) -> dict:
-    """A TV detail payload. Note TMDB's `name` and `episode_run_time`."""
-    payload = {
-        "id": 1396,
-        "name": "Breaking Bad",
-        "first_air_date": "2008-01-20",
-        "overview": "A high school chemistry teacher turns to crime.",
-        "episode_run_time": [47],
-        "vote_average": 8.9,
-        "original_language": "en",
-        "poster_path": "/bb-poster.jpg",
-        "backdrop_path": "/bb-backdrop.jpg",
-        "genres": [{"id": 18, "name": "Drama"}, {"id": 80, "name": "Crime"}],
-        "created_by": [{"name": "Vince Gilligan"}],
-        # TMDB's own count, which excludes the specials bucket below.
-        "number_of_seasons": 2,
-        "seasons": [
-            {"season_number": 0, "name": "Specials", "episode_count": 5},
-            {
-                "season_number": 1,
-                "name": "Season 1",
-                "episode_count": 7,
-                "air_date": "2008-01-20",
-                "poster_path": "/bb-s1.jpg",
-            },
-            {
-                "season_number": 2,
-                "name": "Season 2",
-                "episode_count": 13,
-                "air_date": "2009-03-08",
-            },
-        ],
-        "credits": {"cast": [{"name": "Bryan Cranston", "character": "Walter White"}], "crew": []},
-        "videos": {"results": [{"site": "YouTube", "type": "Trailer", "key": "bb-trailer", "official": True}]},
-        "content_ratings": {
-            "results": [
-                {"iso_3166_1": "GB", "rating": "18"},
-                {"iso_3166_1": "US", "rating": "TV-MA"},
-            ]
-        },
-        "external_ids": {"tvdb_id": 81189, "imdb_id": "tt0903747"},
-        "recommendations": {"results": []},
-    }
-    payload.update(overrides)
-    return payload
-
-
-def tmdb_season(season_number: int = 1, episodes: list[dict] | None = None, **overrides) -> dict:
-    """A season payload with TMDB's half of each episode row."""
-    payload = {
-        "id": 3572,
-        "season_number": season_number,
-        "name": f"Season {season_number}",
-        "overview": "The first season.",
-        "episodes": episodes
-        if episodes is not None
-        else [
-            {
-                "episode_number": 1,
-                "name": "Pilot",
-                "overview": "Walter cooks.",
-                "air_date": "2008-01-20",
-                "runtime": 58,
-                "still_path": "/s1e1.jpg",
-            },
-            {
-                "episode_number": 2,
-                "name": "Cat's in the Bag...",
-                "overview": "Cleaning up.",
-                "air_date": "2008-01-27",
-                "runtime": 48,
-                "still_path": "/s1e2.jpg",
-            },
-        ],
-    }
-    payload.update(overrides)
-    return payload
-
-
-def tmdb_list_entry(
-    tmdb_id: int,
-    name: str,
-    *,
-    tv: bool = False,
-    year: str = "2024-05-01",
-    rating: float = 7.5,
-    votes: int = 20000,
-    genre_ids: list[int] | None = None,
-    language: str = "en",
-    **overrides,
-) -> dict:
-    """
-    One entry as TMDB returns it in a *list* (discover, trending, search).
-
-    Shaped like the real thing, which matters in three places: lists carry
-    `genre_ids` rather than named genres, only mixed lists carry `media_type`,
-    and `vote_count` is how search tells a well-known title from one of the
-    many obscure films sharing its name. The default is a well-known one, so
-    a test about ranking only has to say which of its titles are obscure.
-    """
-    entry: dict = {
-        "id": tmdb_id,
-        "overview": f"Something happens in {name}.",
-        "poster_path": f"/{tmdb_id}-poster.jpg",
-        "backdrop_path": f"/{tmdb_id}-backdrop.jpg",
-        "vote_average": rating,
-        "vote_count": votes,
-        "original_language": language,
-        "genre_ids": genre_ids if genre_ids is not None else [18],
-    }
-    if tv:
-        entry.update({"name": name, "first_air_date": year, "media_type": "tv"})
-    else:
-        entry.update({"title": name, "release_date": year, "media_type": "movie"})
-    entry.update(overrides)
-    return entry
-
-
-def tmdb_anime_entry(tmdb_id: int, name: str, **overrides) -> dict:
-    """A list entry that satisfies the anime rule: Animation, Japanese."""
-    return tmdb_list_entry(
-        tmdb_id, name, tv=True, genre_ids=[16, 10759], language="ja", **overrides
-    )
-
-
-def tmdb_person_entry(
-    tmdb_id: int,
-    name: str,
-    *,
-    department: str = "Acting",
-    popularity: float = 20.0,
-    known_for: list[dict] | None = None,
-    **overrides,
-) -> dict:
-    """
-    One person as `search/multi` returns them, alongside titles.
-
-    TMDB scores people by popularity rather than by votes, and search ranks on
-    it, so the default is somebody well known.
-    """
-    entry: dict = {
-        "id": tmdb_id,
-        "media_type": "person",
-        "name": name,
-        "known_for_department": department,
-        "popularity": popularity,
-        "profile_path": f"/{tmdb_id}-profile.jpg",
-        "known_for": known_for if known_for is not None else [],
-    }
-    entry.update(overrides)
-    return entry
-
-
-def tmdb_person(
-    tmdb_id: int,
-    name: str,
-    *,
-    department: str = "Acting",
-    cast: list[dict] | None = None,
-    crew: list[dict] | None = None,
-    **overrides,
-) -> dict:
-    """
-    A person detail payload with combined credits.
-
-    Credit entries are list entries carrying a `media_type`, which is what
-    makes them renderable as cards without a detail call each.
-    """
-    payload: dict = {
-        "id": tmdb_id,
-        "name": name,
-        "known_for_department": department,
-        "profile_path": f"/{tmdb_id}-profile.jpg",
-        "combined_credits": {"cast": cast or [], "crew": crew or []},
-    }
-    payload.update(overrides)
-    return payload
-
-
-def tmdb_page(results: list[dict], page: int = 1, total_pages: int | None = None) -> dict:
-    """A paged TMDB list response (discover)."""
-    return {
-        "page": page,
-        "results": results,
-        "total_pages": total_pages if total_pages is not None else page,
-        "total_results": len(results),
-    }
-
-
-# TMDB's real genre ids, for the few the tests name.
-MOVIE_GENRES = {"genres": [{"id": 18, "name": "Drama"}, {"id": 28, "name": "Action"}]}
-TV_GENRES = {
-    "genres": [
-        {"id": 18, "name": "Drama"},
-        {"id": 16, "name": "Animation"},
-        {"id": 10759, "name": "Action & Adventure"},
-    ]
-}
-
-
 def radarr_movie(
     movie_id: int,
     tmdb_id: int,
@@ -865,6 +665,11 @@ def radarr_movie(
     monitored: bool = True,
     added: str = "2026-01-01T00:00:00Z",
     audio: str = "English",
+    rating: float = 8.2,
+    genres: tuple[str, ...] = ("Action", "Science Fiction"),
+    language: str = "English",
+    file_added: str | None = None,
+    file_id: int = 70,
     file_path: str | None = None,
 ) -> dict:
     """
@@ -885,13 +690,19 @@ def radarr_movie(
         "hasFile": has_file,
         "added": added,
         "path": f"/media/movies/{title} ({year})",
+        "genres": list(genres),
+        "ratings": {"tmdb": {"value": rating}},
+        "originalLanguage": {"id": 1, "name": language},
+        "images": [{"coverType": "poster", "remoteUrl": "https://img.test/poster.jpg"}],
     }
     if has_file:
         record["movieFile"] = {
+            "id": file_id,
             "quality": {"quality": {"name": "Bluray-1080p"}},
             "mediaInfo": {"audioLanguages": audio, "subtitles": "English"},
             "path": file_path or f"/media/movies/{title} ({year})/{title}.mp4",
             "relativePath": f"{title}.mp4",
+            "dateAdded": file_added or added,
         }
     return record
 
@@ -901,23 +712,27 @@ def sonarr_series(
     tvdb_id: int,
     title: str,
     *,
-    tmdb_id: int | None = None,
     year: int = 2024,
     have: int = 10,
     total: int = 10,
     monitored: bool = True,
     added: str = "2026-01-01T00:00:00Z",
     series_type: str = "standard",
+    rating: float = 8.9,
+    genres: tuple[str, ...] = ("Drama", "Crime"),
 ) -> dict:
     """One Sonarr library record, trimmed to what availability reads."""
     return {
         "id": series_id,
         "tvdbId": tvdb_id,
-        "tmdbId": tmdb_id,
         "title": title,
         "year": year,
         "monitored": monitored,
         "added": added,
+        "overview": f"What {title} is about.",
+        "certification": "TV-MA",
+        "genres": list(genres),
+        "ratings": {"value": rating},
         "seriesType": series_type,
         "statistics": {"episodeFileCount": have, "episodeCount": total},
     }
@@ -946,18 +761,34 @@ def sonarr_episode(
         "seriesId": 12,
         "seasonNumber": season,
         "episodeNumber": number,
+        "title": f"Episode {number}",
+        "images": [{"coverType": "screenshot", "remoteUrl": "https://img.test/still.jpg"}],
         "airDate": air_date,
         "hasFile": has_file,
         "monitored": monitored,
     }
     if (with_file_info or file_path) and has_file:
         record["episodeFile"] = {
+            "id": 5000 + record["id"],
             "quality": {"quality": {"name": "WEBDL-1080p"}},
             "mediaInfo": {"audioLanguages": "English", "subtitles": "English / Spanish"},
+            "dateAdded": "2026-01-01T00:00:00Z",
             "path": file_path
             or f"/media/tvshows/Show/Season {season}/S{season:02d}E{number:02d}.mkv",
         }
     return record
+
+
+def release(title: str, *, seeders: int = 10, category: int = 2000, **fields) -> dict:
+    """One Prowlarr release, trimmed to what the search reads."""
+    return {
+        "title": title,
+        "indexerId": 1,
+        "seeders": seeders,
+        "leechers": 0,
+        "categories": [{"id": category}],
+        **fields,
+    }
 
 
 def sonarr_queue_entry(episode_id: int, size: float = 1000.0, left: float = 400.0) -> dict:

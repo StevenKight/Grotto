@@ -4,7 +4,7 @@ import { usePlayer } from '@/context/PlayerContext'
 import { useTitleModal } from '@/context/TitleModalContext'
 import { useTitleState } from '@/context/TitleStateContext'
 import { playLabel, progressSubtitle, watchedFraction } from '@/lib/playback'
-import { tmdbImage } from '@/lib/tmdb'
+import { artUrl } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 /**
@@ -35,19 +35,18 @@ export default function StillCard({
   // backdrop - a film has no episode still, and nor does an episode nobody
   // has opened the season for.
   const art =
-    tmdbImage(progress?.still_path, 'w300') ?? tmdbImage(item.backdrop_path, 'w780')
+    artUrl(progress?.still_path) ?? artUrl(item.backdrop_path)
 
   const resume = () =>
     play({
-      tmdbId: item.tmdb_id,
-      kind: item.kind,
+      titleId: item.title_id,
       season: progress?.season ?? null,
       episode: progress?.episode ?? null,
       title: item.title,
       backdropPath: item.backdrop_path,
     })
 
-  const label = `${playLabel(progress, item.kind !== 'movie')} ${item.title}`
+  const label = `${playLabel(progress, item.title_id.startsWith('tv-'))} ${item.title}`
   const bar = watchedFraction(progress)
 
   return (
@@ -134,7 +133,7 @@ export default function StillCard({
             </button>
             <button
               type="button"
-              onClick={() => open(item.tmdb_id, item.kind)}
+              onClick={() => open(item.title_id)}
               aria-label={`More about ${item.title}`}
               className="grid size-8 place-items-center rounded-full border-[1.5px] border-white/42 bg-bg/60 text-fg transition-colors hover:border-fg hover:bg-white/10"
             >

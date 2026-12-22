@@ -1,35 +1,17 @@
-/**
- * TMDB image URLs and the small formatters that go with them.
- *
- * The API returns TMDB *paths* ("/abc.jpg") rather than URLs, so each slot
- * asks the CDN for the size it actually needs. A poster rail requesting
- * original-size art is the difference between a page that loads and one that
- * doesn't.
- */
-
-const IMAGE_BASE = 'https://image.tmdb.org/t/p'
-
-/** The sizes TMDB serves, per image kind. */
-export const POSTER_SIZES = ['w154', 'w185', 'w342', 'w500', 'original'] as const
-export const BACKDROP_SIZES = ['w300', 'w780', 'w1280', 'original'] as const
-export const STILL_SIZES = ['w92', 'w185', 'w300', 'original'] as const
-export const PROFILE_SIZES = ['w45', 'w185', 'h632', 'original'] as const
-
-type ImageSize =
-  | (typeof POSTER_SIZES)[number]
-  | (typeof BACKDROP_SIZES)[number]
-  | (typeof STILL_SIZES)[number]
-  | (typeof PROFILE_SIZES)[number]
+/** Artwork URLs and the small formatters the pages share. */
 
 /**
- * Build a TMDB CDN URL, or null when there's no art.
+ * An artwork URL, or null when there's no art.
  *
  * Null rather than a placeholder URL: the caller knows what an empty poster
  * slot should look like, and it isn't a broken image.
  */
-export function tmdbImage(path: string | null | undefined, size: ImageSize): string | null {
-  if (!path) return null
-  return `${IMAGE_BASE}/${size}${path}`
+export function artUrl(
+  path: string | null | undefined,
+  size: 'w780' | 'w1280' = 'w780',
+): string | null {
+  // Radarr links TMDB's full-size originals, which are megabytes each.
+  return path?.startsWith('http') ? path.replace('/t/p/original/', `/t/p/${size}/`) : null
 }
 
 /** A youtube-nocookie embed URL for a trailer key. */
@@ -62,7 +44,18 @@ export function formatMonthYear(timestamp: string | null | undefined): string | 
   return parsed.toLocaleDateString(undefined, { month: 'short', year: 'numeric' })
 }
 
-/** "7.4" — TMDB scores are shown to one decimal place everywhere. */
+/** "Mar 2024" from "2024-03" or "2024-03-09", and "2024" when that is all there is. */
+export function formatPartialDate(date: string | null | undefined): string | null {
+  if (!date) return null
+  const [year, month] = date.split('-').map(Number)
+  if (!month) return String(year)
+  return new Date(year, month - 1).toLocaleDateString(undefined, {
+    month: 'short',
+    year: 'numeric',
+  })
+}
+
+/** "7.4" — scores are shown to one decimal place everywhere. */
 export function formatScore(rating: number | null | undefined): string | null {
   if (rating === null || rating === undefined || rating <= 0) return null
   return rating.toFixed(1)

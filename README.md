@@ -10,8 +10,8 @@ A self-hosted streaming app for a home media library, plus the Docker stack that
 
 ## What it does
 
-- **Browse and search** movies, TV and anime, by category, people and genre, with recent searches
-- **Title pages** that show what's on the server, what's downloading (live progress), and what can be requested
+- **Browse and search** movies, TV and anime, by category and genre, limited to what your server has or your indexers can find, with recent searches
+- **Title pages** that show what's on the server, what's downloading (live progress), and what can be requested, with cast, trailers, episodes and recommendations
 - **Requests** with a per-user daily quota, sent on to Sonarr and Radarr
 - **Playback** in the browser with continue-watching and resume, subtitles, and audio track selection
 - **Personal lists and ratings** per user
@@ -23,8 +23,10 @@ browser ──> grotto-client (nginx: React build, proxies /api)
                 │
                 └──> grotto-api (FastAPI) ──> grotto-db (PostgreSQL 17)
                           │
-                          ├──> Sonarr / Radarr   (library and requests)
-                          ├──> TMDB              (metadata)
+                          ├──> Sonarr / Radarr   (titles, library and requests)
+                          ├──> Prowlarr          (search, and what's popular on the indexers)
+                          ├──> Shoko             (anime names and AniDB details, optional)
+                          ├──> TMDB              (title pages only, optional)
                           └──> media files       (signed stream URLs)
 ```
 
@@ -32,7 +34,7 @@ browser ──> grotto-client (nginx: React build, proxies /api)
 |---|---|
 | API | Python 3.13, FastAPI, SQLAlchemy 2 (async), Alembic migrations, Pydantic, JWT access tokens with httpOnly refresh cookies, OpenAPI spec |
 | Client | React 19, TypeScript, Vite, Tailwind, API client generated from the OpenAPI spec |
-| Data | PostgreSQL 17 (users, cached titles, availability, requests, lists, watch progress) |
+| Data | PostgreSQL 17 (users, requests, lists, ratings, watch progress); titles are read from Sonarr and Radarr, not stored |
 | Deployment | Docker Compose; nginx serves the client and proxies `/api` so the browser sees one origin |
 
 <!-- Optional: one or two design decisions worth explaining, e.g. why nginx proxies /api (keeps the refresh cookie same-origin, no CORS), or how stream URLs are signed. -->
@@ -45,7 +47,7 @@ pip install -r requirements.txt
 pytest -q
 ```
 
-424 tests covering auth, browse, search, titles, availability, requests, lists, playback and media roles. They run against an in-memory SQLite database with strict fakes for Sonarr, Radarr and TMDB, so no test can reach a live service. CI runs them, lints and builds the client, and builds both Docker images on every push.
+Tests cover auth, browse, search, titles, availability, requests, lists, playback and media roles. They run against an in-memory SQLite database with strict fakes for Sonarr, Radarr, Prowlarr, Shoko and TMDB, so no test can reach a live service. CI runs them, lints and builds the client, and builds both Docker images on every pull request and every push to `main`. The migration tests need a throwaway Postgres (`MIGRATION_TEST_DATABASE_URL`), which CI has, and are skipped without one.
 
 ## Running it
 
@@ -77,11 +79,12 @@ No service in this stack sends personal data, usage habits, or identifiable info
 | Service | Telemetry | External Calls | Notes |
 |---|---|---|---|
 | Sonarr / Radarr | None | TVDB / TMDB title lookups | IP + title name only |
-| Prowlarr | None | Indexer sites for search results | IP + search terms only |
+| Prowlarr | None | Indexer sites for search results, including searches made in Grotto | IP + search terms only |
 | qBittorrent | None | Torrent peers and trackers | Standard torrent traffic |
 | Bazarr | None | OpenSubtitles / Animetosho | IP + title name only |
 | Shoko Server | None | AniDB for anime identification | IP + anime title only |
-| Grotto | None | TMDB for metadata and artwork | IP + title lookups only |
+| Grotto (server) | None | TMDB for title pages, if a key is set | IP + title IDs only |
+| Grotto (your browser) | None | Poster and backdrop hosts (mostly TMDB and TheTVDB), Google Fonts, and YouTube when you play a trailer | IP + the image, font or video requested |
 
 ---
 
@@ -119,10 +122,12 @@ Open `.env` and fill in:
 | `TZ` | Your timezone | [Timezone list](https://en.wikipedia.org/wiki/List_of_tz_database_time_zones) |
 | `MEDIA_ROOT` | Where your media storage is mounted | e.g. `/mnt/storage` or `/srv/media` |
 | `SERVER_IP` | This machine's local IP address | Run `hostname -I` |
-| `TMDB_API_KEY` | Grotto's metadata key | [themoviedb.org/settings/api](https://www.themoviedb.org/settings/api) |
+| `SONARR_API_KEY`, `RADARR_API_KEY`, `PROWLARR_API_KEY` | Keys Grotto uses to reach each app | Available after the first deploy, in each app under **Settings > General > API Key** |
+| `SHOKO_API_KEY` | Optional. Lets Grotto recognize fansub releases and show AniDB details | Create one in Shoko's web UI after its setup wizard |
+| `TMDB_API_KEY` | Optional. Cast, trailers, recommendations, and episodes of shows you don't have | [themoviedb.org/settings/api](https://www.themoviedb.org/settings/api) |
 | `GROTTO_DB_PASSWORD`, `GROTTO_SECRET_KEY`, `GROTTO_STREAM_SIGNING_KEY`, `GROTTO_WEBHOOK_SECRET` | Grotto's database password and secrets | Generate each with `openssl rand -hex 32` |
 
-All other values (ports, config paths) have sensible defaults and can be left as-is unless you have conflicts.
+All other values (ports, config paths) have sensible defaults and can be left as-is unless you have conflicts. After adding a key later, run `docker compose up -d` so Grotto picks it up.
 
 ### 3. Deploy
 
@@ -294,6 +299,14 @@ docker compose pull && docker compose up -d
 
 # Check resource usage across containers
 docker stats
+```
+
+### Upgrading Grotto
+
+The API container updates its database when it starts, and an update can remove tables for good. Back it up first:
+
+```bash
+docker compose exec grotto-db sh -c 'pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB"' > grotto-backup.sql
 ```
 
 ---
