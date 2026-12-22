@@ -562,80 +562,6 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
-  /api/me/searches:
-    post:
-      tags:
-      - me
-      summary: Save Search
-      description: 'Remember a finished search - Enter was pressed, or a result was
-        opened.
-
-
-        Not every keystroke: the client only calls this when a search is actually
-
-        committed, because a list of the prefixes somebody typed is not a list of
-
-        what they searched for. Saving a query that''s already remembered moves it
-
-        to the top rather than repeating it.'
-      operationId: save_search_api_me_searches_post
-      requestBody:
-        content:
-          application/json:
-            schema:
-              $ref: '#/components/schemas/SaveSearchRequest'
-        required: true
-      responses:
-        '200':
-          description: Successful Response
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/RecentSearchEntry'
-        '422':
-          description: Validation Error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/HTTPValidationError'
-      security:
-      - OAuth2PasswordBearer: []
-    delete:
-      tags:
-      - me
-      summary: Clear Searches
-      description: Forget every remembered search. Idempotent.
-      operationId: clear_searches_api_me_searches_delete
-      responses:
-        '204':
-          description: Successful Response
-      security:
-      - OAuth2PasswordBearer: []
-  /api/me/searches/{search_id}:
-    delete:
-      tags:
-      - me
-      summary: Forget Search
-      description: Forget one remembered search. Idempotent.
-      operationId: forget_search_api_me_searches__search_id__delete
-      security:
-      - OAuth2PasswordBearer: []
-      parameters:
-      - name: search_id
-        in: path
-        required: true
-        schema:
-          type: integer
-          title: Search Id
-      responses:
-        '204':
-          description: Successful Response
-        '422':
-          description: Validation Error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/HTTPValidationError'
   /api/me/progress:
     put:
       tags:
@@ -1329,9 +1255,7 @@ paths:
       tags:
       - search
       summary: Search Suggestions
-      description: 'Return the search start screen: this user''s recent searches and
-
-        the genre tiles.'
+      description: Return the genre tiles for the search start screen.
       operationId: search_suggestions_api_search_suggestions_get
       responses:
         '200':
@@ -2832,25 +2756,6 @@ components:
       - value
       title: RatingResponse
       description: The rating as it now stands, or null once cleared.
-    RecentSearchEntry:
-      properties:
-        id:
-          type: integer
-          title: Id
-        query:
-          type: string
-          title: Query
-        searched_at:
-          type: string
-          format: date-time
-          title: Searched At
-      type: object
-      required:
-      - id
-      - query
-      - searched_at
-      title: RecentSearchEntry
-      description: One remembered query. The id is what the remove button sends.
     RemoveMediaRequest:
       properties:
         media_type:
@@ -3000,23 +2905,6 @@ components:
       title: RowsPage
       description: 'A hero carousel over a stack of rows: Home, and each Featured
         view.'
-    SaveSearchRequest:
-      properties:
-        query:
-          type: string
-          maxLength: 200
-          minLength: 1
-          title: Query
-      type: object
-      required:
-      - query
-      title: SaveSearchRequest
-      description: 'A search worth remembering.
-
-
-        In the body rather than the query string, because it is what somebody
-
-        typed and search terms have no business in an access log.'
     SearchCounts:
       properties:
         all:
@@ -3098,11 +2986,6 @@ components:
         where it stands on the server.'
     SearchSuggestions:
       properties:
-        recent:
-          items:
-            $ref: '#/components/schemas/RecentSearchEntry'
-          type: array
-          title: Recent
         genres:
           items:
             $ref: '#/components/schemas/SearchGenre'
@@ -3111,13 +2994,9 @@ components:
           description: Genre tiles, strongest on this server first.
       type: object
       required:
-      - recent
       - genres
       title: SearchSuggestions
-      description: 'The search start screen: what you searched for, and somewhere
-        to go if that
-
-        doesn''t help.'
+      description: 'The search start screen: somewhere to go before anything is typed.'
     SearchTopResult:
       properties:
         tmdb_id:

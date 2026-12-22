@@ -1,6 +1,6 @@
 import { Link } from 'react-router'
 import { Clock, X } from 'lucide-react'
-import type { RecentSearchEntry, SearchSuggestions } from '@/api'
+import type { SearchSuggestions } from '@/api'
 import { browseAllPath } from '@/lib/categoryPath'
 import { KIND_PAGE_LABEL } from '@/lib/kindLabel'
 
@@ -11,19 +11,22 @@ import { KIND_PAGE_LABEL } from '@/lib/kindLabel'
  */
 export default function SearchStart({
   suggestions,
+  recent,
   onSearch,
   onForget,
   onClearRecent,
 }: {
   suggestions: SearchSuggestions
+  /** Newest first. */
+  recent: string[]
   /** Running a remembered search, which counts as searching it again. */
   onSearch: (query: string) => void
-  onForget: (entry: RecentSearchEntry) => void
+  onForget: (query: string) => void
   onClearRecent: () => void
 }) {
   return (
     <>
-      {suggestions.recent.length > 0 && (
+      {recent.length > 0 && (
         <section aria-labelledby="recent-heading" className="gutter-x pb-6.5 pt-2.5">
           <div className="mb-3.5 flex items-baseline gap-3">
             <Heading id="recent-heading">Recent searches</Heading>
@@ -37,23 +40,23 @@ export default function SearchStart({
           </div>
 
           <div className="flex flex-wrap gap-2">
-            {suggestions.recent.map((entry) => (
+            {recent.map((query) => (
               <span
-                key={entry.id}
+                key={query}
                 className="inline-flex items-center rounded-full border border-line bg-surface transition-colors hover:border-white/25"
               >
                 <button
                   type="button"
-                  onClick={() => onSearch(entry.query)}
+                  onClick={() => onSearch(query)}
                   className="inline-flex h-9 items-center gap-2 pl-3.5 pr-1.5 text-sm text-fg-2 transition-colors hover:text-fg"
                 >
                   <Clock className="size-[15px] text-faint" aria-hidden="true" />
-                  {entry.query}
+                  {query}
                 </button>
                 <button
                   type="button"
-                  onClick={() => onForget(entry)}
-                  aria-label={`Remove ${entry.query} from recent searches`}
+                  onClick={() => onForget(query)}
+                  aria-label={`Remove ${query} from recent searches`}
                   className="mr-0.75 grid size-7.5 place-items-center rounded-full text-faint transition-colors hover:bg-white/8 hover:text-fg"
                 >
                   <X className="size-3.5" aria-hidden="true" />

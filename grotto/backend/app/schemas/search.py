@@ -10,8 +10,6 @@ React components as Home and the browse grids. The only new shapes here are the
 things only search has: a genre link and the type-chip counts.
 """
 
-from datetime import datetime
-
 from pydantic import BaseModel, Field
 
 from app.schemas.browse import TitleRow
@@ -44,21 +42,9 @@ class SearchCounts(BaseModel):
     anime: int
 
 
-class RecentSearchEntry(BaseModel):
-    """One remembered query. The id is what the remove button sends."""
-
-    id: int
-    query: str
-    searched_at: datetime
-
-
 class SearchSuggestions(BaseModel):
-    """
-    The search start screen: what you searched for, and somewhere to go if that
-    doesn't help.
-    """
+    """The search start screen: somewhere to go before anything is typed."""
 
-    recent: list[RecentSearchEntry]
     genres: list[SearchGenre] = Field(
         description="Genre tiles, strongest on this server first."
     )

@@ -1,13 +1,10 @@
 """
 test_search.py
 
-The relevance tiers, the search page's shape while it has no source, the start
-screen, and recent searches: deduplicated case-insensitively, trimmed to six,
-and only ever the calling user's.
+The relevance tiers, the search page's shape while it has no source, and the
+start screen's genre tiles.
 """
 
-
-from app.db.models import RECENT_SEARCH_LIMIT
 from app.services.search import (
     TIER_CONTAINS,
     TIER_EXACT,
@@ -75,108 +72,3 @@ class TestSuggestions:
 
         response = await client.get("/api/search/suggestions", headers=user_headers)
         assert response.json()["genres"] == [{"kind": "movie", "genre": "Drama"}]
-
-    async def test_recent_searches_start_empty(
-        self, client, user_headers
-    ):
-        response = await client.get("/api/search/suggestions", headers=user_headers)
-        assert response.json()["recent"] == []
-
-
-# ---------------------------------------------------------------------------
-# Recent searches
-# ---------------------------------------------------------------------------
-
-
-async def save(client, headers, query: str) -> dict:
-    response = await client.post(
-        "/api/me/searches", json={"query": query}, headers=headers
-    )
-    assert response.status_code == 200, response.text
-    return response.json()
-
-
-async def recents(client, headers) -> list[str]:
-    response = await client.get("/api/search/suggestions", headers=headers)
-    assert response.status_code == 200, response.text
-    return [entry["query"] for entry in response.json()["recent"]]
-
-
-class TestRecentSearches:
-    async def test_saved_searches_come_back_newest_first(
-        self, client, user_headers
-    ):
-        await save(client, user_headers, "matrix")
-        await save(client, user_headers, "breaking bad")
-
-        assert await recents(client, user_headers) == ["breaking bad", "matrix"]
-
-    async def test_saving_again_moves_it_up_without_repeating(
-        self, client, user_headers
-    ):
-        await save(client, user_headers, "The Matrix")
-        await save(client, user_headers, "breaking bad")
-        await save(client, user_headers, "the matrix")
-
-        # Same search, however it was typed - and now the most recent one.
-        assert await recents(client, user_headers) == ["the matrix", "breaking bad"]
-
-    async def test_only_the_last_six_are_kept(
-        self, client, user_headers
-    ):
-        for n in range(RECENT_SEARCH_LIMIT + 2):
-            await save(client, user_headers, f"query {n}")
-
-        kept = await recents(client, user_headers)
-        assert len(kept) == RECENT_SEARCH_LIMIT
-        assert kept[0] == f"query {RECENT_SEARCH_LIMIT + 1}"
-        assert "query 0" not in kept
-
-    async def test_a_blank_search_is_rejected(self, client, user_headers):
-        response = await client.post(
-            "/api/me/searches", json={"query": "   "}, headers=user_headers
-        )
-        assert response.status_code == 422
-
-    async def test_one_can_be_forgotten(self, client, user_headers):
-        saved = await save(client, user_headers, "matrix")
-        await save(client, user_headers, "breaking bad")
-
-        response = await client.delete(
-            f"/api/me/searches/{saved['id']}", headers=user_headers
-        )
-        assert response.status_code == 204
-        assert await recents(client, user_headers) == ["breaking bad"]
-
-    async def test_forgetting_one_twice_is_fine(
-        self, client, user_headers
-    ):
-        saved = await save(client, user_headers, "matrix")
-        for _ in range(2):
-            response = await client.delete(
-                f"/api/me/searches/{saved['id']}", headers=user_headers
-            )
-            assert response.status_code == 204
-
-    async def test_all_can_be_cleared(self, client, user_headers):
-        await save(client, user_headers, "matrix")
-        await save(client, user_headers, "breaking bad")
-
-        response = await client.delete("/api/me/searches", headers=user_headers)
-        assert response.status_code == 204
-        assert await recents(client, user_headers) == []
-
-    async def test_history_is_per_user(
-        self, client, user_headers, make_user, auth_headers
-    ):
-        await save(client, user_headers, "matrix")
-
-        await make_user(email="other@example.com", username="other")
-        other = await auth_headers("other@example.com")
-
-        assert await recents(client, other) == []
-        assert await recents(client, user_headers) == ["matrix"]
-
-    async def test_saving_requires_auth(self, client):
-        response = await client.post("/api/me/searches", json={"query": "matrix"})
-        assert response.status_code == 401

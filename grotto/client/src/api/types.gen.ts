@@ -1186,26 +1186,6 @@ export type RatingResponse = {
 };
 
 /**
- * RecentSearchEntry
- *
- * One remembered query. The id is what the remove button sends.
- */
-export type RecentSearchEntry = {
-    /**
-     * Id
-     */
-    id: number;
-    /**
-     * Query
-     */
-    query: string;
-    /**
-     * Searched At
-     */
-    searched_at: string;
-};
-
-/**
  * RemoveMediaRequest
  */
 export type RemoveMediaRequest = {
@@ -1336,21 +1316,6 @@ export type RowsPage = {
 };
 
 /**
- * SaveSearchRequest
- *
- * A search worth remembering.
- *
- * In the body rather than the query string, because it is what somebody
- * typed and search terms have no business in an access log.
- */
-export type SaveSearchRequest = {
-    /**
-     * Query
-     */
-    query: string;
-};
-
-/**
  * SearchCounts
  *
  * What each type chip says next to its label.
@@ -1424,14 +1389,9 @@ export type SearchResults = {
 /**
  * SearchSuggestions
  *
- * The search start screen: what you searched for, and somewhere to go if that
- * doesn't help.
+ * The search start screen: somewhere to go before anything is typed.
  */
 export type SearchSuggestions = {
-    /**
-     * Recent
-     */
-    recent: Array<RecentSearchEntry>;
     /**
      * Genres
      *
@@ -2440,77 +2400,6 @@ export type RateTitleApiMeRatingsTmdbIdPutResponses = {
 };
 
 export type RateTitleApiMeRatingsTmdbIdPutResponse = RateTitleApiMeRatingsTmdbIdPutResponses[keyof RateTitleApiMeRatingsTmdbIdPutResponses];
-
-export type ClearSearchesApiMeSearchesDeleteData = {
-    body?: never;
-    path?: never;
-    query?: never;
-    url: '/api/me/searches';
-};
-
-export type ClearSearchesApiMeSearchesDeleteResponses = {
-    /**
-     * Successful Response
-     */
-    204: void;
-};
-
-export type ClearSearchesApiMeSearchesDeleteResponse = ClearSearchesApiMeSearchesDeleteResponses[keyof ClearSearchesApiMeSearchesDeleteResponses];
-
-export type SaveSearchApiMeSearchesPostData = {
-    body: SaveSearchRequest;
-    path?: never;
-    query?: never;
-    url: '/api/me/searches';
-};
-
-export type SaveSearchApiMeSearchesPostErrors = {
-    /**
-     * Validation Error
-     */
-    422: HttpValidationError;
-};
-
-export type SaveSearchApiMeSearchesPostError = SaveSearchApiMeSearchesPostErrors[keyof SaveSearchApiMeSearchesPostErrors];
-
-export type SaveSearchApiMeSearchesPostResponses = {
-    /**
-     * Successful Response
-     */
-    200: RecentSearchEntry;
-};
-
-export type SaveSearchApiMeSearchesPostResponse = SaveSearchApiMeSearchesPostResponses[keyof SaveSearchApiMeSearchesPostResponses];
-
-export type ForgetSearchApiMeSearchesSearchIdDeleteData = {
-    body?: never;
-    path: {
-        /**
-         * Search Id
-         */
-        search_id: number;
-    };
-    query?: never;
-    url: '/api/me/searches/{search_id}';
-};
-
-export type ForgetSearchApiMeSearchesSearchIdDeleteErrors = {
-    /**
-     * Validation Error
-     */
-    422: HttpValidationError;
-};
-
-export type ForgetSearchApiMeSearchesSearchIdDeleteError = ForgetSearchApiMeSearchesSearchIdDeleteErrors[keyof ForgetSearchApiMeSearchesSearchIdDeleteErrors];
-
-export type ForgetSearchApiMeSearchesSearchIdDeleteResponses = {
-    /**
-     * Successful Response
-     */
-    204: void;
-};
-
-export type ForgetSearchApiMeSearchesSearchIdDeleteResponse = ForgetSearchApiMeSearchesSearchIdDeleteResponses[keyof ForgetSearchApiMeSearchesSearchIdDeleteResponses];
 
 export type SaveProgressApiMeProgressPutData = {
     body: ProgressRequest;

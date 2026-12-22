@@ -2,14 +2,10 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import { ChevronRight, Search as SearchIcon, X } from 'lucide-react'
 import {
-  clearSearchesApiMeSearchesDelete as clearSearches,
-  forgetSearchApiMeSearchesSearchIdDelete as forgetSearch,
-  saveSearchApiMeSearchesPost as saveSearch,
   searchApiSearchGet as runSearch,
   searchSuggestionsApiSearchSuggestionsGet as getSuggestions,
 } from '@/api'
 import type {
-  RecentSearchEntry,
   SearchGenre,
   SearchResults,
   SearchSuggestions,
@@ -19,8 +15,15 @@ import type {
 import PosterCard from '@/components/PosterCard'
 import SearchStart from '@/components/search/SearchStart'
 import TopResult from '@/components/search/TopResult'
+import { useAuth } from '@/context/AuthContext'
 import { browseAllPath } from '@/lib/categoryPath'
 import { KIND_PAGE_LABEL } from '@/lib/kindLabel'
+import {
+  clearSearches,
+  forgetSearch,
+  recentSearches,
+  rememberSearch,
+} from '@/lib/recentSearches'
 import { cn } from '@/lib/utils'
 
 /**
@@ -61,6 +64,8 @@ interface Result {
 
 export default function Search() {
   const [params, setParams] = useSearchParams()
+  // AppLayout only renders this page for a signed-in user.
+  const userId = useAuth().user!.id
 
   const urlQuery = params.get('q') ?? ''
   const q = urlQuery.trim()
@@ -70,12 +75,10 @@ export default function Search() {
 
   const fieldRef = useRef<HTMLInputElement>(null)
   const [text, setText] = useState(urlQuery)
-  // Bumped when the remembered searches change, so the start screen is
-  // rebuilt the next time it's shown rather than coming back stale.
-  const [revision, setRevision] = useState(0)
+  const [recent, setRecent] = useState(() => recentSearches(userId))
   const [result, setResult] = useState<Result | null>(null)
 
-  const requestKey = q ? `q:${q}:${kind ?? 'all'}:${onServer}` : `idle:${revision}`
+  const requestKey = q ? `q:${q}:${kind ?? 'all'}:${onServer}` : 'idle'
 
   useEffect(() => {
     let active = true
@@ -146,13 +149,10 @@ export default function Search() {
   )
 
   /** Remember a finished search: Enter, or opening one of its results. */
-  const remember = useCallback((query: string) => {
-    const term = query.trim()
-    if (!term) return
-    saveSearch({ body: { query: term } })
-      .then(() => setRevision((n) => n + 1))
-      .catch(() => {})
-  }, [])
+  const remember = useCallback(
+    (query: string) => setRecent(rememberSearch(userId, query)),
+    [userId],
+  )
 
   const search = useCallback(
     (query: string) => {
@@ -316,8 +316,9 @@ export default function Search() {
         <SearchStart
           suggestions={result.suggestions}
           onSearch={search}
-          onForget={(entry) => forget(entry, result.suggestions!, setResult, requestKey)}
-          onClearRecent={() => clearAll(result.suggestions!, setResult, requestKey)}
+          recent={recent}
+          onForget={(query) => setRecent(forgetSearch(userId, query))}
+          onClearRecent={() => setRecent(clearSearches(userId))}
         />
       ) : null}
     </div>
@@ -433,34 +434,6 @@ function GenreLinks({ genres }: { genres: SearchGenre[] }) {
       ))}
     </div>
   )
-}
-
-/**
- * Forget one remembered search, optimistically.
- *
- * The chip disappears on the press rather than after the round trip, and a
- * failure puts it back - the same bargain every other write in the app makes.
- */
-function forget(
-  entry: RecentSearchEntry,
-  suggestions: SearchSuggestions,
-  setResult: (result: Result) => void,
-  key: string,
-) {
-  const kept = suggestions.recent.filter((recent) => recent.id !== entry.id)
-  setResult({ key, suggestions: { ...suggestions, recent: kept } })
-  forgetSearch({ path: { search_id: entry.id } }).catch(() =>
-    setResult({ key, suggestions }),
-  )
-}
-
-function clearAll(
-  suggestions: SearchSuggestions,
-  setResult: (result: Result) => void,
-  key: string,
-) {
-  setResult({ key, suggestions: { ...suggestions, recent: [] } })
-  clearSearches().catch(() => setResult({ key, suggestions }))
 }
 
 function Notice({ children }: { children: React.ReactNode }) {

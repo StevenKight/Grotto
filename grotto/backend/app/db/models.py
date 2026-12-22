@@ -8,8 +8,8 @@ reset functionality using bcrypt for secure password storage, the RefreshToken
 model backing rotating refresh tokens, the title cache: Title (TMDB metadata),
 TitleAvailability (where a title stands on the server), and Episode; the files
 behind playback: MediaFile; the per-user state hanging off a title: Request,
-ListItem, Rating, and WatchProgress; and RecentSearch and UserPreferences,
-which are per-user but hang off nothing.
+ListItem, Rating, and WatchProgress; and UserPreferences, which
+is per-user but hangs off nothing.
 
 Example:
     from app.db.models import User
@@ -101,10 +101,6 @@ REQUEST_OPEN_STATUSES = (REQUEST_PENDING, REQUEST_SENT)
 
 # How many dispatch attempts a request gets before it is given up on.
 REQUEST_MAX_ATTEMPTS = 3
-
-# How many recent searches one user keeps. The search start screen shows six,
-# and anything older is trimmed as the seventh is saved.
-RECENT_SEARCH_LIMIT = 6
 
 # Which transport the player was handed. Stored nowhere - it is recomputed on
 # every /play - but named here because both the stream route and the client
@@ -760,37 +756,6 @@ class ListItem(Base):
         Integer, ForeignKey("titles.id", ondelete="CASCADE"), nullable=False, index=True
     )
     added_at = Column(DateTime, default=func.now(), nullable=False)
-
-
-class RecentSearch(Base):
-    """
-    One search a user finished, for the search start screen.
-
-    Only *committed* searches are written: pressing Enter, or opening a result.
-    Every keystroke would otherwise end up here, and a list of prefixes of what
-    you typed is not a list of things you searched for.
-
-    The last RECENT_SEARCH_LIMIT per user are kept, newest first. Saving a
-    query that is already there moves it to the top rather than repeating it,
-    which is why the text is matched case-insensitively instead of being a
-    unique column: "the matrix" and "The Matrix" are the same search.
-
-    Attributes:
-        id: Primary key. The DELETE endpoint takes it, so the client can
-            remove one chip without sending the text back.
-        user_id: Whose history.
-        query: What they searched for, as they typed it.
-        searched_at: When they last searched it.
-    """
-
-    __tablename__ = "recent_searches"
-
-    id = Column(Integer, primary_key=True, index=True)
-    user_id = Column(
-        Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
-    )
-    query = Column(String, nullable=False)
-    searched_at = Column(DateTime, default=func.now(), nullable=False, index=True)
 
 
 class Rating(Base):

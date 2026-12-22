@@ -7,9 +7,7 @@ Endpoints:
     GET /search              - Results: top result, genres, groups
     GET /search/suggestions  - The start screen, before anything is typed
 
-The recent searches the start screen shows are written through the per-user
-routes in app/routes/me.py, because they belong to the user rather than to the
-search - `POST /me/searches` is the same kind of thing as `PUT /me/list/{id}`.
+The recent searches the start screen also shows live in the browser.
 
 Security:
     All endpoints require a valid JWT bearer token.
@@ -58,10 +56,7 @@ async def search_suggestions(
     db: AsyncSession = Depends(get_db),
     service: SearchService = Depends(get_search_service),
 ):
-    """
-    Return the search start screen: this user's recent searches and
-    the genre tiles.
-    """
-    return await service.suggestions(db, current_user.id)
+    """Return the genre tiles for the search start screen."""
+    return await service.suggestions(db)
 
 

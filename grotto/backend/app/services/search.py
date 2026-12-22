@@ -1,27 +1,21 @@
 """
 search.py
 
-The search page's results, its start screen, and recent searches.
+The search page's results and its start screen.
 
 Titles have no search source at the moment, so every query comes back with the
-right shape and nothing in it. Recent searches and the genre tiles still work.
+right shape and nothing in it. The genre tiles still work. Recent searches are
+kept by the browser, not here.
 """
 
 from __future__ import annotations
 
-from sqlalchemy import delete, func, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.models import (
-    RECENT_SEARCH_LIMIT,
-    RecentSearch,
-    Title,
-    TitleAvailability,
-    utcnow,
-)
+from app.db.models import Title, TitleAvailability
 from app.schemas.browse import BrowseAvailability, TitleRow
 from app.schemas.search import (
-    RecentSearchEntry,
     SearchCounts,
     SearchGenre,
     SearchResults,
@@ -118,19 +112,10 @@ class SearchService:
     # Start screen
     # ------------------------------------------------------------------
 
-    async def suggestions(
-        self, db: AsyncSession, user_id: int | None = None
-    ) -> SearchSuggestions:
-        """The start screen: recent searches and genre tiles."""
-        recent = await RecentSearchService.recent(db, user_id) if user_id else []
+    async def suggestions(self, db: AsyncSession) -> SearchSuggestions:
+        """The start screen's genre tiles."""
         # shortcut: no popular list (was TMDB trending), add when Prowlarr popularity is wired up
-        return SearchSuggestions(
-            recent=[
-                RecentSearchEntry(id=row.id, query=row.query, searched_at=row.searched_at)
-                for row in recent
-            ],
-            genres=await self._genre_tiles(db),
-        )
+        return SearchSuggestions(genres=await self._genre_tiles(db))
 
     async def _genre_tiles(self, db: AsyncSession) -> list[SearchGenre]:
         """
@@ -155,75 +140,6 @@ class SearchService:
             SearchGenre(kind=TitleKind(kind), genre=genre)
             for (kind, genre), _ in ranked[:GENRE_TILE_LIMIT]
         ]
-
-
-class RecentSearchService:
-    """Reads and writes the handful of queries the start screen remembers."""
-
-    @staticmethod
-    async def recent(db: AsyncSession, user_id: int) -> list[RecentSearch]:
-        """One user's remembered searches, newest first."""
-        result = await db.scalars(
-            select(RecentSearch)
-            .where(RecentSearch.user_id == user_id)
-            .order_by(RecentSearch.searched_at.desc(), RecentSearch.id.desc())
-            .limit(RECENT_SEARCH_LIMIT)
-        )
-        return list(result)
-
-    @staticmethod
-    async def save(db: AsyncSession, user_id: int, query: str) -> RecentSearch:
-        """
-        Remember a finished search, moving it to the top if it's already
-        there and dropping whatever falls off the end.
-
-        Matching is case-insensitive, because "the matrix" and "The Matrix"
-        are the same search and a history that lists both is a history of
-        typing rather than of searching.
-        """
-        term = query.strip()
-        await db.execute(
-            delete(RecentSearch).where(
-                RecentSearch.user_id == user_id,
-                func.lower(RecentSearch.query) == term.lower(),
-            )
-        )
-
-        row = RecentSearch(user_id=user_id, query=term, searched_at=utcnow())
-        db.add(row)
-        await db.flush()
-
-        keep = list(
-            await db.scalars(
-                select(RecentSearch.id)
-                .where(RecentSearch.user_id == user_id)
-                .order_by(RecentSearch.searched_at.desc(), RecentSearch.id.desc())
-                .limit(RECENT_SEARCH_LIMIT)
-            )
-        )
-        await db.execute(
-            delete(RecentSearch).where(
-                RecentSearch.user_id == user_id, RecentSearch.id.notin_(keep)
-            )
-        )
-        await db.flush()
-        return row
-
-    @staticmethod
-    async def forget(db: AsyncSession, user_id: int, search_id: int) -> None:
-        """Remove one remembered search. Idempotent."""
-        await db.execute(
-            delete(RecentSearch).where(
-                RecentSearch.user_id == user_id, RecentSearch.id == search_id
-            )
-        )
-        await db.flush()
-
-    @staticmethod
-    async def clear(db: AsyncSession, user_id: int) -> None:
-        """Remove all of them. Idempotent."""
-        await db.execute(delete(RecentSearch).where(RecentSearch.user_id == user_id))
-        await db.flush()
 
 
 # ---------------------------------------------------------------------------
