@@ -78,6 +78,10 @@ logger = setup_logger(__name__)
 # back, short enough that nobody is left wondering.
 RETRY_BACKOFF_MINUTES = (1, 5, 15)
 
+# How long a request being sent is left alone before the retry loop takes it,
+# which only happens if Grotto stopped half way.
+SENDING_MINUTES = 5
+
 # What remaining_quota returns for an account the limit doesn't apply to.
 # Negative rather than a large number, so "unlimited" can't be mistaken for a
 # count by arithmetic that forgot to check.
@@ -178,7 +182,10 @@ class RequestService:
             RequestQuotaError: The user is out of requests for today.
         """
         title = await self.library.title(key)
+        before = (await self.library.snapshot()).availability(key)
 
+        # One at a time per user, or several at once would all pass the count.
+        await db.execute(select(User.id).where(User.id == user.id).with_for_update())
         if not await self.has_quota(db, user):
             raise RequestQuotaError(
                 f"You've used your {self.daily_limit} requests for today. "
@@ -197,11 +204,12 @@ class RequestService:
             episodes=[[s, n] for s, n in (episodes or [])],
             status=REQUEST_PENDING,
             attempts=0,
+            next_attempt_at=utcnow() + timedelta(minutes=SENDING_MINUTES),
         )
         db.add(request)
-        await db.flush()
+        # Counted from here on, and no connection held while it is sent.
+        await db.commit()
 
-        before = (await self.library.snapshot()).availability(key)
         await self.dispatch(db, request)
         return RequestResult(
             request=request,
@@ -280,6 +288,8 @@ class RequestService:
         a backoff time rather than raised: the user's request still stands, and
         the dispatch loop will come back to it.
 
+        Commits the outcome, so that sending the next one holds no connection.
+
         The library now holds a title the cached copy of it doesn't, so callers
         invalidate that, once however many they send.
         """
@@ -303,14 +313,14 @@ class RequestService:
                     min(request.attempts - 1, len(RETRY_BACKOFF_MINUTES) - 1)
                 ]
                 request.next_attempt_at = now + timedelta(minutes=delay)
-            await db.flush()
+            await db.commit()
             return False
 
         request.status = REQUEST_SENT
         request.dispatched_at = now
         request.next_attempt_at = None
         request.last_error = None
-        await db.flush()
+        await db.commit()
         return True
 
     def _send(self, request: Request) -> None:
@@ -416,13 +426,15 @@ class RequestService:
             .limit(limit)
         )
 
+        due = list(due)
+        await db.commit()
+
         sent = 0
         for request in due:
             if await self.dispatch(db, request):
                 sent += 1
         if sent:
             self.library.invalidate()
-        await db.commit()
         return sent
 
     # ------------------------------------------------------------------

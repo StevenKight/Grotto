@@ -267,6 +267,7 @@ class ListService:
         if not items:
             return []
 
+        await db.commit()  # Not held while the library is read.
         library = await self.library.snapshot()
         requested = await RequestService.open_by_title(db)
         await db.commit()  # Not held while they are looked up.

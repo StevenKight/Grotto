@@ -151,8 +151,7 @@ class WatchProgressService:
         Record where a viewer stopped.
 
         Called every ten seconds while playing and again on pause and close,
-        so this is the hottest write in the app and deliberately a single
-        upsert with no reads around it.
+        so this is the hottest write in the app.
 
         Returns the row, or None when the position was too early to be worth
         remembering and nothing was written.
@@ -314,6 +313,7 @@ class WatchProgressService:
             if row.completed and not entry.title.is_series:
                 continue
             started.append((entry, row))
+        await db.commit()  # Not held while the episodes are read.
 
         # A show costs a Sonarr read for its episodes, so only as many as the
         # row needs are asked about, a rowful at a time.

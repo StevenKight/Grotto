@@ -131,8 +131,9 @@ class BrowseService:
         watched or requested anything still gets a finished-looking page
         rather than two empty headings.
         """
-        state = await self.titles.user_state(db, user_id)
+        # First, so that no database connection is held while it is read.
         library = await self.library.snapshot()
+        state = await self.titles.user_state(db, user_id)
         on_server = [e for e in self._entries(library, {}) if _is_on_server(e)]
         requested = await self._requested_cards(db, user_id, library, state)
         watching = await self._continue_cards(db, user_id, library, state)
@@ -289,8 +290,8 @@ class BrowseService:
 
         Without ``indexers`` it is the server's own titles alone.
         """
+        library = await self.library.snapshot()  # First, as in home.
         state = await self.titles.user_state(db, user_id)
-        library = await self.library.snapshot()
         entries = self._entries(library, await RequestService.open_by_title(db), kind)
 
         on_server = [e for e in entries if _is_on_server(e)]
@@ -415,8 +416,8 @@ class BrowseService:
         One page of the Browse all grid: your library, then what's popular on
         the indexers, in the chosen order.
         """
+        library = await self.library.snapshot()  # First, as in home.
         state = await self.titles.user_state(db, user_id)
-        library = await self.library.snapshot()
         entries = self._entries(library, await RequestService.open_by_title(db), kind)
         entries += [
             e
@@ -428,6 +429,7 @@ class BrowseService:
         if genre:
             mine = [e for e in mine if genre in e.title.genres]
         if audio is BrowseAudio.DUB:
+            await db.commit()  # Not held while the episodes are read.
             # shortcut: reads every matching show's episodes, cache languages for longer if a big library is slow
             details = await asyncio.gather(*(self.library.with_episodes(e) for e in mine))
             mine = [

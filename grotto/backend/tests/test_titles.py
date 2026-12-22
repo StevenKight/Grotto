@@ -252,13 +252,28 @@ class TestTmdb:
         assert len(searches) == 2
 
     @pytest.mark.parametrize(
-        "path", ["titles/movie-603/recommended", "search?q=lost", "home", "me/list"]
+        "path, body",
+        [
+            ("titles/movie-603/recommended", None),
+            ("titles/tv-81189", None),
+            ("search?q=lost", None),
+            ("home", None),
+            ("browse/show/featured", None),
+            ("browse/show?audio=dub", None),
+            ("me/list", None),
+            ("titles/availability", {"titles": [{"title_id": "tv-81189"}]}),
+            ("requests", {"title_id": "movie-27205"}),
+            ("requests/batch", {"titles": [{"title_id": "movie-27205"}] * 2}),
+            ("me/progress", {"file_id": "movie-603-1", "position_s": 900, "duration_s": 2000}),
+        ],
     )
     async def test_no_connection_is_held_while_another_service_answers(
-        self, client, user_headers, fake_radarr, fake_sonarr, fake_prowlarr, tmdb, engine, path
+        self, client, user_headers, fake_radarr, fake_sonarr, fake_prowlarr, tmdb, engine, path, body
     ):
         """There are 30, so a few slow pages would lock everybody out."""
-        fake_sonarr(library=[])
+        fake_sonarr(
+            library=[sonarr_series(12, 81189, "Show")], episodes=[sonarr_episode(1)]
+        )
         fake_radarr(library=[radarr_movie(1, 603, "The Matrix")])
         fake_prowlarr([])
         results = [{"id": 12, "title": "Lost Film", "release_date": "2020-01-01"}]
@@ -266,7 +281,11 @@ class TestTmdb:
             "GET", f"{TMDB_URL}/movie/603", json={"recommendations": {"results": results}}
         )
         await client.put("/api/me/list/movie-999", headers=user_headers)
-        lookup_cache.clear()
+        watched = {"file_id": "tv-81189-1-1-1", "position_s": 900, "duration_s": 2000}
+        await client.put("/api/me/progress", json=watched, headers=user_headers)
+        # Everything has to be asked for again.
+        for cache in (snapshot_cache, episode_cache, lookup_cache):
+            cache.clear()
 
         held = 0
 
@@ -282,13 +301,16 @@ class TestTmdb:
         during = []
         send = requests.Session.request
 
-        def watched(self, *args, **kwargs):
+        def counted(self, *args, **kwargs):
             during.append(held)
             return send(self, *args, **kwargs)
 
         with pytest.MonkeyPatch.context() as patch:
-            patch.setattr(requests.Session, "request", watched)
-            response = await client.get(f"/api/{path}", headers=user_headers)
+            patch.setattr(requests.Session, "request", counted)
+            method = "GET" if body is None else "PUT" if path == "me/progress" else "POST"
+            response = await client.request(
+                method, f"/api/{path}", json=body, headers=user_headers
+            )
         assert response.status_code == 200, response.text
         assert during and set(during) == {0}
 

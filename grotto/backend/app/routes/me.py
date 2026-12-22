@@ -214,6 +214,7 @@ async def save_progress(
     """
     file_id = FileId.parse(body.file_id)
     if await service.for_file(db, current_user.id, file_id) is None:
+        await db.commit()  # Not held while the library is read.
         await check_playable(library, file_id)
     row = await service.save(
         db,
