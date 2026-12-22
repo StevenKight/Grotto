@@ -15,14 +15,19 @@ What these guard, beyond "it returns 200":
   only thing Load more can read.
 """
 
+import time
+
 import pytest
 
 from app.schemas.titles import TitleKind
 from app.services.browse import BrowseService
+from app.services.library import LOOKUPS_AT_ONCE, release_cache
 from app.services.popular import _searches, refresh_popular
 from app.services.prowlarr import CATEGORY_TV, ProwlarrClient, ProwlarrError
+from app.services.sonarr import SonarrClient
 from tests.conftest import (
     PROWLARR_URL,
+    SONARR_URL,
     radarr_movie,
     release,
     sonarr_episode,
@@ -377,6 +382,27 @@ class TestBrowseFilters:
         ).json()
         assert titles_in(payload) == ["Cowboy Bebop"]
 
+    async def test_dub_filter_reads_a_few_shows_at_a_time(
+        self, client, user_headers, fake_sonarr, fake_radarr, monkeypatch
+    ):
+        """Each read takes a thread, and playback needs some too."""
+        fake_radarr(library=[])
+        fake_sonarr(library=[sonarr_series(n, n, f"Show {n}") for n in range(1, 31)])
+        reading, most = 0, 0
+
+        def get_episodes(*_, **__):
+            nonlocal reading, most
+            reading += 1
+            most = max(most, reading)
+            time.sleep(0.02)
+            reading -= 1
+            return []
+
+        monkeypatch.setattr(SonarrClient, "get_episodes", get_episodes)
+        response = await client.get("/api/browse/show?audio=dub", headers=user_headers)
+        assert response.status_code == 200, response.text
+        assert 1 < most <= LOOKUPS_AT_ONCE
+
     async def test_the_genre_menu_offers_what_this_kind_has(
         self, client, user_headers, server
     ):
@@ -550,6 +576,16 @@ class TestPopular:
             return search(self, term, categories, *args)
 
         monkeypatch.setattr(ProwlarrClient, "search", only_films)
+        await refresh_popular()
+        home = await self.get(client, user_headers, "home")
+        assert titles_in(row(home, "popular-show")) == ["Some Show"]
+
+    async def test_a_refresh_that_cannot_look_shows_up_keeps_the_last_list(
+        self, client, user_headers, indexers
+    ):
+        await self.get(client, user_headers, "home")
+        release_cache.clear()
+        indexers.replace("GET", f"{SONARR_URL}/series/lookup", status=503)
         await refresh_popular()
         home = await self.get(client, user_headers, "home")
         assert titles_in(row(home, "popular-show")) == ["Some Show"]

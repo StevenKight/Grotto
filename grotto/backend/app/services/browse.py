@@ -20,7 +20,6 @@ Example:
 
 from __future__ import annotations
 
-import asyncio
 from dataclasses import replace
 from datetime import datetime
 
@@ -431,7 +430,7 @@ class BrowseService:
         if audio is BrowseAudio.DUB:
             await db.commit()  # Not held while the episodes are read.
             # shortcut: reads every matching show's episodes, cache languages for longer if a big library is slow
-            details = await asyncio.gather(*(self.library.with_episodes(e) for e in mine))
+            details = await self.library.with_all_episodes(mine)
             mine = [
                 e for e, detail in zip(mine, details, strict=True) if _is_dubbed(detail)
             ]

@@ -5,6 +5,9 @@ The relevance tiers, reading release names, the results and their paging, and
 the start screen.
 """
 
+import asyncio
+import time
+
 import pytest
 
 from app.config import get_settings
@@ -12,6 +15,7 @@ from app.services.popular import refresh_popular
 from app.services.prowlarr import (
     ProwlarrClient,
     ProwlarrError,
+    _searching,
     normal_name,
     release_name,
 )
@@ -136,6 +140,12 @@ def shown(payload: dict) -> list[str]:
     """Every title on the page, the top result first."""
     top = [payload["top_result"]] if payload["top_result"] else []
     return [c["title"] for c in top + [c for g in payload["groups"] for c in g["items"]]]
+
+
+def test_a_junk_release_name_is_read_quickly():
+    started = time.perf_counter()
+    assert release_name(release("(" * 16000 + "S", category=5000)) is None
+    assert time.perf_counter() - started < 0.5
 
 
 class TestResults:
@@ -348,6 +358,23 @@ class TestPaging:
         assert (len(shown(everything)), everything["has_more"]) == (110, False)
         assert prowlarr_calls(mock) == 2
 
+    async def test_an_answered_search_waits_for_no_other(
+        self, client, user_headers, fake_sonarr, fake_radarr, fake_prowlarr
+    ):
+        fake_sonarr(library=[])
+        fake_radarr(library=[], search=[THE_MATRIX])
+        fake_prowlarr([release("The.Matrix.1999.1080p")])
+        await search(client, user_headers, q="matrix")
+        slots = _searching._value
+        try:
+            for _ in range(slots):
+                await _searching.acquire()
+            async with asyncio.timeout(5):
+                found = await search(client, user_headers, q="matrix")
+        finally:
+            for _ in range(slots):
+                _searching.release()
+        assert shown(found) == ["The Matrix"]
 
     async def test_a_failed_second_batch_keeps_the_first(
         self, client, user_headers, fake_sonarr, fake_radarr, fake_prowlarr, monkeypatch

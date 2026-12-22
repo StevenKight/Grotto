@@ -27,6 +27,7 @@ import re
 import time
 from dataclasses import dataclass, field, replace
 from datetime import datetime
+from functools import cached_property
 from typing import Any
 
 from requests import RequestException
@@ -91,8 +92,11 @@ RELEASE_MATCH_TTL_SECONDS = 86400
 SAVED_WAIT_SECONDS = 5
 SAVED_TTL_SECONDS = 86400
 SAVED_RETRY_SECONDS = 600
-# How many releases are looked up at once. Sonarr can take seconds over each.
+# How many lookups or episode reads one page makes at once. Sonarr can take
+# seconds over each.
 LOOKUPS_AT_ONCE = 10
+# How many all pages together make, which leaves threads for playback.
+_reading = asyncio.Semaphore(40)
 
 # A title's identity: its namespace and its id there (TMDB for films, TVDB for
 # series).
@@ -244,6 +248,21 @@ class LibrarySnapshot:
             else AvailabilitySnapshot(status=AvailabilityStatus.MISSING)
         )
         return replace(snapshot, reachable=self.was_read(key[0]))
+
+    @cached_property
+    def _by_name(self) -> dict[tuple[str, str], list[Title]]:
+        """Titles by namespace and each name they go by."""
+        found: dict[tuple[str, str], list[Title]] = {}
+        for entry in self.entries.values():
+            title = entry.title
+            for name in {normal_name(n) for n in (title.title, *title.aliases)}:
+                found.setdefault((title.namespace, name), []).append(title)
+        return found
+
+    def title_of(self, release: ReleaseName) -> Title | None:
+        """The title here that a release is of, if any."""
+        named = self._by_name.get((release.namespace, normal_name(release.name)), [])
+        return _first_match(named, [release])
 
     def keep_unread_half(self, previous: LibrarySnapshot) -> None:
         """Carry over the last good copy of whichever library didn't answer."""
@@ -466,7 +485,8 @@ class ServerLibrary:
         title = lookup_cache.get(key)
         if title is None:
             try:
-                title = await asyncio.to_thread(self._look_up, key)
+                async with _reading:
+                    title = await asyncio.to_thread(self._look_up, key)
             except BACKEND_ERRORS as e:
                 source = "Radarr" if key[0] == NAMESPACE_MOVIE else "Sonarr"
                 raise LibraryUnavailableError(
@@ -582,9 +602,9 @@ class ServerLibrary:
         Raises one of BACKEND_ERRORS if Sonarr/Radarr couldn't be asked, or
         ShokoError if only Shoko could have said.
         """
-        for entry in (await self.snapshot()).entries.values():
-            if is_release_of(entry.title, release):
-                return entry.title
+        owned = (await self.snapshot()).title_of(release)
+        if owned is not None:
+            return owned
 
         key = (
             release.namespace, normal_name(release.name), release.year, release.unsure
@@ -592,7 +612,8 @@ class ServerLibrary:
         cached = release_cache.get(key)
         if cached is None:
             # In a tuple, because "nothing matches" is worth remembering too.
-            cached = (await asyncio.to_thread(self._match_release, release),)
+            async with _reading:
+                cached = (await asyncio.to_thread(self._match_release, release),)
             release_cache.set(key, cached, RELEASE_MATCH_TTL_SECONDS)
         title = cached[0]
         if title is not None:
@@ -659,12 +680,25 @@ class ServerLibrary:
         snapshot = episode_cache.get(key)
         if snapshot is None:
             try:
-                snapshot = await asyncio.to_thread(self._read_episodes, entry.series)
+                async with _reading:
+                    snapshot = await asyncio.to_thread(self._read_episodes, entry.series)
             except BACKEND_ERRORS as e:
                 logger.warning(f"Episodes of '{entry.title.title}' couldn't be read: {e}")
                 return entry.snapshot
             episode_cache.set(key, snapshot, self.title_ttl_seconds)
         return snapshot
+
+    async def with_all_episodes(
+        self, entries: list[LibraryEntry]
+    ) -> list[AvailabilitySnapshot]:
+        """``with_episodes`` for each entry, a few at a time."""
+        slots = asyncio.Semaphore(LOOKUPS_AT_ONCE)
+
+        async def read(entry: LibraryEntry) -> AvailabilitySnapshot:
+            async with slots:
+                return await self.with_episodes(entry)
+
+        return await asyncio.gather(*map(read, entries))
 
     def _read_episodes(self, series: SeriesResult) -> AvailabilitySnapshot:
         return resolve_series(

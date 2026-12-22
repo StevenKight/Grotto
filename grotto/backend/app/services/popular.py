@@ -123,8 +123,10 @@ async def _build(library: ServerLibrary) -> list[Title]:
     except LibraryUnavailableError as e:
         logger.warning(f"Popular titles couldn't be looked up: {e}")
 
-    known = search_cache.get(_KEY)
-    if known and not (titles and complete):
+    known = search_cache.get(_KEY) or []
+    # A failed lookup only drops its own title, so all of one kind may be gone.
+    lost = {title.namespace for title in known} - {title.namespace for title in titles}
+    if known and (lost or not complete):
         logger.info("Keeping the last popular list, because this one is incomplete")
         return known
     search_cache.set(_KEY, titles, LIST_TTL_SECONDS if titles else RETRY_SECONDS)

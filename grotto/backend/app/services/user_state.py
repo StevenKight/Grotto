@@ -26,7 +26,6 @@ Example:
 
 from __future__ import annotations
 
-import asyncio
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from typing import Any
@@ -273,16 +272,25 @@ class ListService:
         await db.commit()  # Not held while they are looked up.
         titles = await self.library.saved_titles(items)
 
-        async def saved(item: ListItem) -> _Saved:
-            key = item.title_key
-            entry = library.entries.get(key)
-            snapshot = library.availability(key)
-            if entry is not None and snapshot.is_on_server:
-                detail = await self.library.with_episodes(entry)
-                snapshot = replace(snapshot, available_at=detail.available_at)
-            return item, titles[key], with_request(snapshot, requested.get(key))
+        here = [
+            entry
+            for item in items
+            if (entry := library.entries.get(item.title_key))
+            and entry.snapshot.is_on_server
+        ]
+        details = await self.library.with_all_episodes(here)
+        arrived = {
+            e.title.key: d.available_at for e, d in zip(here, details, strict=True)
+        }
 
-        return list(await asyncio.gather(*(saved(item) for item in items)))
+        saved: list[_Saved] = []
+        for item in items:
+            key = item.title_key
+            snapshot = library.availability(key)
+            if key in arrived:
+                snapshot = replace(snapshot, available_at=arrived[key])
+            saved.append((item, titles[key], with_request(snapshot, requested.get(key))))
+        return saved
 
 
 class RatingService:

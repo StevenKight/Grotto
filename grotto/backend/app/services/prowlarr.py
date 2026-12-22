@@ -129,6 +129,10 @@ _DAILY_EPISODE = re.compile(
 _YEAR = re.compile(r"^(.+)[\s._(\[]+((?:19|20)\d{2})(?![\dpx])", re.I)
 
 
+# Longer than any real name. The patterns above take quadratic time on junk.
+MAX_NAME_LENGTH = 300
+
+
 @lru_cache(maxsize=65536)
 def normal_name(name: str) -> str:
     """A name with everything two spellings of it could differ by removed."""
@@ -139,7 +143,7 @@ def normal_name(name: str) -> str:
 
 def release_name(release: dict[str, Any]) -> ReleaseName | None:
     """Which film or show a release is, or None if its title doesn't say."""
-    text = _LEADING_TAG.sub("", release.get("title") or "")
+    text = _LEADING_TAG.sub("", (release.get("title") or "")[:MAX_NAME_LENGTH])
     categories = {c.get("id") for c in release.get("categories") or []}
 
     kinds = {c // 1000 * 1000 for c in categories if c}
@@ -199,6 +203,11 @@ def is_named(release: ReleaseName, term: str) -> bool:
 # ---------------------------------------------------------------------------
 
 
+# How many searches may ask the indexers at once. The rest wait their turn, so
+# that they can't use up the threads everything else needs.
+_searching = asyncio.Semaphore(4)
+
+
 class ReleaseNames:
     """
     The distinct titles one search term finds, fetched as they are needed.
@@ -250,14 +259,15 @@ class ReleaseNames:
         return len(self._names) > count
 
     async def _fetch(self) -> None:
-        releases = await asyncio.to_thread(
-            lambda: ProwlarrClient().search(
-                self.term,
-                self._categories,
-                RELEASE_LIMIT,
-                self._batches * RELEASE_LIMIT,
+        async with _searching:
+            releases = await asyncio.to_thread(
+                lambda: ProwlarrClient().search(
+                    self.term,
+                    self._categories,
+                    RELEASE_LIMIT,
+                    self._batches * RELEASE_LIMIT,
+                )
             )
-        )
         self._batches += 1
 
         # Only an indexer that filled its limit can have another batch.

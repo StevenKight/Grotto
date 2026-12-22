@@ -27,7 +27,6 @@ Example:
 
 from __future__ import annotations
 
-import asyncio
 from typing import Any
 
 from sqlalchemy import select
@@ -320,9 +319,7 @@ class WatchProgressService:
         found: list[tuple[Title, AvailabilitySnapshot, TitleProgress]] = []
         for start in range(0, len(started), self.continue_limit):
             batch = started[start : start + self.continue_limit]
-            details = await asyncio.gather(
-                *(library.with_episodes(entry) for entry, _ in batch)
-            )
+            details = await library.with_all_episodes([entry for entry, _ in batch])
             for (entry, row), detail in zip(batch, details, strict=True):
                 progress = _positioned(row, detail.episodes)
                 if progress is not None:
