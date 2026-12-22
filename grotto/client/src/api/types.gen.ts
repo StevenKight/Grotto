@@ -2111,9 +2111,25 @@ export type ResetPasswordApiAuthResetPasswordPostResponse = ResetPasswordApiAuth
 export type GetHomeApiHomeGetData = {
     body?: never;
     path?: never;
-    query?: never;
+    query?: {
+        /**
+         * Indexers
+         *
+         * False answers from the server alone, without waiting on Prowlarr.
+         */
+        indexers?: boolean;
+    };
     url: '/api/home';
 };
+
+export type GetHomeApiHomeGetErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type GetHomeApiHomeGetError = GetHomeApiHomeGetErrors[keyof GetHomeApiHomeGetErrors];
 
 export type GetHomeApiHomeGetResponses = {
     /**
@@ -2129,7 +2145,14 @@ export type GetFeaturedApiBrowseKindFeaturedGetData = {
     path: {
         kind: TitleKind;
     };
-    query?: never;
+    query?: {
+        /**
+         * Indexers
+         *
+         * False answers from the server alone, without waiting on Prowlarr.
+         */
+        indexers?: boolean;
+    };
     url: '/api/browse/{kind}/featured';
 };
 

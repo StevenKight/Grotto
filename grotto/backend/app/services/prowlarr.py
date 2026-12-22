@@ -63,7 +63,8 @@ class ProwlarrClient:
 
     def search(self, term: str, limit: int, offset: int = 0) -> list[dict[str, Any]]:
         """
-        Film and television releases matching a term, from every indexer.
+        Film and television releases matching a term, from every indexer. An
+        empty term is what each one lists as current.
 
         ``limit`` and ``offset`` apply to each indexer separately. Many can't
         page: they ignore the limit, and answer any later offset with nothing.

@@ -74,6 +74,8 @@ PARTIAL_TTL_SECONDS = 30
 
 # How long a release name stays matched to its title, or to nothing.
 RELEASE_MATCH_TTL_SECONDS = 86400
+# How many releases are looked up at once. Sonarr can take seconds over each.
+LOOKUPS_AT_ONCE = 10
 
 # A title's identity: its namespace and its id there (TMDB for films, TVDB for
 # series).
@@ -464,6 +466,40 @@ class ServerLibrary:
             return title_from_movie(movie) if movie else None
         series = self.sonarr.lookup_by_tvdb_id(external_id)
         return title_from_series(series) if series else None
+
+    async def titles_for_releases(
+        self, releases: list[ReleaseName]
+    ) -> list[tuple[Title, int]]:
+        """
+        The title each release is of, with its popularity. Ones that match
+        nothing are dropped.
+
+        Raises:
+            LibraryUnavailableError: Every lookup failed.
+        """
+        slots = asyncio.Semaphore(LOOKUPS_AT_ONCE)
+
+        async def look_up(release: ReleaseName) -> Title | None:
+            async with slots:
+                return await self.title_for_release(release)
+
+        found = await asyncio.gather(*map(look_up, releases), return_exceptions=True)
+        failed = [f for f in found if isinstance(f, BaseException)]
+        for error in failed:
+            if not isinstance(error, BACKEND_ERRORS):
+                raise error
+        if failed:
+            logger.warning(f"{len(failed)} releases couldn't be looked up: {failed[0]}")
+        titles = [
+            (title, release.popularity)
+            for title, release in zip(found, releases, strict=True)
+            if isinstance(title, Title)
+        ]
+        if failed and not titles:
+            raise LibraryUnavailableError(
+                "Sonarr and Radarr couldn't look these up. Try again shortly."
+            )
+        return titles
 
     async def title_for_release(self, release: ReleaseName) -> Title | None:
         """

@@ -17,6 +17,8 @@ Security:
     All endpoints require a valid JWT bearer token.
 """
 
+from typing import Annotated
+
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -35,6 +37,11 @@ from app.services.browse import BrowseService
 
 router = APIRouter(tags=["browse"])
 
+Indexers = Annotated[
+    bool,
+    Query(description="False answers from the server alone, without waiting on Prowlarr."),
+]
+
 
 def get_browse_service() -> BrowseService:
     return BrowseService()
@@ -42,6 +49,7 @@ def get_browse_service() -> BrowseService:
 
 @router.get("/home", response_model=RowsPage)
 async def get_home(
+    indexers: Indexers = True,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
     service: BrowseService = Depends(get_browse_service),
@@ -49,16 +57,15 @@ async def get_home(
     """
     Return Home: the hero carousel and every row on the page.
 
-    Continue watching comes back empty until the streaming slice lands, as
-    does "Because you loved" for anyone who hasn't rated anything yet; the
-    client hides any row with no items.
+    The client hides any row with no items.
     """
-    return await service.home(db, current_user.id)
+    return await service.home(db, current_user.id, indexers)
 
 
 @router.get("/browse/{kind}/featured", response_model=RowsPage)
 async def get_featured(
     kind: TitleKind,
+    indexers: Indexers = True,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
     service: BrowseService = Depends(get_browse_service),
@@ -66,7 +73,7 @@ async def get_featured(
     """
     Return a category page's Featured view: the hero plus its rows.
     """
-    return await service.featured(db, kind, current_user.id)
+    return await service.featured(db, kind, current_user.id, indexers)
 
 
 @router.get("/browse/{kind}", response_model=BrowsePage)
@@ -89,7 +96,7 @@ async def browse_titles(
     """
     Return one page of the Browse all grid.
 
-    Only titles the server's libraries hold, in the chosen order.
+    The server's own titles and what's popular on the indexers.
     """
     return await service.browse(
         db,

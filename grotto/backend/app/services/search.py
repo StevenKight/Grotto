@@ -11,7 +11,6 @@ out. Recent searches are kept by the browser, not here.
 
 from __future__ import annotations
 
-import asyncio
 from collections.abc import Iterable
 from math import floor, log10
 
@@ -32,16 +31,14 @@ from app.schemas.titles import TitleCard, TitleKind
 # what "on the way" means would be a bug nobody would think to look for.
 from app.services.browse import CHIP_STATUSES
 from app.services.library import (
-    BACKEND_ERRORS,
     LibrarySnapshot,
-    LibraryUnavailableError,
     ServerLibrary,
     Title,
     TitleKey,
     search_cache,
     with_request,
 )
-from app.services.prowlarr import PROWLARR_ERRORS, ReleaseName, ReleaseNames
+from app.services.prowlarr import PROWLARR_ERRORS, ReleaseNames
 from app.services.requests import RequestService
 from app.services.titles import TitleService
 from app.utils.logger import setup_logger
@@ -50,8 +47,6 @@ logger = setup_logger(__name__)
 
 # Indexer titles per page, and so the most lookups one page can cost.
 PAGE_SIZE = 24
-# How many of those lookups run at once. Sonarr can take seconds over each.
-LOOKUPS_AT_ONCE = 10
 # How long one search's releases are reused.
 SEARCH_TTL_SECONDS = 900
 # One letter matches everything an indexer has.
@@ -197,7 +192,7 @@ class SearchService:
                 indexers_searched = False
             else:
                 has_more = releases.has_more_than(count)
-                for title, peers in await self._named(names):
+                for title, peers in await self.library.titles_for_releases(names):
                     titles.setdefault(title.key, title)
                     popularity[title.key] = max(popularity.get(title.key, 0), peers)
 
@@ -270,32 +265,6 @@ class SearchService:
         ]
         matches.sort(key=lambda t: (relevance((t.title, *t.aliases), term, 0), t.title))
         return {title.key: title for title in matches}
-
-    async def _named(self, names: list[ReleaseName]) -> list[tuple[Title, int]]:
-        """The title each release name is, with its popularity. Unmatched ones are dropped."""
-        slots = asyncio.Semaphore(LOOKUPS_AT_ONCE)
-
-        async def look_up(release: ReleaseName) -> Title | None:
-            async with slots:
-                return await self.library.title_for_release(release)
-
-        found = await asyncio.gather(*map(look_up, names), return_exceptions=True)
-        failed = [f for f in found if isinstance(f, BaseException)]
-        for error in failed:
-            if not isinstance(error, BACKEND_ERRORS):
-                raise error
-        if failed:
-            logger.warning(f"{len(failed)} releases couldn't be looked up: {failed[0]}")
-        titles = [
-            (title, release.popularity)
-            for title, release in zip(found, names, strict=True)
-            if isinstance(title, Title)
-        ]
-        if failed and not titles:
-            raise LibraryUnavailableError(
-                "Sonarr and Radarr couldn't look these up. Try again shortly."
-            )
-        return titles
 
     # ------------------------------------------------------------------
     # Start screen

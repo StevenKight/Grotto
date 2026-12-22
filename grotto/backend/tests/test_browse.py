@@ -20,7 +20,9 @@ import pytest
 from app.schemas.titles import TitleKind
 from app.services.browse import BrowseService
 from tests.conftest import (
+    PROWLARR_URL,
     radarr_movie,
+    release,
     sonarr_episode,
     sonarr_series,
 )
@@ -124,6 +126,9 @@ class TestHome:
         assert [r["id"] for r in response.json()["rows"]] == [
             "continue",
             "requests",
+            "popular-movie",
+            "popular-show",
+            "popular-anime",
             "new",
         ]
 
@@ -192,8 +197,7 @@ class TestFeatured:
         assert ids[0] == "movie-continue"
         assert row(payload, "movie-continue")["items"] == []
         assert row(payload, "movie-continue")["still"] is True
-        assert ids[1] == "movie-new"
-        assert ids[2] == "movie-coming"
+        assert ids[1:4] == ["movie-popular", "movie-new", "movie-coming"]
         assert row(payload, "movie-new")["title"] == "New on Grotto"
 
     async def test_shows_say_new_episodes(self, client, user_headers, server):
@@ -433,3 +437,96 @@ class TestExternalCalls:
         await client.get("/api/browse/movie", headers=user_headers)
 
         assert len(mock_requests.calls) == after_first
+
+
+# ---------------------------------------------------------------------------
+# Popular on the indexers
+# ---------------------------------------------------------------------------
+
+
+def _art(tmdb_id: int, title: str, **fields) -> dict:
+    """A Radarr lookup result with a backdrop."""
+    images = [{"coverType": "fanart", "remoteUrl": "https://img.test/fanart.jpg"}]
+    return {"tmdbId": tmdb_id, "title": title, "year": 2026, "images": images, **fields}
+
+
+class TestPopular:
+    @pytest.fixture
+    async def indexers(self, fake_sonarr, fake_radarr, fake_prowlarr):
+        """The Matrix on the server, and four titles current on an indexer."""
+        fake_radarr(
+            library=[radarr_movie(1, 603, "The Matrix", year=1999)],
+            search=[
+                _art(1, "Quiet Film", genres=["Drama"]),
+                _art(2, "Loud Film", genres=["Horror"]),
+                _art(
+                    3, "Anime Film", genres=["Animation"],
+                    originalLanguage={"name": "Japanese"},
+                ),
+            ],
+        )
+        fake_sonarr(library=[], search=[{"tvdbId": 9, "title": "Some Show"}])
+        return fake_prowlarr(
+            [
+                release("Quiet.Film.2026.1080p", seeders=5),
+                release("Loud.Film.2026.1080p", seeders=500),
+                release("The.Matrix.1999.1080p", seeders=50),
+                release("Anime.Film.2026.1080p", seeders=40),
+                release("Some.Show.S01E01.1080p", category=5000),
+            ]
+        )
+
+    async def get(self, client, headers, path: str, **params) -> dict:
+        response = await client.get(f"/api/{path}", params=params, headers=headers)
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    async def test_home_has_a_row_for_each_kind(self, client, user_headers, indexers):
+        home = await self.get(client, user_headers, "home")
+        # The most peers first, and what the server has says so.
+        films = row(home, "popular-movie")
+        assert titles_in(films) == ["Loud Film", "The Matrix", "Quiet Film"]
+        assert [c["availability"]["status"] for c in films["items"]] == [
+            "missing",
+            "ready",
+            "missing",
+        ]
+        assert titles_in(row(home, "popular-show")) == ["Some Show"]
+        assert titles_in(row(home, "popular-anime")) == ["Anime Film"]
+
+    async def test_the_hero_offers_what_the_server_has_not_got(
+        self, client, user_headers, indexers
+    ):
+        page = await self.get(client, user_headers, "browse/movie/featured")
+        assert [(s["title"], s["kicker"]) for s in page["hero"]] == [
+            ("The Matrix", "Top rated movies on your server"),
+            ("Loud Film", "Popular right now"),
+            ("Quiet Film", "Popular right now"),
+        ]
+
+    async def test_genre_rows_and_the_grid_include_them(
+        self, client, user_headers, indexers
+    ):
+        page = await self.get(client, user_headers, "browse/movie/featured")
+        # Action, Science Fiction, Drama and Horror tie, so the names decide.
+        assert [r["genre"] for r in page["rows"] if r["genre"]] == [
+            "Action",
+            "Drama",
+            "Horror",
+        ]
+        grid = await self.get(client, user_headers, "browse/movie")
+        assert titles_in(grid) == ["The Matrix", "Loud Film", "Quiet Film"]
+        missing = await self.get(client, user_headers, "browse/movie", availability="not")
+        assert titles_in(missing) == ["Loud Film", "Quiet Film"]
+
+    async def test_one_search_feeds_every_page(self, client, user_headers, indexers):
+        for path in ("home", "browse/movie/featured", "browse/show/featured", "browse/anime"):
+            await self.get(client, user_headers, path)
+        calls = [c for c in indexers.calls if c.request.url.startswith(PROWLARR_URL)]
+        assert len(calls) == 1
+
+    async def test_the_server_can_answer_first(self, client, user_headers, indexers):
+        home = await self.get(client, user_headers, "home", indexers=False)
+        assert titles_in(row(home, "new")) == ["The Matrix"]
+        assert row(home, "popular-movie")["items"] == []
+        assert not [c for c in indexers.calls if c.request.url.startswith(PROWLARR_URL)]

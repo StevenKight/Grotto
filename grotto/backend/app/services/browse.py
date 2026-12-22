@@ -5,7 +5,8 @@ Builds the three browse surfaces: Home, a category page's Featured view, and
 Browse all.
 
 All three are views over one Sonarr/Radarr snapshot (app/services/library.py)
-with the viewer's own list, ratings and progress laid over it. Nothing here
+and what is popular on Prowlarr's indexers, with the viewer's own list, ratings
+and progress laid over them. Nothing here
 invents a card shape - everything is a TitleCard, so one React component
 renders the lot.
 
@@ -42,15 +43,29 @@ from app.services.availability import AvailabilitySnapshot, AvailabilityStatus
 from app.services.library import (
     LibraryEntry,
     LibrarySnapshot,
+    LibraryUnavailableError,
     ServerLibrary,
     Title,
     TitleKey,
+    search_cache,
     with_request,
 )
 from app.services.progress import WatchProgressService
+from app.services.prowlarr import PROWLARR_ERRORS, ReleaseName, ReleaseNames
 from app.services.requests import RequestService
 from app.services.titles import TitleService
 from app.services.user_state import UserTitleState
+from app.utils.logger import setup_logger
+
+logger = setup_logger(__name__)
+
+# How many of the indexers' current titles the pages are built from.
+POPULAR_LIMIT = 100
+# How long that list is reused, and how soon to ask again when it failed.
+POPULAR_TTL_SECONDS = 1800
+POPULAR_RETRY_SECONDS = 60
+# How many popular titles a hero shows after the server's own.
+POPULAR_SLIDES = 3
 
 # How many cards a rail holds. More than fits on screen, so there is always
 # something to scroll to, and few enough that a row isn't a page of its own.
@@ -85,6 +100,10 @@ KIND_LABELS: dict[TitleKind, str] = {
 }
 
 
+# One list feeds every page, so pages loading together wait for one search.
+_popular_lock = asyncio.Lock()
+
+
 class BrowseService:
     """Builds Home, the Featured views, and the Browse all grid."""
 
@@ -113,9 +132,15 @@ class BrowseService:
     # Home
     # ------------------------------------------------------------------
 
-    async def home(self, db: AsyncSession, user_id: int | None = None) -> RowsPage:
+    async def home(
+        self, db: AsyncSession, user_id: int | None = None, indexers: bool = True
+    ) -> RowsPage:
         """
-        Home: a hero over Continue watching, Your requests, and New on Grotto.
+        Home: a hero over Continue watching, Your requests, what's popular on
+        the indexers, and New on Grotto.
+
+        Without ``indexers`` the popular rows are empty and nothing waits on
+        Prowlarr.
 
         The client hides any row with nothing in it, so a viewer who hasn't
         watched or requested anything still gets a finished-looking page
@@ -126,8 +151,8 @@ class BrowseService:
         on_server = [e for e in self._entries(library, {}) if _is_on_server(e)]
         requested = await self._requested_cards(db, user_id, library, state)
         watching = await self._continue_cards(db, user_id, library, state)
+        popular = await self._popular(db, library) if indexers else []
 
-        # shortcut: no Trending or Because you loved row (were TMDB), add when Prowlarr popularity is wired up
         rows = [
             TitleRow(
                 id="continue", title="Continue watching", still=True, items=watching
@@ -137,6 +162,16 @@ class BrowseService:
                 title="Your requests",
                 link_label="Manage",
                 items=requested,
+            ),
+            *(
+                TitleRow(
+                    id=f"popular-{kind.value}",
+                    title=f"Popular {KIND_LABELS[kind]}",
+                    items=[
+                        _card(e, state) for e in popular if e.title.kind == kind.value
+                    ][:ROW_LIMIT],
+                )
+                for kind in TitleKind
             ),
             TitleRow(
                 id="new",
@@ -157,6 +192,7 @@ class BrowseService:
                         top_rated, "Top rated on your server", HeroKicker.SPARKLE, state
                     )
                 )
+        hero += _popular_slides(popular, state)
 
         await db.commit()
         return RowsPage(hero=hero, rows=rows)
@@ -262,11 +298,18 @@ class BrowseService:
     # ------------------------------------------------------------------
 
     async def featured(
-        self, db: AsyncSession, kind: TitleKind, user_id: int | None = None
+        self,
+        db: AsyncSession,
+        kind: TitleKind,
+        user_id: int | None = None,
+        indexers: bool = True,
     ) -> RowsPage:
         """
-        A category page's Featured view: a hero over what's new here, what's
-        on its way, and the server's three strongest genres.
+        A category page's Featured view: a hero over what's popular on the
+        indexers, what's new here, what's on its way, and the three strongest
+        genres across all of it.
+
+        Without ``indexers`` it is the server's own titles alone.
         """
         state = await self.titles.user_state(db, user_id)
         library = await self.library.snapshot()
@@ -277,7 +320,9 @@ class BrowseService:
             e for e in entries if _chip_matches(e.snapshot, BrowseAvailability.COMING_SOON)
         ]
 
-        # shortcut: no Trending, Airing or Popular-missing rows (were TMDB), add when Prowlarr popularity is wired up
+        popular = await self._popular(db, library, kind) if indexers else []
+        here = {e.title.key for e in on_server}
+
         rows: list[TitleRow] = [
             TitleRow(
                 id=f"{kind.value}-continue",
@@ -286,6 +331,12 @@ class BrowseService:
                 items=await self._continue_cards(
                     db, user_id, library, state, kind=kind
                 ),
+            ),
+            TitleRow(
+                id=f"{kind.value}-popular",
+                title="Popular right now",
+                subtitle="From your indexers",
+                items=[_card(e, state) for e in popular[:ROW_LIMIT]],
             ),
             TitleRow(
                 id=f"{kind.value}-new",
@@ -304,24 +355,24 @@ class BrowseService:
                 availability=BrowseAvailability.COMING_SOON,
                 items=[_card(e, state) for e in coming[:ROW_LIMIT]],
             ),
-            *self._genre_rows(kind, on_server, state),
+            *self._genre_rows(
+                kind, on_server + [e for e in popular if e.title.key not in here], state
+            ),
         ]
 
         hero = self._featured_hero(kind, on_server, state)
+        hero += _popular_slides(popular, state)
         await db.commit()
         return RowsPage(hero=hero, rows=rows)
 
     def _genre_rows(
-        self, kind: TitleKind, on_server: list[LibraryEntry], state: UserTitleState
+        self, kind: TitleKind, entries: list[LibraryEntry], state: UserTitleState
     ) -> list[TitleRow]:
         """
-        A rail for each of the server's three strongest genres, best first.
-
-        Ranked by how many titles of that genre the server actually has, so
-        the rows reflect this library rather than a fixed list.
+        A rail for each of the three genres with the most titles, best first.
         """
         counts: dict[str, int] = {}
-        for entry in on_server:
+        for entry in entries:
             for genre in entry.title.genres:
                 counts[genre] = counts.get(genre, 0) + 1
 
@@ -329,7 +380,7 @@ class BrowseService:
         rows: list[TitleRow] = []
         for genre, _ in ranked[:FEATURED_GENRE_ROWS]:
             items = sorted(
-                (e for e in on_server if genre in e.title.genres),
+                (e for e in entries if genre in e.title.genres),
                 key=lambda e: e.title.rating or 0,
                 reverse=True,
             )
@@ -382,10 +433,18 @@ class BrowseService:
         page: int = 1,
         user_id: int | None = None,
     ) -> BrowsePage:
-        """One page of the Browse all grid: your library in the chosen order."""
+        """
+        One page of the Browse all grid: your library, then what's popular on
+        the indexers, in the chosen order.
+        """
         state = await self.titles.user_state(db, user_id)
         library = await self.library.snapshot()
         entries = self._entries(library, await RequestService.open_by_title(db), kind)
+        entries += [
+            e
+            for e in await self._popular(db, library, kind)
+            if e.title.key not in library.entries
+        ]
 
         mine = [e for e in entries if _chip_matches(e.snapshot, availability)]
         if genre:
@@ -398,7 +457,6 @@ class BrowseService:
             ]
         mine = _sorted(mine, sort)
 
-        # shortcut: library titles only (rest was TMDB), extend when another source exists
         offset = (page - 1) * self.page_size
         end = offset + self.page_size
         return BrowsePage(
@@ -407,6 +465,41 @@ class BrowseService:
             has_more=len(mine) > end,
             genres=sorted({g for e in entries for g in e.title.genres}),
         )
+
+    # ------------------------------------------------------------------
+    # Popular on the indexers
+    # ------------------------------------------------------------------
+
+    async def _popular(
+        self, db: AsyncSession, library: LibrarySnapshot, kind: TitleKind | None = None
+    ) -> list[LibraryEntry]:
+        """
+        What the indexers list as current, the most peers first.
+
+        Entries like the library's own, so everything here treats the two
+        alike. Empty when Prowlarr, or both Sonarr and Radarr, can't answer:
+        the pages still have the server's own titles.
+        """
+        try:
+            named = await self.library.titles_for_releases(await _popular_releases())
+        except LibraryUnavailableError as e:
+            logger.warning(f"Popular titles couldn't be looked up: {e}")
+            return []
+
+        requested = await RequestService.open_by_title(db)
+        found: dict[TitleKey, LibraryEntry] = {}
+        for title, _ in named:
+            if kind is not None and title.kind != kind.value:
+                continue
+            key = title.key
+            entry = library.entries.get(key) or LibraryEntry(
+                title=title, added_at=None, snapshot=library.availability(key)
+            )
+            found.setdefault(
+                key,
+                replace(entry, snapshot=with_request(entry.snapshot, requested.get(key))),
+            )
+        return list(found.values())
 
     # ------------------------------------------------------------------
     # Library entries -> cards
@@ -428,6 +521,24 @@ class BrowseService:
         )
 
 
+async def _popular_releases() -> list[ReleaseName]:
+    """The titles in the indexers' current lists, shared by every page."""
+    key = "popular", POPULAR_LIMIT
+    async with _popular_lock:
+        releases = search_cache.get(key)
+        if releases is None:
+            ttl_seconds = POPULAR_TTL_SECONDS
+            try:
+                releases = await ReleaseNames("", rank=lambda r: -r.popularity).first(
+                    POPULAR_LIMIT
+                )
+            except PROWLARR_ERRORS as e:
+                logger.warning(f"Prowlarr couldn't say what's popular: {e}")
+                releases, ttl_seconds = [], POPULAR_RETRY_SECONDS
+            search_cache.set(key, releases, ttl_seconds)
+    return releases
+
+
 # ---------------------------------------------------------------------------
 # Cards
 # ---------------------------------------------------------------------------
@@ -440,6 +551,22 @@ def _card(entry: LibraryEntry, state: UserTitleState) -> TitleCard:
 # ---------------------------------------------------------------------------
 # Hero slides
 # ---------------------------------------------------------------------------
+
+
+def _popular_slides(
+    popular: list[LibraryEntry], state: UserTitleState
+) -> list[HeroSlide]:
+    """The most popular titles the server hasn't got, if they have a backdrop."""
+    missing = [
+        e
+        for e in popular
+        if e.title.backdrop_path
+        and _chip_matches(e.snapshot, BrowseAvailability.NOT_ON_SERVER)
+    ]
+    return [
+        _slide(e, "Popular right now", HeroKicker.SPARKLE, state)
+        for e in missing[:POPULAR_SLIDES]
+    ]
 
 
 def _top_rated(entries: list[LibraryEntry]) -> LibraryEntry | None:
