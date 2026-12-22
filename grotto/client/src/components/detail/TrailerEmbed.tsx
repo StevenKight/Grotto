@@ -1,6 +1,6 @@
 import { X } from 'lucide-react'
 import { useEffect } from 'react'
-import { youtubeEmbed } from '@/lib/tmdb'
+import { youtubeEmbed } from '@/lib/format'
 
 /**
  * The trailer, over the detail page.

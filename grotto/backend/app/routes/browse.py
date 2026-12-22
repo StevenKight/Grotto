@@ -17,7 +17,7 @@ Security:
     All endpoints require a valid JWT bearer token.
 """
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.database import get_db
@@ -32,7 +32,6 @@ from app.schemas.browse import (
 )
 from app.schemas.titles import TitleKind
 from app.services.browse import BrowseService
-from app.services.tmdb import TmdbError
 
 router = APIRouter(tags=["browse"])
 
@@ -53,14 +52,8 @@ async def get_home(
     Continue watching comes back empty until the streaming slice lands, as
     does "Because you loved" for anyone who hasn't rated anything yet; the
     client hides any row with no items.
-
-    Raises:
-        HTTPException: 502 if TMDB can't be reached.
     """
-    try:
-        return await service.home(db, current_user.id)
-    except TmdbError as e:
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(e))
+    return await service.home(db, current_user.id)
 
 
 @router.get("/browse/{kind}/featured", response_model=RowsPage)
@@ -72,14 +65,8 @@ async def get_featured(
 ):
     """
     Return a category page's Featured view: the hero plus its rows.
-
-    Raises:
-        HTTPException: 502 if TMDB can't be reached.
     """
-    try:
-        return await service.featured(db, kind, current_user.id)
-    except TmdbError as e:
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(e))
+    return await service.featured(db, kind, current_user.id)
 
 
 @router.get("/browse/{kind}", response_model=BrowsePage)
@@ -87,7 +74,7 @@ async def browse_titles(
     kind: TitleKind,
     availability: BrowseAvailability = BrowseAvailability.ALL,
     genre: str | None = Query(
-        default=None, description="A TMDB genre name, e.g. \"Drama\". Omit for all."
+        default=None, description="A genre name, e.g. \"Drama\". Omit for all."
     ),
     sort: BrowseSort = BrowseSort.ADDED,
     audio: BrowseAudio = Query(
@@ -102,23 +89,15 @@ async def browse_titles(
     """
     Return one page of the Browse all grid.
 
-    The server's own titles come first in the chosen order, then titles from
-    TMDB that the server doesn't have. There is no total: TMDB's half has no
-    end, so `has_more` is what Load more reads.
-
-    Raises:
-        HTTPException: 502 if TMDB can't be reached.
+    Only titles the server's libraries hold, in the chosen order.
     """
-    try:
-        return await service.browse(
-            db,
-            kind,
-            availability=availability,
-            genre=genre,
-            sort=sort,
-            audio=audio,
-            page=page,
-            user_id=current_user.id,
-        )
-    except TmdbError as e:
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(e))
+    return await service.browse(
+        db,
+        kind,
+        availability=availability,
+        genre=genre,
+        sort=sort,
+        audio=audio,
+        page=page,
+        user_id=current_user.id,
+    )

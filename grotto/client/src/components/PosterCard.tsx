@@ -5,7 +5,7 @@ import { useTitleModal } from '@/context/TitleModalContext'
 import { useAvailabilityWatch, useTitleState } from '@/context/TitleStateContext'
 import { isOffServer } from '@/lib/availability'
 import { watchedFraction } from '@/lib/playback'
-import { tmdbImage } from '@/lib/tmdb'
+import { artUrl } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 /**
@@ -54,7 +54,7 @@ export default function PosterCard({
   useAvailabilityWatch(item)
   const { open } = useTitleModal()
 
-  const poster = tmdbImage(item.poster_path, size === 'compact' ? 'w185' : 'w342')
+  const poster = artUrl(item.poster_path)
   const dimmed = isOffServer(status)
   const downloading = status === 'downloading'
   const watchBar = watchedFraction(item.progress)
@@ -90,7 +90,7 @@ export default function PosterCard({
             )}
           />
         ) : (
-          // No poster on TMDB: the title itself stands in, rather than a
+          // No poster: the title itself stands in, rather than a
           // broken image or an empty rectangle.
           <div className="grid size-full place-items-center bg-card p-3 text-center font-display text-sm font-semibold text-faint">
             {item.title}

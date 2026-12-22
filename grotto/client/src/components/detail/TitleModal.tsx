@@ -10,7 +10,7 @@ import TrailerEmbed from '@/components/detail/TrailerEmbed'
 import PosterCard from '@/components/PosterCard'
 import { useTitleModal } from '@/context/TitleModalContext'
 import { useAvailabilityWatch, useTitleState } from '@/context/TitleStateContext'
-import { formatRuntime, formatScore, tmdbImage } from '@/lib/tmdb'
+import { artUrl, formatRuntime, formatScore } from '@/lib/format'
 
 /**
  * A title's details, over whatever page is underneath.
@@ -98,7 +98,7 @@ function Panel({ tmdbId, kind }: { tmdbId: number; kind: TitleKind }) {
     }
   }, [close])
 
-  const backdrop = tmdbImage(title?.backdrop_path, 'w1280')
+  const backdrop = artUrl(title?.backdrop_path)
   // Kind alone can't answer this: an anime film and an anime series share a
   // kind. Having seasons, or episode counts from Sonarr, can.
   const isSeries = Boolean(

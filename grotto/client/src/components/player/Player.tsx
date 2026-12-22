@@ -38,7 +38,7 @@ import {
   inIntro,
   playerSubheading,
 } from '@/lib/playback'
-import { tmdbImage } from '@/lib/tmdb'
+import { artUrl } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 /**
@@ -436,10 +436,7 @@ function Stage({ target }: { target: PlayerTarget }) {
      Render
      -------------------------------------------------------------------- */
 
-  const backdrop = tmdbImage(
-    payload?.backdrop_path ?? target.backdropPath,
-    'w1280',
-  )
+  const backdrop = artUrl(payload?.backdrop_path ?? target.backdropPath)
   const showSkipIntro = payload ? inIntro(payload, state.position) : false
 
   return (

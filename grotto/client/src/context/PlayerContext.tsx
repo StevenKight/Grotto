@@ -44,7 +44,7 @@ export interface PlayerTarget {
    */
   title?: string
   /**
-   * TMDB backdrop path, for the same reason: something behind the spinner.
+   * Backdrop path, for the same reason: something behind the spinner.
    */
   backdropPath?: string | null
   /**

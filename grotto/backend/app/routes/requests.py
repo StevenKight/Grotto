@@ -37,7 +37,6 @@ from app.services.requests import (
     RequestService,
 )
 from app.services.titles import TitleNotFoundError
-from app.services.tmdb import TmdbError
 
 router = APIRouter(prefix="/requests", tags=["requests"])
 
@@ -78,9 +77,9 @@ async def create_request(
     clicked can redraw its badge without refetching the title.
 
     Raises:
-        HTTPException: 404 if TMDB has no such title, 409 if the title can't
+        HTTPException: 404 if Grotto has no such title, 409 if the title can't
             be requested at all (a show with no TVDB id), 429 if the user is
-            out of requests for today, 502 if TMDB can't be reached.
+            out of requests for today.
     """
     try:
         result = await service.create(
@@ -100,8 +99,6 @@ async def create_request(
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=str(e)
         )
-    except TmdbError as e:
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(e))
 
     await db.commit()
     return _to_response(result)

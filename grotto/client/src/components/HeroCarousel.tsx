@@ -6,7 +6,7 @@ import { useTitleModal } from '@/context/TitleModalContext'
 import { useAvailabilityWatch, useTitleState } from '@/context/TitleStateContext'
 import { isPlayable } from '@/lib/availability'
 import { playLabel } from '@/lib/playback'
-import { formatRuntime, formatScore, tmdbImage } from '@/lib/tmdb'
+import { artUrl, formatRuntime, formatScore } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 /**
@@ -132,7 +132,7 @@ function Slide({
   const state = resolve(slide)
   useAvailabilityWatch(slide)
 
-  const backdrop = tmdbImage(slide.backdrop_path, 'w1280')
+  const backdrop = artUrl(slide.backdrop_path)
   const playable = isPlayable(state.availability)
   const Kicker = slide.kicker_icon === 'check' ? Check : Sparkles
   const isSeries = slide.kind !== 'movie'

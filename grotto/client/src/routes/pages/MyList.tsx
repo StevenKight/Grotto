@@ -19,7 +19,7 @@ import Rail from '@/components/Rail'
 import { usePlayer } from '@/context/PlayerContext'
 import { useToast } from '@/context/ToastContext'
 import { useTitleState } from '@/context/TitleStateContext'
-import { tmdbImage } from '@/lib/tmdb'
+import { artUrl } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 /**
@@ -349,7 +349,7 @@ function RequestAllBanner({
     <div className="mx-[var(--gutter)] mb-6 flex items-center gap-4 rounded-xl border border-line bg-surface p-4 max-nav:flex-col max-nav:items-start">
       <div className="flex shrink-0 -space-x-3" aria-hidden="true">
         {page.requestable.slice(0, 3).map((ref) => {
-          const poster = tmdbImage(ref.poster_path, 'w154')
+          const poster = artUrl(ref.poster_path)
           return (
             <span
               key={`${ref.kind}-${ref.tmdb_id}`}

@@ -7,14 +7,14 @@ import type { EpisodeDetail, SeasonDetail, TitleDetail } from '@/api'
 import { usePlayer } from '@/context/PlayerContext'
 import { useToast } from '@/context/ToastContext'
 import { useTitleState } from '@/context/TitleStateContext'
-import { formatAirDate, tmdbImage } from '@/lib/tmdb'
+import { artUrl, formatAirDate } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 /**
  * The season picker and its episode rows.
  *
  * Each season is fetched on demand rather than up front: a long-running show
- * is twenty TMDB season calls, and nobody opens twenty of them.
+ * is twenty season calls, and nobody opens twenty of them.
  */
 export default function EpisodeList({ title }: { title: TitleDetail }) {
   const { tmdb_id: tmdbId, kind, seasons } = title
@@ -157,7 +157,7 @@ function EpisodeRow({
   title: TitleDetail
 }) {
   const { play } = usePlayer()
-  const still = tmdbImage(episode.still_path, 'w300')
+  const still = artUrl(episode.still_path)
   const playable = episode.status === 'ready'
   const dimmed = episode.status === 'missing' || episode.status === 'upcoming'
   const partway = !episode.watched && (episode.watch_percent ?? 0) > 0

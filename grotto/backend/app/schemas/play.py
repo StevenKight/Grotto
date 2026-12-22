@@ -8,8 +8,7 @@ the player needs to draw itself and start playing, so opening the player is
 one round trip rather than six. That includes the signed URL, both track
 lists, where to resume from, the intro and credits marks, and what comes next.
 
-Image fields are TMDB *paths*, as everywhere else in the API. URLs are built
-by the client against the TMDB CDN.
+Image fields are stored as they came, as everywhere else in the API.
 """
 
 from datetime import date

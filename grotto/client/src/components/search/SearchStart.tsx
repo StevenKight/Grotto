@@ -1,22 +1,13 @@
 import { Link } from 'react-router'
 import { Clock, X } from 'lucide-react'
-import type { RecentSearchEntry, SearchSuggestions, TitleCard } from '@/api'
-import { useTitleModal } from '@/context/TitleModalContext'
-import { useAvailabilityWatch, useTitleState } from '@/context/TitleStateContext'
-import { availabilityLine, STATUS_DOT } from '@/lib/availability'
+import type { RecentSearchEntry, SearchSuggestions } from '@/api'
 import { browseAllPath } from '@/lib/categoryPath'
-import { KIND_LABEL, KIND_PAGE_LABEL } from '@/lib/kindLabel'
-import { tmdbImage } from '@/lib/tmdb'
-import { cn } from '@/lib/utils'
+import { KIND_PAGE_LABEL } from '@/lib/kindLabel'
 
 /**
  * What the search page shows before anything is typed.
  *
- * Three ways in, in the order they're likely to be useful: what you searched
- * for before, what everyone is watching this week, and - if neither helps -
- * a genre to browse. The popular list carries availability for the same
- * reason every other surface does: the answer to "do we have this" is the
- * point, even in a list you haven't asked for yet.
+ * Two ways in: what you searched for before, and a genre to browse.
  */
 export default function SearchStart({
   suggestions,
@@ -73,22 +64,8 @@ export default function SearchStart({
         </section>
       )}
 
-      <div className="grid grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)] items-start max-[1000px]:grid-cols-1">
-        <section aria-labelledby="popular-heading" className="gutter-x pb-6.5 pt-2.5">
-          <div className="mb-3.5 flex items-baseline gap-3">
-            <Heading id="popular-heading">Popular searches</Heading>
-            <span className="text-[13px] text-muted">This week on TMDB</span>
-          </div>
-
-          <ol className="grid grid-cols-2 gap-x-5 gap-y-1 max-[1400px]:grid-cols-1">
-            {suggestions.popular.map((item, index) => (
-              <li key={`${item.kind}-${item.tmdb_id}`}>
-                <PopularItem item={item} rank={index + 1} />
-              </li>
-            ))}
-          </ol>
-        </section>
-
+      {/* shortcut: no popular list (it was TMDB trending), add it back when Prowlarr popularity is wired up */}
+      {suggestions.genres.length > 0 && (
         <section aria-labelledby="genres-heading" className="gutter-x pb-6.5 pt-2.5">
           <div className="mb-3.5 flex items-baseline gap-3">
             <Heading id="genres-heading">Browse by genre</Heading>
@@ -112,52 +89,8 @@ export default function SearchStart({
             ))}
           </div>
         </section>
-      </div>
+      )}
     </>
-  )
-}
-
-/**
- * One ranked popular title: its place in the list, a still, and where it
- * stands on the server.
- */
-function PopularItem({ item, rank }: { item: TitleCard; rank: number }) {
-  const { resolve } = useTitleState()
-  const { availability, status } = resolve(item)
-  useAvailabilityWatch(item)
-  const { open } = useTitleModal()
-  const art = tmdbImage(item.backdrop_path, 'w300') ?? tmdbImage(item.poster_path, 'w185')
-
-  return (
-    <button
-      type="button"
-      onClick={() => open(item.tmdb_id, item.kind)}
-      className="-ml-2 flex w-full items-center gap-3 rounded-lg p-2 text-left transition-colors hover:bg-white/4"
-    >
-      <span className="w-6.5 shrink-0 text-center font-display text-[22px] font-bold text-faint tabular-nums">
-        {rank}
-      </span>
-
-      <span className="aspect-video w-23 shrink-0 overflow-hidden rounded-[5px] bg-card">
-        {art && <img src={art} alt="" loading="lazy" className="size-full object-cover" />}
-      </span>
-
-      <span className="grid min-w-0 gap-px">
-        <b className="truncate font-semibold">{item.title}</b>
-        <span className="truncate text-[12.5px] text-muted">
-          {[KIND_LABEL[item.kind], item.genres[0]].filter(Boolean).join(' · ')}
-        </span>
-        <span className="flex min-w-0 items-center gap-1.5 text-[12.5px] text-muted">
-          <i
-            aria-hidden="true"
-            className={cn('size-1.5 shrink-0 rounded-full', STATUS_DOT[status])}
-          />
-          <span className="truncate">
-            {availabilityLine(availability, item.kind !== 'movie')}
-          </span>
-        </span>
-      </span>
-    </button>
   )
 }
 

@@ -4,7 +4,7 @@ import { usePlayer } from '@/context/PlayerContext'
 import { useTitleModal } from '@/context/TitleModalContext'
 import { useTitleState } from '@/context/TitleStateContext'
 import { playLabel, progressSubtitle, watchedFraction } from '@/lib/playback'
-import { tmdbImage } from '@/lib/tmdb'
+import { artUrl } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 /**
@@ -35,7 +35,7 @@ export default function StillCard({
   // backdrop - a film has no episode still, and nor does an episode nobody
   // has opened the season for.
   const art =
-    tmdbImage(progress?.still_path, 'w300') ?? tmdbImage(item.backdrop_path, 'w780')
+    artUrl(progress?.still_path) ?? artUrl(item.backdrop_path)
 
   const resume = () =>
     play({

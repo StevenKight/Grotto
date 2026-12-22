@@ -198,11 +198,14 @@ paths:
       tags:
       - browse
       summary: Get Home
-      description: "Return Home: the hero carousel and every row on the page.\n\n\
-        Continue watching comes back empty until the streaming slice lands, as\ndoes\
-        \ \"Because you loved\" for anyone who hasn't rated anything yet; the\nclient\
-        \ hides any row with no items.\n\nRaises:\n    HTTPException: 502 if TMDB\
-        \ can't be reached."
+      description: 'Return Home: the hero carousel and every row on the page.
+
+
+        Continue watching comes back empty until the streaming slice lands, as
+
+        does "Because you loved" for anyone who hasn''t rated anything yet; the
+
+        client hides any row with no items.'
       operationId: get_home_api_home_get
       responses:
         '200':
@@ -218,8 +221,7 @@ paths:
       tags:
       - browse
       summary: Get Featured
-      description: "Return a category page's Featured view: the hero plus its rows.\n\
-        \nRaises:\n    HTTPException: 502 if TMDB can't be reached."
+      description: 'Return a category page''s Featured view: the hero plus its rows.'
       operationId: get_featured_api_browse__kind__featured_get
       security:
       - OAuth2PasswordBearer: []
@@ -247,10 +249,10 @@ paths:
       tags:
       - browse
       summary: Browse Titles
-      description: "Return one page of the Browse all grid.\n\nThe server's own titles\
-        \ come first in the chosen order, then titles from\nTMDB that the server doesn't\
-        \ have. There is no total: TMDB's half has no\nend, so `has_more` is what\
-        \ Load more reads.\n\nRaises:\n    HTTPException: 502 if TMDB can't be reached."
+      description: 'Return one page of the Browse all grid.
+
+
+        Only titles the server''s libraries hold, in the chosen order.'
       operationId: browse_titles_api_browse__kind__get
       security:
       - OAuth2PasswordBearer: []
@@ -273,9 +275,9 @@ paths:
           anyOf:
           - type: string
           - type: 'null'
-          description: A TMDB genre name, e.g. "Drama". Omit for all.
+          description: A genre name, e.g. "Drama". Omit for all.
           title: Genre
-        description: A TMDB genre name, e.g. "Drama". Omit for all.
+        description: A genre name, e.g. "Drama". Omit for all.
       - name: sort
         in: query
         required: false
@@ -392,7 +394,7 @@ paths:
       - me
       summary: Add To My List
       description: "Save a title. Idempotent.\n\nRaises:\n    HTTPException: 404 if\
-        \ TMDB has no such title, 502 if TMDB can't be\n        reached."
+        \ Grotto has no such title."
       operationId: add_to_my_list_api_me_list__tmdb_id__put
       security:
       - OAuth2PasswordBearer: []
@@ -443,7 +445,7 @@ paths:
       - me
       summary: Remove From My List
       description: "Remove a title from the list. Idempotent.\n\nRaises:\n    HTTPException:\
-        \ 404 if TMDB has no such title, 502 if TMDB can't be\n        reached."
+        \ 404 if Grotto has no such title."
       operationId: remove_from_my_list_api_me_list__tmdb_id__delete
       security:
       - OAuth2PasswordBearer: []
@@ -482,8 +484,8 @@ paths:
       - me
       summary: Rate Title
       description: "Rate a title: Hate -2, Dislike -1, Like 1, Love 2.\n\nRaises:\n\
-        \    HTTPException: 404 if TMDB has no such title, 422 if the value isn't\n\
-        \        one of the four levels, 502 if TMDB can't be reached."
+        \    HTTPException: 404 if Grotto has no such title, 422 if the value isn't\n\
+        \        one of the four levels."
       operationId: rate_title_api_me_ratings__tmdb_id__put
       security:
       - OAuth2PasswordBearer: []
@@ -527,7 +529,7 @@ paths:
       - me
       summary: Clear Rating
       description: "Clear a rating. Idempotent.\n\nRaises:\n    HTTPException: 404\
-        \ if TMDB has no such title, 502 if TMDB can't be\n        reached."
+        \ if Grotto has no such title."
       operationId: clear_rating_api_me_ratings__tmdb_id__delete
       security:
       - OAuth2PasswordBearer: []
@@ -886,9 +888,9 @@ paths:
       description: "Everything the player needs to open, in one call.\n\nLocates the\
         \ file, probes it the first time it is played, decides between\ndirect play\
         \ and HLS, mints the signed URLs, and reads back where this\nviewer got to\
-        \ last time.\n\nRaises:\n    HTTPException: 404 if TMDB has no such title,\
-        \ 409 if there is nothing\n        playable on the server, 502 if TMDB can't\
-        \ be reached, 503 if\n        streaming isn't configured."
+        \ last time.\n\nRaises:\n    HTTPException: 404 if Grotto has no such title,\
+        \ 409 if there is nothing\n        playable on the server, 503 if streaming\
+        \ isn't configured."
       operationId: start_play_api_play_post
       requestBody:
         content:
@@ -1210,9 +1212,9 @@ paths:
       description: "Ask the server for a title, a season, or a set of episodes.\n\n\
         Returns the request and the title's new availability, so the card that was\n\
         clicked can redraw its badge without refetching the title.\n\nRaises:\n  \
-        \  HTTPException: 404 if TMDB has no such title, 409 if the title can't\n\
+        \  HTTPException: 404 if Grotto has no such title, 409 if the title can't\n\
         \        be requested at all (a show with no TVDB id), 429 if the user is\n\
-        \        out of requests for today, 502 if TMDB can't be reached."
+        \        out of requests for today."
       operationId: create_request_api_requests_post
       requestBody:
         content:
@@ -1273,10 +1275,10 @@ paths:
       tags:
       - search
       summary: Search
-      description: "Search titles, people, and genres.\n\nThe counts are taken before\
-        \ `kind` is applied, so the type chips say what\npressing each of them would\
-        \ show rather than what the current one does.\n\nRaises:\n    HTTPException:\
-        \ 502 if TMDB can't be reached."
+      description: 'Search titles and genres. Always empty for now: there is no search
+        source,
+
+        so the filters are accepted and unused.'
       operationId: search_api_search_get
       security:
       - OAuth2PasswordBearer: []
@@ -1305,10 +1307,10 @@ paths:
         required: false
         schema:
           type: boolean
-          description: The "On my server only" switch. People are unaffected.
+          description: The "On my server only" switch.
           default: false
           title: On Server
-        description: The "On my server only" switch. People are unaffected.
+        description: The "On my server only" switch.
       responses:
         '200':
           description: Successful Response
@@ -1327,9 +1329,9 @@ paths:
       tags:
       - search
       summary: Search Suggestions
-      description: "Return the search start screen: this user's recent searches, what's\n\
-        popular on TMDB this week, and the genre tiles.\n\nRaises:\n    HTTPException:\
-        \ 502 if TMDB can't be reached."
+      description: 'Return the search start screen: this user''s recent searches and
+
+        the genre tiles.'
       operationId: search_suggestions_api_search_suggestions_get
       responses:
         '200':
@@ -1340,38 +1342,6 @@ paths:
                 $ref: '#/components/schemas/SearchSuggestions'
       security:
       - OAuth2PasswordBearer: []
-  /api/people/{tmdb_id}:
-    get:
-      tags:
-      - search
-      summary: Get Person
-      description: "Return one person, their role, and their titles with availability.\n\
-        \nNo `kind` here, unlike the title routes: TMDB numbers people in their own\n\
-        namespace, so the id is unambiguous on its own.\n\nRaises:\n    HTTPException:\
-        \ 404 if TMDB has no such person, 502 if TMDB can't be\n        reached."
-      operationId: get_person_api_people__tmdb_id__get
-      security:
-      - OAuth2PasswordBearer: []
-      parameters:
-      - name: tmdb_id
-        in: path
-        required: true
-        schema:
-          type: integer
-          title: Tmdb Id
-      responses:
-        '200':
-          description: Successful Response
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/PersonDetail'
-        '422':
-          description: Validation Error
-          content:
-            application/json:
-              schema:
-                $ref: '#/components/schemas/HTTPValidationError'
   /api/titles/availability:
     post:
       tags:
@@ -1414,10 +1384,9 @@ paths:
       - titles
       summary: Get Title
       description: "Return everything the detail page shows for one title.\n\nMetadata\
-        \ comes from TMDB; availability comes from Sonarr or Radarr and is\ncached,\
-        \ so opening the same title twice in quick succession doesn't read\nthem twice.\n\
-        \nRaises:\n    HTTPException: 404 if TMDB has no such title, 502 if TMDB can't\
-        \ be\n        reached."
+        \ comes from the stored title; availability comes from Sonarr or\nRadarr and\
+        \ is cached, so opening the same title twice in quick succession doesn't read\n\
+        them twice.\n\nRaises:\n    HTTPException: 404 if Grotto has no such title."
       operationId: get_title_api_titles__tmdb_id__get
       security:
       - OAuth2PasswordBearer: []
@@ -1456,8 +1425,8 @@ paths:
       - titles
       summary: Get Title Season
       description: "Return one season's episodes, with each episode's state on this\
-        \ server.\n\nRaises:\n    HTTPException: 404 if TMDB has no such title or\
-        \ season, or the title\n        is a movie; 502 if TMDB can't be reached."
+        \ server.\n\nRaises:\n    HTTPException: 404 if Grotto has no such title or\
+        \ season, or the title\n        is a movie."
       operationId: get_title_season_api_titles__tmdb_id__seasons__season_number__get
       security:
       - OAuth2PasswordBearer: []
@@ -1639,7 +1608,7 @@ components:
       description: 'Availability for a batch of titles, read fresh.
 
 
-        Titles TMDB no longer recognises are simply absent rather than reported as
+        Titles Grotto has no row for are simply absent rather than reported as
 
         errors: the caller is redrawing badges, and one id it can''t place is not
         a
@@ -1747,7 +1716,7 @@ components:
             type: string
           type: array
           title: Genres
-          description: TMDB's genre names for this kind, for the genre filter.
+          description: Genre names for the genre filter. Empty for now.
       type: object
       required:
       - items
@@ -1758,15 +1727,7 @@ components:
       description: 'One page of the Browse all grid.
 
 
-        There is no total. The candidate set is the server''s library plus however
-
-        much of TMDB''s catalogue the filters reach, and TMDB''s half is effectively
-
-        unbounded - any number here would be a number about Grotto''s paging rather
-
-        than about how many titles match. `has_more` is the question that can be
-
-        answered honestly, and it''s the only one Load more asks.'
+        There is no total: `has_more` is the only question Load more asks.'
     BrowseSort:
       type: string
       enum:
@@ -1780,9 +1741,7 @@ components:
 
         ADDED is when *this server* got the title, which is the one people
 
-        actually want and the one TMDB can''t answer. Titles the server doesn''t
-
-        have fall to the end of that order.'
+        actually want and the default.'
     CastMember:
       properties:
         name:
@@ -2068,7 +2027,7 @@ components:
           - type: integer
           - type: 'null'
           title: Season Count
-          description: Seasons TMDB lists. None for films.
+          description: How many seasons, when known.
       type: object
       required:
       - tmdb_id
@@ -2547,63 +2506,6 @@ components:
       - email
       title: PasswordResetTokenRequest
       description: Request a reset token for an email address.
-    PersonDetail:
-      properties:
-        tmdb_id:
-          type: integer
-          title: Tmdb Id
-        name:
-          type: string
-          title: Name
-        role:
-          type: string
-          title: Role
-          description: What they are, e.g. "Actor" or "Director".
-        profile_path:
-          anyOf:
-          - type: string
-          - type: 'null'
-          title: Profile Path
-        known_for:
-          items:
-            type: string
-          type: array
-          title: Known For
-          description: A couple of titles TMDB knows them for.
-        groups:
-          items:
-            $ref: '#/components/schemas/TitleRow'
-          type: array
-          title: Groups
-          description: Their titles, grouped by where each stands on the server.
-        title_count:
-          type: integer
-          title: Title Count
-          description: How many of their titles are listed.
-        on_server:
-          type: integer
-          title: On Server
-          description: How many of those the server has.
-      type: object
-      required:
-      - tmdb_id
-      - name
-      - role
-      - groups
-      - title_count
-      - on_server
-      title: PersonDetail
-      description: 'Everything the person view shows: who they are and what they were
-        in.
-
-
-        Their titles arrive in the same three groups the search results use, so
-
-        the person view is the results page with a different heading rather than a
-
-        second layout - and "what of theirs can I actually watch" is answered the
-
-        same way everywhere else in the app answers it.'
     PlayRequest:
       properties:
         tmdb_id:
@@ -3129,25 +3031,19 @@ components:
         anime:
           type: integer
           title: Anime
-        people:
-          type: integer
-          title: People
       type: object
       required:
       - all
       - movie
       - show
       - anime
-      - people
       title: SearchCounts
       description: 'What each type chip says next to its label.
 
 
         Counted after the "On my server only" switch and before the type chip, so
 
-        each number is what pressing that chip would show. `all` includes the
-
-        people, because the All chip shows them too.'
+        each number is what pressing that chip would show.'
     SearchGenre:
       properties:
         kind:
@@ -3166,47 +3062,6 @@ components:
         `kind` is which category page to open it on, so the link lands on
 
         `/movies?view=browse&genre=Horror` rather than a genre with no home.'
-    SearchPerson:
-      properties:
-        tmdb_id:
-          type: integer
-          title: Tmdb Id
-        name:
-          type: string
-          title: Name
-        role:
-          type: string
-          title: Role
-          description: What they are, e.g. "Actor" or "Director".
-        profile_path:
-          anyOf:
-          - type: string
-          - type: 'null'
-          title: Profile Path
-        known_for:
-          items:
-            type: string
-          type: array
-          title: Known For
-          description: A couple of titles TMDB knows them for.
-      type: object
-      required:
-      - tmdb_id
-      - name
-      - role
-      title: SearchPerson
-      description: 'One person in the results, or at the head of the person view.
-
-
-        ``known_for`` stands in for the title count the design shows under a
-
-        person''s name. A count would mean reading every result''s full credits -
-
-        six extra TMDB calls per keystroke-worth of search - and the two titles
-
-        TMDB already sends with a search hit say more about who this is anyway.
-
-        The person *view* does know the real count, because it has the credits.'
     SearchResults:
       properties:
         query:
@@ -3217,11 +3072,6 @@ components:
           - $ref: '#/components/schemas/SearchTopResult'
           - type: 'null'
           description: The one title the query most likely meant.
-        people:
-          items:
-            $ref: '#/components/schemas/SearchPerson'
-          type: array
-          title: People
         genres:
           items:
             $ref: '#/components/schemas/SearchGenre'
@@ -3235,29 +3085,17 @@ components:
           description: On your server, on the way, and not on your server yet.
         counts:
           $ref: '#/components/schemas/SearchCounts'
-        via_person:
-          anyOf:
-          - $ref: '#/components/schemas/SearchPerson'
-          - type: 'null'
       type: object
       required:
       - query
-      - people
       - genres
       - groups
       - counts
       title: SearchResults
-      description: 'One search: the best answer, the people, the genres, and everything
-        else
+      description: 'One search: the best answer, the genres, and everything else grouped
+        by
 
-        grouped by where it stands on the server.
-
-
-        `via_person` is set when the query matched nobody''s title but exactly one
-
-        person''s name - "weir" finds no film called that, so the results are what
-
-        Peter Weir directed, and the client says so.'
+        where it stands on the server.'
     SearchSuggestions:
       properties:
         recent:
@@ -3265,11 +3103,6 @@ components:
             $ref: '#/components/schemas/RecentSearchEntry'
           type: array
           title: Recent
-        popular:
-          items:
-            $ref: '#/components/schemas/TitleCard'
-          type: array
-          title: Popular
         genres:
           items:
             $ref: '#/components/schemas/SearchGenre'
@@ -3279,20 +3112,12 @@ components:
       type: object
       required:
       - recent
-      - popular
       - genres
       title: SearchSuggestions
-      description: 'The search start screen: what you searched for, what everyone
-        is
+      description: 'The search start screen: what you searched for, and somewhere
+        to go if that
 
-        searching for, and somewhere to go if neither helps.
-
-
-        `popular` is TMDB''s trending list joined with this server''s availability,
-
-        which is why it is cards rather than strings - the point of the list is
-
-        that you can see what you already have.'
+        doesn''t help.'
     SearchTopResult:
       properties:
         tmdb_id:

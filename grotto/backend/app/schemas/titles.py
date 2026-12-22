@@ -8,9 +8,6 @@ same shape, so a single React component renders Home's rows, the browse
 grids, search results, and My list. Nothing should return a card-like object
 that isn't this.
 
-Image fields are TMDB *paths*, not URLs. The client builds URLs against the
-TMDB CDN at whatever size the slot needs, which is both smaller over the wire
-and the only way to avoid serving one poster size to every screen.
 """
 
 from datetime import date, datetime
@@ -224,7 +221,7 @@ class AvailabilityPage(BaseModel):
     """
     Availability for a batch of titles, read fresh.
 
-    Titles TMDB no longer recognises are simply absent rather than reported as
+    Titles Grotto has no row for are simply absent rather than reported as
     errors: the caller is redrawing badges, and one id it can't place is not a
     reason to leave the rest stale.
     """

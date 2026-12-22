@@ -1412,7 +1412,7 @@ class StreamService:
         The `titles` row a play is against.
 
         Raises:
-            TitleNotFoundError: TMDB has no such title.
+            TitleNotFoundError: Grotto has no such title.
         """
         return await self.titles.resolve_title(db, tmdb_id, kind)
 

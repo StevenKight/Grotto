@@ -59,9 +59,9 @@ pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 ROLE_ADMIN = "admin"
 ROLE_USER = "user"
 
-# The kinds of title Grotto knows about. Anime is a show (or movie) that met
-# the anime rule in services/tmdb.py; it is a separate kind because it gets
-# its own browse surface and its own Sonarr root folder.
+# The kinds of title Grotto knows about. Anime is a show (or movie) that
+# looked like anime when its row was written; it is a separate kind because it
+# gets its own browse surface and its own Sonarr root folder.
 KIND_MOVIE = "movie"
 KIND_SHOW = "show"
 KIND_ANIME = "anime"
@@ -314,10 +314,9 @@ class Title(Base):
     """
     Grotto's cached copy of a TMDB title.
 
-    Every screen keys off ``tmdb_id``. TMDB is the only metadata source, so
-    this table holds whatever the UI needs on a card without a round trip:
+    Every screen keys off ``tmdb_id``. This table holds whatever the UI needs on a card without a round trip:
     art, genres, rating, certification. The full detail payload (cast, videos,
-    recommendations) is not stored; it comes from the TMDB service's own cache.
+    recommendations) is not stored. Nothing writes new rows at the moment.
 
     ``tmdb_id`` is only unique within a namespace - TMDB numbers movies and TV
     separately - so the natural key is (tmdb_id, tmdb_namespace). ``kind`` is

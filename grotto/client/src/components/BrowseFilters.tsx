@@ -5,11 +5,7 @@ import { cn } from '@/lib/utils'
  * Browse all's sticky filter bar: availability chips, then genre, sort, and
  * (for anime) audio.
  *
- * The chips carry no counts. The candidate set is this server's library plus
- * as much of TMDB as the filters reach, and TMDB's half has no end, so any
- * number next to "Not on server" would describe Grotto's paging rather than
- * how many titles there are. A filter that can't be counted honestly is
- * better off not claiming to be.
+ * The chips carry no counts: the API doesn't report any.
  */
 
 const CHIPS: { value: BrowseAvailability; label: string; dot?: string }[] = [
@@ -45,7 +41,7 @@ export default function BrowseFilters({
   onChange,
 }: {
   state: BrowseFilterState
-  /** TMDB's genre names for this category, from the API. */
+  /** Genre names for this category, from the API. */
   genres: string[]
   /** Only anime has a dub/sub distinction worth filtering on. */
   showAudio: boolean

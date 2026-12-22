@@ -25,18 +25,17 @@ from sqlalchemy import select
 
 from app.db.models import ListItem, Rating, Title, TitleAvailability, utcnow
 from tests.conftest import (
+    movie_row,
     radarr_movie,
+    show_row,
     sonarr_series,
-    tmdb_movie,
-    tmdb_show,
 )
 
 
 @pytest.fixture
-def library(fake_sonarr, fake_radarr, fake_tmdb):
+async def library(fake_sonarr, fake_radarr, store):
     """
-    A server with four films in different states, and the TMDB payloads for
-    them, so one list can cover every availability chip.
+    A server with films in different states, and a stored title for each, so one list can cover every availability chip.
     """
     fake_radarr(
         library=[
@@ -57,13 +56,10 @@ def library(fake_sonarr, fake_radarr, fake_tmdb):
     fake_sonarr(library=[sonarr_series(12, 81189, "Breaking Bad", tmdb_id=1396)])
 
     for tmdb_id, name in ((101, "Ready Film"), (102, "Downloading Film"), (103, "Searching Film")):
-        fake_tmdb.get(path=f"/movie/{tmdb_id}").respond(
-            json=tmdb_movie(id=tmdb_id, title=name)
-        )
+        await store(movie_row(tmdb_id=tmdb_id, title=name))
     # 999 is on nobody's server: the "not on server" chip and the banner.
-    fake_tmdb.get(path="/movie/999").respond(json=tmdb_movie(id=999, title="Absent Film"))
-    fake_tmdb.get(path="/tv/1396").respond(json=tmdb_show())
-    return fake_tmdb
+    await store(movie_row(tmdb_id=999, title="Absent Film"))
+    await store(show_row())
 
 
 async def save(client, headers, tmdb_id, kind="movie", **params):
@@ -171,25 +167,9 @@ class TestSaving:
         # Restored to the bottom, where it was, rather than the top.
         assert [item["tmdb_id"] for item in page["items"]] == [102, 101]
 
-    async def test_a_title_nobody_has_opened_can_still_be_saved(
-        self, client, user_headers, library, db
+    async def test_a_title_grotto_does_not_have_is_not_found(
+        self, client, user_headers
     ):
-        """
-        The + button is on a card, so the title may never have been fetched.
-        Saving it is what writes it down.
-        """
-        assert await db.scalar(select(Title).where(Title.tmdb_id == 999)) is None
-
-        assert (await save(client, user_headers, 999)).status_code == 200
-        assert await db.scalar(select(Title).where(Title.tmdb_id == 999)) is not None
-
-    async def test_a_title_tmdb_does_not_have_is_not_found(
-        self, client, user_headers, fake_tmdb, fake_sonarr, fake_radarr
-    ):
-        fake_sonarr()
-        fake_radarr()
-        fake_tmdb.get(path="/movie/404404").respond(status_code=404, json={})
-
         assert (await save(client, user_headers, 404404)).status_code == 404
 
 
@@ -538,10 +518,8 @@ class TestCardFields:
         assert response.json()["my_rating"] is None
 
     async def test_the_browse_grid_carries_them_too(
-        self, client, user_headers, library, fake_tmdb
+        self, client, user_headers, library
     ):
-        fake_tmdb.get(path="/genre/movie/list").respond(json={"genres": []})
-        fake_tmdb.get(path="/discover/movie").respond(json={"results": []})
         await save(client, user_headers, 101)
 
         response = await client.get(
@@ -553,67 +531,3 @@ class TestCardFields:
         assert card["in_my_list"] is True
 
 
-class TestBecauseYouLoved:
-    async def test_the_row_is_named_after_your_highest_rating(
-        self, client, user_headers, library, fake_tmdb
-    ):
-        """
-        Strongest rating first, most recent breaking the tie: Love beats a
-        Like rated afterwards.
-        """
-        fake_tmdb.get(path="/trending/all/week").respond(json={"results": []})
-        fake_tmdb.get(path="/genre/movie/list").respond(json={"genres": []})
-        fake_tmdb.get(path="/genre/tv/list").respond(json={"genres": []})
-        fake_tmdb.get(path="/movie/603").respond(json=tmdb_movie())
-
-        await client.put(
-            "/api/me/ratings/101",
-            params={"kind": "movie"},
-            json={"value": 2},
-            headers=user_headers,
-        )
-        await client.put(
-            "/api/me/ratings/102",
-            params={"kind": "movie"},
-            json={"value": 1},
-            headers=user_headers,
-        )
-
-        home = await client.get("/api/home", headers=user_headers)
-        assert home.status_code == 200, home.text
-
-        row = next(r for r in home.json()["rows"] if r["id"] == "loved")
-        assert row["title"] == "Because you loved Ready Film"
-
-    async def test_a_title_you_hated_never_seeds_the_row(
-        self, client, user_headers, library, fake_tmdb
-    ):
-        """A row of more things like the thing you hated is not a feature."""
-        fake_tmdb.get(path="/trending/all/week").respond(json={"results": []})
-        fake_tmdb.get(path="/genre/movie/list").respond(json={"genres": []})
-        fake_tmdb.get(path="/genre/tv/list").respond(json={"genres": []})
-        fake_tmdb.get(path="/movie/603").respond(json=tmdb_movie())
-
-        await client.put(
-            "/api/me/ratings/101",
-            params={"kind": "movie"},
-            json={"value": -2},
-            headers=user_headers,
-        )
-
-        home = await client.get("/api/home", headers=user_headers)
-        row = next(r for r in home.json()["rows"] if r["id"] == "loved")
-        assert row["items"] == []
-        assert row["title"] == "Because you loved"
-
-    async def test_the_row_is_empty_before_you_rate_anything(
-        self, client, user_headers, library, fake_tmdb
-    ):
-        fake_tmdb.get(path="/trending/all/week").respond(json={"results": []})
-        fake_tmdb.get(path="/genre/movie/list").respond(json={"genres": []})
-        fake_tmdb.get(path="/genre/tv/list").respond(json={"genres": []})
-        fake_tmdb.get(path="/movie/603").respond(json=tmdb_movie())
-
-        home = await client.get("/api/home", headers=user_headers)
-        row = next(r for r in home.json()["rows"] if r["id"] == "loved")
-        assert row["items"] == []

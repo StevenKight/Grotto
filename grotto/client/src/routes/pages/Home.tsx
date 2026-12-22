@@ -9,9 +9,8 @@ import { usePlayer } from '@/context/PlayerContext'
  * Home: the hero carousel over the rows.
  *
  * Empty rows are dropped rather than rendered as headings with nothing under
- * them. "Because you loved" comes back empty for someone who hasn't rated
- * anything and Continue watching for someone who hasn't watched, so this is
- * what keeps the page looking finished either way.
+ * them. Continue watching comes back empty for someone who hasn't watched
+ * anything, so this is what keeps the page looking finished either way.
  *
  * The page re-reads after the player closes. Watching something changes what
  * Home *is* - a title joins or leaves Continue watching, its bar moves - and

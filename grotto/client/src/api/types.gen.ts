@@ -131,7 +131,7 @@ export type AvailabilityEntry = {
  *
  * Availability for a batch of titles, read fresh.
  *
- * Titles TMDB no longer recognises are simply absent rather than reported as
+ * Titles Grotto has no row for are simply absent rather than reported as
  * errors: the caller is redrawing badges, and one id it can't place is not a
  * reason to leave the rest stale.
  */
@@ -219,11 +219,7 @@ export type BrowseAvailability = 'all' | 'on' | 'coming' | 'not';
  *
  * One page of the Browse all grid.
  *
- * There is no total. The candidate set is the server's library plus however
- * much of TMDB's catalogue the filters reach, and TMDB's half is effectively
- * unbounded - any number here would be a number about Grotto's paging rather
- * than about how many titles match. `has_more` is the question that can be
- * answered honestly, and it's the only one Load more asks.
+ * There is no total: `has_more` is the only question Load more asks.
  */
 export type BrowsePage = {
     /**
@@ -243,7 +239,7 @@ export type BrowsePage = {
     /**
      * Genres
      *
-     * TMDB's genre names for this kind, for the genre filter.
+     * Genre names for the genre filter. Empty for now.
      */
     genres: Array<string>;
 };
@@ -254,8 +250,7 @@ export type BrowsePage = {
  * Browse all's sort order.
  *
  * ADDED is when *this server* got the title, which is the one people
- * actually want and the one TMDB can't answer. Titles the server doesn't
- * have fall to the end of that order.
+ * actually want and the default.
  */
 export type BrowseSort = 'added' | 'rating' | 'year' | 'az';
 
@@ -506,7 +501,7 @@ export type HeroSlide = {
     /**
      * Season Count
      *
-     * Seasons TMDB lists. None for films.
+     * How many seasons, when known.
      */
     season_count?: number | null;
 };
@@ -892,61 +887,6 @@ export type PasswordResetTokenRequest = {
      * Email
      */
     email: string;
-};
-
-/**
- * PersonDetail
- *
- * Everything the person view shows: who they are and what they were in.
- *
- * Their titles arrive in the same three groups the search results use, so
- * the person view is the results page with a different heading rather than a
- * second layout - and "what of theirs can I actually watch" is answered the
- * same way everywhere else in the app answers it.
- */
-export type PersonDetail = {
-    /**
-     * Tmdb Id
-     */
-    tmdb_id: number;
-    /**
-     * Name
-     */
-    name: string;
-    /**
-     * Role
-     *
-     * What they are, e.g. "Actor" or "Director".
-     */
-    role: string;
-    /**
-     * Profile Path
-     */
-    profile_path?: string | null;
-    /**
-     * Known For
-     *
-     * A couple of titles TMDB knows them for.
-     */
-    known_for?: Array<string>;
-    /**
-     * Groups
-     *
-     * Their titles, grouped by where each stands on the server.
-     */
-    groups: Array<TitleRow>;
-    /**
-     * Title Count
-     *
-     * How many of their titles are listed.
-     */
-    title_count: number;
-    /**
-     * On Server
-     *
-     * How many of those the server has.
-     */
-    on_server: number;
 };
 
 /**
@@ -1416,8 +1356,7 @@ export type SaveSearchRequest = {
  * What each type chip says next to its label.
  *
  * Counted after the "On my server only" switch and before the type chip, so
- * each number is what pressing that chip would show. `all` includes the
- * people, because the All chip shows them too.
+ * each number is what pressing that chip would show.
  */
 export type SearchCounts = {
     /**
@@ -1436,10 +1375,6 @@ export type SearchCounts = {
      * Anime
      */
     anime: number;
-    /**
-     * People
-     */
-    people: number;
 };
 
 /**
@@ -1459,52 +1394,10 @@ export type SearchGenre = {
 };
 
 /**
- * SearchPerson
- *
- * One person in the results, or at the head of the person view.
- *
- * ``known_for`` stands in for the title count the design shows under a
- * person's name. A count would mean reading every result's full credits -
- * six extra TMDB calls per keystroke-worth of search - and the two titles
- * TMDB already sends with a search hit say more about who this is anyway.
- * The person *view* does know the real count, because it has the credits.
- */
-export type SearchPerson = {
-    /**
-     * Tmdb Id
-     */
-    tmdb_id: number;
-    /**
-     * Name
-     */
-    name: string;
-    /**
-     * Role
-     *
-     * What they are, e.g. "Actor" or "Director".
-     */
-    role: string;
-    /**
-     * Profile Path
-     */
-    profile_path?: string | null;
-    /**
-     * Known For
-     *
-     * A couple of titles TMDB knows them for.
-     */
-    known_for?: Array<string>;
-};
-
-/**
  * SearchResults
  *
- * One search: the best answer, the people, the genres, and everything else
- * grouped by where it stands on the server.
- *
- * `via_person` is set when the query matched nobody's title but exactly one
- * person's name - "weir" finds no film called that, so the results are what
- * Peter Weir directed, and the client says so.
+ * One search: the best answer, the genres, and everything else grouped by
+ * where it stands on the server.
  */
 export type SearchResults = {
     /**
@@ -1516,10 +1409,6 @@ export type SearchResults = {
      */
     top_result?: SearchTopResult | null;
     /**
-     * People
-     */
-    people: Array<SearchPerson>;
-    /**
      * Genres
      */
     genres: Array<SearchGenre>;
@@ -1530,28 +1419,19 @@ export type SearchResults = {
      */
     groups: Array<TitleRow>;
     counts: SearchCounts;
-    via_person?: SearchPerson | null;
 };
 
 /**
  * SearchSuggestions
  *
- * The search start screen: what you searched for, what everyone is
- * searching for, and somewhere to go if neither helps.
- *
- * `popular` is TMDB's trending list joined with this server's availability,
- * which is why it is cards rather than strings - the point of the list is
- * that you can see what you already have.
+ * The search start screen: what you searched for, and somewhere to go if that
+ * doesn't help.
  */
 export type SearchSuggestions = {
     /**
      * Recent
      */
     recent: Array<RecentSearchEntry>;
-    /**
-     * Popular
-     */
-    popular: Array<TitleCard>;
     /**
      * Genres
      *
@@ -2331,7 +2211,7 @@ export type BrowseTitlesApiBrowseKindGetData = {
         /**
          * Genre
          *
-         * A TMDB genre name, e.g. "Drama". Omit for all.
+         * A genre name, e.g. "Drama". Omit for all.
          */
         genre?: string | null;
         sort?: BrowseSort;
@@ -3148,7 +3028,7 @@ export type SearchApiSearchGetData = {
         /**
          * On Server
          *
-         * The "On my server only" switch. People are unaffected.
+         * The "On my server only" switch.
          */
         on_server?: boolean;
     };
@@ -3188,36 +3068,6 @@ export type SearchSuggestionsApiSearchSuggestionsGetResponses = {
 };
 
 export type SearchSuggestionsApiSearchSuggestionsGetResponse = SearchSuggestionsApiSearchSuggestionsGetResponses[keyof SearchSuggestionsApiSearchSuggestionsGetResponses];
-
-export type GetPersonApiPeopleTmdbIdGetData = {
-    body?: never;
-    path: {
-        /**
-         * Tmdb Id
-         */
-        tmdb_id: number;
-    };
-    query?: never;
-    url: '/api/people/{tmdb_id}';
-};
-
-export type GetPersonApiPeopleTmdbIdGetErrors = {
-    /**
-     * Validation Error
-     */
-    422: HttpValidationError;
-};
-
-export type GetPersonApiPeopleTmdbIdGetError = GetPersonApiPeopleTmdbIdGetErrors[keyof GetPersonApiPeopleTmdbIdGetErrors];
-
-export type GetPersonApiPeopleTmdbIdGetResponses = {
-    /**
-     * Successful Response
-     */
-    200: PersonDetail;
-};
-
-export type GetPersonApiPeopleTmdbIdGetResponse = GetPersonApiPeopleTmdbIdGetResponses[keyof GetPersonApiPeopleTmdbIdGetResponses];
 
 export type GetAvailabilityApiTitlesAvailabilityPostData = {
     body: AvailabilityBody;

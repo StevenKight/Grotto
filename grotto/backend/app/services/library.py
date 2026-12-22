@@ -67,7 +67,7 @@ class LibraryEntry:
             to TMDB metadata at all, so the browse surfaces skip it.
         tvdb_id: TheTVDB id, for series.
         title: Sonarr/Radarr's title. Used to recognise the title and never
-            shown - everything on screen is TMDB's.
+            shown - everything on screen is the stored title's.
         year: Likewise.
         added_at: When Sonarr/Radarr took the title on. This is what
             "New on Grotto" and the Recently added sort order by.
@@ -146,14 +146,6 @@ class LibrarySnapshot:
         return [
             e for e in self.entries if e.namespace == namespace and e.tmdb_id is not None
         ]
-
-    def tmdb_ids(self, namespace: str) -> set[int]:
-        """The TMDB ids the server holds in one namespace."""
-        return {
-            e.tmdb_id
-            for e in self.entries
-            if e.namespace == namespace and e.tmdb_id is not None
-        }
 
     def snapshot_for(
         self,

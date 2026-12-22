@@ -1,7 +1,7 @@
 """
 titles.py
 
-Routes for reading a title: TMDB metadata joined with where it stands on
+Routes for reading a title: its stored metadata joined with where it stands on
 this server.
 
 Endpoints:
@@ -33,7 +33,6 @@ from app.schemas.titles import (
     TitleKind,
 )
 from app.services.titles import TitleNotFoundError, TitleService
-from app.services.tmdb import TmdbError
 
 router = APIRouter(prefix="/titles", tags=["titles"])
 
@@ -92,20 +91,17 @@ async def get_title(
     """
     Return everything the detail page shows for one title.
 
-    Metadata comes from TMDB; availability comes from Sonarr or Radarr and is
-    cached, so opening the same title twice in quick succession doesn't read
+    Metadata comes from the stored title; availability comes from Sonarr or
+    Radarr and is cached, so opening the same title twice in quick succession doesn't read
     them twice.
 
     Raises:
-        HTTPException: 404 if TMDB has no such title, 502 if TMDB can't be
-            reached.
+        HTTPException: 404 if Grotto has no such title.
     """
     try:
         return await service.get_detail(db, tmdb_id, kind, current_user.id)
     except TitleNotFoundError as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
-    except TmdbError as e:
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(e))
 
 
 @router.get("/{tmdb_id}/seasons/{season_number}", response_model=SeasonDetail)
@@ -121,8 +117,8 @@ async def get_title_season(
     Return one season's episodes, with each episode's state on this server.
 
     Raises:
-        HTTPException: 404 if TMDB has no such title or season, or the title
-            is a movie; 502 if TMDB can't be reached.
+        HTTPException: 404 if Grotto has no such title or season, or the title
+            is a movie.
     """
     try:
         return await service.get_season(
@@ -130,5 +126,3 @@ async def get_title_season(
         )
     except TitleNotFoundError as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
-    except TmdbError as e:
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(e))

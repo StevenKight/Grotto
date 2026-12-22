@@ -3,7 +3,7 @@ import { Check } from 'lucide-react'
 import { getTitleSeasonApiTitlesTmdbIdSeasonsSeasonNumberGet as getSeason } from '@/api'
 import type { EpisodeDetail, PlayStart, SeasonDetail } from '@/api'
 import { CAPTION_SIZE_OPTIONS, SPEED_OPTIONS } from '@/lib/playback'
-import { formatAirDate, tmdbImage } from '@/lib/tmdb'
+import { artUrl, formatAirDate } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 /**
@@ -365,7 +365,7 @@ function EpisodeRow({
   onPick: () => void
 }) {
   const playable = PLAYABLE.has(episode.status)
-  const still = tmdbImage(episode.still_path, 'w185')
+  const still = artUrl(episode.still_path)
 
   return (
     <button

@@ -41,8 +41,7 @@ class BrowseSort(StrEnum):
     Browse all's sort order.
 
     ADDED is when *this server* got the title, which is the one people
-    actually want and the one TMDB can't answer. Titles the server doesn't
-    have fall to the end of that order.
+    actually want and the default.
     """
 
     ADDED = "added"
@@ -89,7 +88,7 @@ class HeroSlide(TitleCard):
     certification: str | None = None
     runtime: int | None = None
     season_count: int | None = Field(
-        default=None, description="Seasons TMDB lists. None for films."
+        default=None, description="How many seasons, when known."
     )
 
 
@@ -133,16 +132,12 @@ class BrowsePage(BaseModel):
     """
     One page of the Browse all grid.
 
-    There is no total. The candidate set is the server's library plus however
-    much of TMDB's catalogue the filters reach, and TMDB's half is effectively
-    unbounded - any number here would be a number about Grotto's paging rather
-    than about how many titles match. `has_more` is the question that can be
-    answered honestly, and it's the only one Load more asks.
+    There is no total: `has_more` is the only question Load more asks.
     """
 
     items: list[TitleCard]
     page: int = Field(description="1-based page number.")
     has_more: bool
     genres: list[str] = Field(
-        description="TMDB's genre names for this kind, for the genre filter."
+        description="Genre names for the genre filter. Empty for now."
     )

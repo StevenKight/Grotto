@@ -206,7 +206,7 @@ services:
   # ----------------------------------------------------------------------------
   #  GROTTO DB — Postgres for the Grotto API
   #
-  #  Holds users, cached TMDB titles, availability, requests, lists, and
+  #  Holds users, stored titles, availability, requests, lists, and
   #  watch progress. Internal only: nothing outside the compose network
   #  needs to reach it.
   # ----------------------------------------------------------------------------
@@ -233,7 +233,7 @@ services:
   # ----------------------------------------------------------------------------
   #  GROTTO API — FastAPI backend
   #
-  #  Talks to Sonarr and Radarr for availability, TMDB for metadata, and
+  #  Talks to Sonarr and Radarr for availability and
   #  reads the media files directly for streaming.
   #
   #  MEDIA_ROOT is mounted read-only at /media, the same path Sonarr and
@@ -265,7 +265,6 @@ services:
       - SECRET_KEY=${GROTTO_SECRET_KEY}
       - STREAM_SIGNING_KEY=${GROTTO_STREAM_SIGNING_KEY}
       - WEBHOOK_SECRET=${GROTTO_WEBHOOK_SECRET}
-      - TMDB_API_KEY=${TMDB_API_KEY}
       - SONARR_HOST=sonarr
       - SONARR_PORT=8989
       - SONARR_API_KEY=${SONARR_API_KEY}

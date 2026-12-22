@@ -4,13 +4,11 @@ import { ChevronRight, Search as SearchIcon, X } from 'lucide-react'
 import {
   clearSearchesApiMeSearchesDelete as clearSearches,
   forgetSearchApiMeSearchesSearchIdDelete as forgetSearch,
-  getPersonApiPeopleTmdbIdGet as getPerson,
   saveSearchApiMeSearchesPost as saveSearch,
   searchApiSearchGet as runSearch,
   searchSuggestionsApiSearchSuggestionsGet as getSuggestions,
 } from '@/api'
 import type {
-  PersonDetail,
   RecentSearchEntry,
   SearchGenre,
   SearchResults,
@@ -19,8 +17,6 @@ import type {
   TitleRow,
 } from '@/api'
 import PosterCard from '@/components/PosterCard'
-import PeopleRow from '@/components/search/PeopleRow'
-import PersonAvatar from '@/components/search/PersonAvatar'
 import SearchStart from '@/components/search/SearchStart'
 import TopResult from '@/components/search/TopResult'
 import { browseAllPath } from '@/lib/categoryPath'
@@ -28,21 +24,21 @@ import { KIND_PAGE_LABEL } from '@/lib/kindLabel'
 import { cn } from '@/lib/utils'
 
 /**
- * Search: one box over everything TMDB knows, grouped by what the server has.
+ * Search: one box, grouped by what the server has.
  *
- * The state lives in the URL - `/search?q=matrix&type=show&on=1`, and
- * `/search?person=1234` for one person's work - so a search can be linked to,
- * Back steps out of a person rather than off the page, and a reload lands
- * where you were. The only thing held in component state is the text in the
- * box, because that has to keep up with typing; it is written to the URL on a
- * short debounce, which is also what paces the requests.
+ * The state lives in the URL - `/search?q=matrix&type=show&on=1` - so a search
+ * can be linked to and a reload lands where you were. The only thing held in
+ * component state is the text in the box, because that has to keep up with
+ * typing; it is written to the URL on a short debounce, which is also what
+ * paces the requests.
  *
  * A search is *saved* only when it is finished - Enter, or opening a result -
  * rather than on every keystroke, so the recent list is a list of searches
  * rather than of prefixes.
  */
+// shortcut: no people search or person view (TMDB only), add them back if TMDB is used for more than card details
 
-const TYPES = ['all', 'movie', 'show', 'anime', 'people'] as const
+const TYPES = ['all', 'movie', 'show', 'anime'] as const
 type SearchType = (typeof TYPES)[number]
 
 const TYPE_LABELS: Record<SearchType, string> = {
@@ -50,20 +46,15 @@ const TYPE_LABELS: Record<SearchType, string> = {
   movie: 'Movies',
   show: 'Shows',
   anime: 'Anime',
-  people: 'People',
 }
 
 // Long enough that a typed word is one request, short enough that the results
 // feel like they are following along.
 const DEBOUNCE_MS = 150
-// People shown alongside the titles, and under the People chip.
-const PEOPLE_IN_ROW = 6
-const PEOPLE_ALONE = 24
 
 interface Result {
   key: string
   results?: SearchResults
-  person?: PersonDetail
   suggestions?: SearchSuggestions
   error?: string
 }
@@ -73,13 +64,9 @@ export default function Search() {
 
   const urlQuery = params.get('q') ?? ''
   const q = urlQuery.trim()
-  const personId = Number(params.get('person')) || null
   const type = pick(params.get('type'), TYPES, 'all')
   const onServer = params.get('on') === '1'
-  // The API narrows by kind; "all" and "people" are both "don't narrow", and
-  // the People chip is the client hiding the titles it already has.
-  const kind: TitleKind | undefined =
-    type === 'all' || type === 'people' ? undefined : type
+  const kind: TitleKind | undefined = type === 'all' ? undefined : type
 
   const fieldRef = useRef<HTMLInputElement>(null)
   const [text, setText] = useState(urlQuery)
@@ -88,11 +75,7 @@ export default function Search() {
   const [revision, setRevision] = useState(0)
   const [result, setResult] = useState<Result | null>(null)
 
-  const requestKey = personId
-    ? `person:${personId}`
-    : q
-      ? `q:${q}:${kind ?? 'all'}:${onServer}`
-      : `idle:${revision}`
+  const requestKey = q ? `q:${q}:${kind ?? 'all'}:${onServer}` : `idle:${revision}`
 
   useEffect(() => {
     let active = true
@@ -100,10 +83,6 @@ export default function Search() {
     const failed: Result = { key, error: "Search couldn't be loaded right now." }
 
     async function load(): Promise<Result> {
-      if (personId) {
-        const { data } = await getPerson({ path: { tmdb_id: personId } })
-        return data ? { key, person: data } : failed
-      }
       if (q) {
         const { data } = await runSearch({ query: { q, kind, on_server: onServer } })
         return data ? { key, results: data } : failed
@@ -124,8 +103,8 @@ export default function Search() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [requestKey])
 
-  // The URL wins over the box: clicking a recent search, opening a person, or
-  // pressing Back all put their query in the field.
+  // The URL wins over the box: clicking a recent search or pressing Back
+  // puts its query in the field.
   useEffect(() => {
     setText(urlQuery)
   }, [urlQuery])
@@ -138,8 +117,6 @@ export default function Search() {
           const updated = new URLSearchParams(current)
           if (value.trim()) updated.set('q', value)
           else updated.delete('q')
-          // Typing is a new search, so it leaves the person view.
-          updated.delete('person')
           return updated
         },
         { replace: options?.replace ?? true },
@@ -191,7 +168,6 @@ export default function Search() {
     setParams((current) => {
       const updated = new URLSearchParams(current)
       updated.delete('q')
-      updated.delete('person')
       return updated
     })
     fieldRef.current?.focus()
@@ -213,22 +189,17 @@ export default function Search() {
 
   // Opening the page with nothing in it: the box is where you were headed.
   useEffect(() => {
-    if (!urlQuery && !personId) fieldRef.current?.focus({ preventScroll: true })
+    if (!urlQuery) fieldRef.current?.focus({ preventScroll: true })
     // Only on the way in; refocusing on every query change would fight the
-    // person view and the recent-search chips.
+    // recent-search chips.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
   const answered = result?.key === requestKey
   const results = answered ? result?.results : undefined
-  const person = answered ? result?.person : undefined
   const counts = results?.counts
 
-  /** The search being searched, for the recents - a person's name, or the box. */
-  const onAct = useCallback(
-    () => remember(person ? person.name : text),
-    [person, remember, text],
-  )
+  const onAct = useCallback(() => remember(text), [remember, text])
 
   return (
     <div className="pb-12">
@@ -254,7 +225,7 @@ export default function Search() {
                 if (text) clearField()
                 else fieldRef.current?.blur()
               }}
-              placeholder="Search titles, people, and genres"
+              placeholder="Search titles and genres"
               aria-label="Search"
               autoComplete="off"
               spellCheck={false}
@@ -273,9 +244,8 @@ export default function Search() {
           </label>
         </form>
 
-        {/* The chips belong to a query. The person view has its own counts in
-            its heading, and the API answers it whole rather than filtered. */}
-        {counts && !person && (
+        {/* The chips belong to a query. */}
+        {counts && (
           <div className="mt-3.5 flex max-w-[920px] flex-wrap items-center gap-x-4 gap-y-2.5">
             <div role="group" aria-label="Type" className="flex flex-wrap gap-1.5">
               {TYPES.map((value) => (
@@ -335,15 +305,9 @@ export default function Search() {
         <Notice>Loading…</Notice>
       ) : result?.error ? (
         <Notice>{result.error}</Notice>
-      ) : person ? (
-        <>
-          <PersonHead person={person} />
-          <Groups groups={person.groups} onOpen={onAct} />
-        </>
       ) : results ? (
         <ResultsView
           results={results}
-          type={type}
           onServer={onServer}
           onAct={onAct}
           onShowEverything={() => setFilter({ on: null })}
@@ -363,25 +327,19 @@ export default function Search() {
 /** Everything a query answered with, in the order the design reads it. */
 function ResultsView({
   results,
-  type,
   onServer,
   onAct,
   onShowEverything,
 }: {
   results: SearchResults
-  type: SearchType
   onServer: boolean
   onAct: () => void
   onShowEverything: () => void
 }) {
-  const peopleOnly = type === 'people'
-  const people = peopleOnly || type === 'all' ? results.people : []
-  const top = peopleOnly ? null : results.top_result
-  const groups = peopleOnly ? [] : results.groups
-  const genres = peopleOnly ? [] : results.genres
+  const { top_result: top, groups, genres } = results
 
   const nothing =
-    !top && !people.length && !genres.length && !groups.some((g) => g.items.length)
+    !top && !genres.length && !groups.some((g) => g.items.length)
 
   if (nothing) {
     return (
@@ -392,7 +350,7 @@ function ResultsView({
         <p className="mb-4.5">
           {onServer
             ? 'Nothing on your server matches. Turn off “On my server only” to see what you could request.'
-            : 'Check the spelling, or try a title, a person, or a genre.'}
+            : 'Check the spelling, or try a title or a genre.'}
         </p>
         {onServer && (
           <button
@@ -411,18 +369,6 @@ function ResultsView({
     <>
       {genres.length > 0 && <GenreLinks genres={genres} />}
       {top && <TopResult item={top} onAct={onAct} />}
-      {people.length > 0 && (
-        <PeopleRow
-          people={people}
-          limit={peopleOnly ? PEOPLE_ALONE : PEOPLE_IN_ROW}
-          onOpen={onAct}
-        />
-      )}
-      {results.via_person && (
-        <h2 className="gutter-x pb-1 pt-2.5 font-display text-[clamp(17px,1.6vw,21px)] font-semibold leading-tight">
-          Titles with {results.via_person.name}
-        </h2>
-      )}
       <Groups groups={groups} onOpen={onAct} />
     </>
   )
@@ -485,38 +431,6 @@ function GenreLinks({ genres }: { genres: SearchGenre[] }) {
           <ChevronRight className="size-4" aria-hidden="true" />
         </Link>
       ))}
-    </div>
-  )
-}
-
-/** Who you are looking at, and how much of their work is here. */
-function PersonHead({ person }: { person: PersonDetail }) {
-  return (
-    <div className="flex items-center gap-4 px-[var(--gutter)] pb-6 pt-2.5">
-      <PersonAvatar
-        name={person.name}
-        profilePath={person.profile_path}
-        className="size-18 text-2xl"
-      />
-      <div className="min-w-0">
-        <h1 className="font-display text-[26px] font-bold leading-tight">
-          {person.name}
-        </h1>
-        <p className="mt-0.5 text-muted">
-          {[
-            person.role,
-            `${person.title_count} ${person.title_count === 1 ? 'title' : 'titles'}`,
-            `${person.on_server} on your server`,
-          ].join(' · ')}
-        </p>
-      </div>
-      <Link
-        to="/search"
-        className="ml-auto inline-flex h-9.5 shrink-0 items-center gap-1.5 rounded-card bg-white/12 px-3.5 text-sm font-semibold text-fg transition-colors hover:bg-white/20"
-      >
-        <X className="size-4" aria-hidden="true" />
-        Clear
-      </Link>
     </div>
   )
 }

@@ -3,7 +3,7 @@ requests.py
 
 Turns "I want this" into an add on Sonarr or Radarr.
 
-Requests are the differentiator: anything TMDB knows about can be asked for in
+Requests are the differentiator: any stored title can be asked for in
 one click, whether or not the server has ever heard of it. That makes this the
 one place in Grotto that *writes* to Sonarr and Radarr on a normal user's
 behalf, so it is also where the quota lives.
@@ -179,7 +179,7 @@ class RequestService:
         Ask the server for a title, a season, or a set of episodes.
 
         Raises:
-            TitleNotFoundError: TMDB has no such title.
+            TitleNotFoundError: Grotto has no such title.
             NotRequestableError: The title can't be sent anywhere.
             RequestQuotaError: The user is out of requests for today.
         """
@@ -495,21 +495,6 @@ class RequestService:
         """
         result = await db.scalars(
             select(Request.title_id).where(Request.status == REQUEST_PENDING)
-        )
-        return set(result)
-
-    @staticmethod
-    async def open_title_ids(db: AsyncSession) -> set[int]:
-        """
-        Titles somebody is still waiting on, sent or not.
-
-        Wider than ``pending_title_ids``, which is only the ones that haven't
-        reached Sonarr/Radarr. This is what the browse surfaces read to know
-        which titles they must not quietly write off as missing - see
-        TitleService.cards_for_entries.
-        """
-        result = await db.scalars(
-            select(Request.title_id).where(Request.status.in_(REQUEST_OPEN_STATUSES))
         )
         return set(result)
 

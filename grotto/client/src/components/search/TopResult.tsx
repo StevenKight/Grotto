@@ -7,7 +7,7 @@ import { useAvailabilityWatch, useTitleState } from '@/context/TitleStateContext
 import { isPlayable } from '@/lib/availability'
 import { KIND_LABEL } from '@/lib/kindLabel'
 import { playLabel } from '@/lib/playback'
-import { formatScore, tmdbImage } from '@/lib/tmdb'
+import { artUrl, formatScore } from '@/lib/format'
 
 /**
  * The card that leads a search: the one title the query probably meant.
@@ -34,7 +34,7 @@ export default function TopResult({
   useAvailabilityWatch(item)
 
   const availability = state.availability
-  const art = tmdbImage(item.backdrop_path, 'w780') ?? tmdbImage(item.poster_path, 'w500')
+  const art = artUrl(item.backdrop_path) ?? artUrl(item.poster_path)
   const score = formatScore(item.rating)
 
   // Opening the title from a search result also commits the query to recents:

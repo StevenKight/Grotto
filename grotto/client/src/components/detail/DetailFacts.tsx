@@ -1,6 +1,6 @@
 import type { TitleDetail } from '@/api'
 import { isPlayable } from '@/lib/availability'
-import { formatMonthYear } from '@/lib/tmdb'
+import { formatMonthYear } from '@/lib/format'
 
 /**
  * The definition list beside the overview: cast, crew, genres, and - when

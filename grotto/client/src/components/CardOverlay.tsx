@@ -5,7 +5,7 @@ import { useTitleModal } from '@/context/TitleModalContext'
 import { useTitleState } from '@/context/TitleStateContext'
 import { isPlayable } from '@/lib/availability'
 import { playLabel } from '@/lib/playback'
-import { formatScore } from '@/lib/tmdb'
+import { formatScore } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 /**

@@ -27,14 +27,3 @@ export function browseAllPath(
   }
   return `${KIND_PATH[kind]}?${params}`
 }
-
-/**
- * The search page showing one person's titles.
- *
- * Their name rides along in `q` so the search box reads as what it is showing.
- * Typing over it drops the person and runs an ordinary search, which is what
- * makes the person view a filter on the search rather than a different page.
- */
-export function personPath(tmdbId: number, name: string): string {
-  return `/search?person=${tmdbId}&q=${encodeURIComponent(name)}`
-}

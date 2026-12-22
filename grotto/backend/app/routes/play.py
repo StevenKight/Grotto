@@ -70,7 +70,6 @@ from app.services.stream import (
 )
 from app.services.subtitles import SubtitleError, SubtitleService
 from app.services.titles import TitleNotFoundError, availability_of
-from app.services.tmdb import TmdbError
 
 router = APIRouter(tags=["play"])
 
@@ -164,16 +163,13 @@ async def start_play(
     viewer got to last time.
 
     Raises:
-        HTTPException: 404 if TMDB has no such title, 409 if there is nothing
-            playable on the server, 502 if TMDB can't be reached, 503 if
-            streaming isn't configured.
+        HTTPException: 404 if Grotto has no such title, 409 if there is nothing
+            playable on the server, 503 if streaming isn't configured.
     """
     try:
         title = await service.resolve_title(db, body.tmdb_id, body.kind)
     except TitleNotFoundError as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
-    except TmdbError as e:
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(e))
 
     try:
         media_file = await service.media_file(db, title, body.season, body.episode)

@@ -5,7 +5,7 @@ import Thumbs from '@/components/Thumbs'
 import { useToast } from '@/context/ToastContext'
 import { RATINGS, useTitleState } from '@/context/TitleStateContext'
 import { AUTOPLAY_SECONDS, blockedNextReason } from '@/lib/playback'
-import { tmdbImage } from '@/lib/tmdb'
+import { artUrl } from '@/lib/format'
 import { cn } from '@/lib/utils'
 
 /**
@@ -146,7 +146,7 @@ function NextRow({
 }) {
   const next = payload.next_episode
   if (!next) return null
-  const still = tmdbImage(next.still_path, 'w300')
+  const still = artUrl(next.still_path)
 
   return (
     <div className="grid grid-cols-[128px_minmax(0,1fr)] items-center gap-3 max-nav:grid-cols-[96px_minmax(0,1fr)]">

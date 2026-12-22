@@ -44,15 +44,11 @@ from app.services.stream import (
 )
 from app.services.subtitles import ass_to_vtt, srt_to_vtt, to_webvtt
 from tests.conftest import (
-    MOVIE_GENRES,
-    TV_GENRES,
+    movie_row,
     radarr_movie,
+    show_row,
     sonarr_episode,
     sonarr_series,
-    tmdb_movie,
-    tmdb_page,
-    tmdb_season,
-    tmdb_show,
 )
 
 # ---------------------------------------------------------------------------
@@ -736,28 +732,8 @@ class TestTimeLeftLabel:
 # ---------------------------------------------------------------------------
 
 
-def register_browse_lists(fake_tmdb):
-    """
-    Register the TMDB lists the browse surfaces read.
-
-    Home and the Featured views build trending rows and genre tiles whether or
-    not the test is about them, and every mock here is strict - so a playback
-    test that happens to call `/api/home` needs these present. Empty results:
-    these tests are about Continue watching, and other rows' contents would
-    only be noise in the assertions.
-    """
-    empty = {"results": []}
-    fake_tmdb.get(path="/trending/all/week").respond(json=empty)
-    fake_tmdb.get(path="/trending/movie/week").respond(json=empty)
-    fake_tmdb.get(path="/trending/tv/week").respond(json=empty)
-    fake_tmdb.get(path="/genre/movie/list").respond(json=MOVIE_GENRES)
-    fake_tmdb.get(path="/genre/tv/list").respond(json=TV_GENRES)
-    fake_tmdb.get(path="/discover/movie").respond(json=tmdb_page([]))
-    fake_tmdb.get(path="/discover/tv").respond(json=tmdb_page([]))
-
-
 @pytest.fixture
-def movie_server(fake_sonarr, fake_radarr, fake_tmdb, media_root, fake_probe):
+async def movie_server(fake_sonarr, fake_radarr, store, media_root, fake_probe):
     """
     A server holding one film, with its file really on disk.
 
@@ -778,8 +754,7 @@ def movie_server(fake_sonarr, fake_radarr, fake_tmdb, media_root, fake_probe):
         ]
     )
     fake_sonarr(library=[])
-    fake_tmdb.get(path="/movie/603").respond(json=tmdb_movie())
-    register_browse_lists(fake_tmdb)
+    await store(movie_row())
     fake_probe()
     return fake_probe
 
@@ -908,7 +883,7 @@ class TestPlayMovie:
         }
 
     async def test_a_film_radarr_has_no_file_for_is_a_conflict(
-        self, client, user_headers, fake_sonarr, fake_radarr, fake_tmdb, media_root, fake_probe
+        self, client, user_headers, fake_sonarr, fake_radarr, store, media_root, fake_probe
     ):
         """
         409 rather than 404: the title exists and the request is well formed,
@@ -917,7 +892,7 @@ class TestPlayMovie:
         """
         fake_radarr(library=[radarr_movie(7, 603, "The Matrix", has_file=False)])
         fake_sonarr(library=[])
-        fake_tmdb.get(path="/movie/603").respond(json=tmdb_movie())
+        await store(movie_row())
 
         response = await client.post(
             "/api/play", json={"tmdb_id": 603, "kind": "movie"}, headers=user_headers
@@ -925,7 +900,7 @@ class TestPlayMovie:
         assert response.status_code == 409
 
     async def test_a_file_that_has_gone_from_disk_is_a_conflict(
-        self, client, user_headers, fake_sonarr, fake_radarr, fake_tmdb, media_root, fake_probe
+        self, client, user_headers, fake_sonarr, fake_radarr, store, media_root, fake_probe
     ):
         fake_radarr(
             library=[
@@ -935,7 +910,7 @@ class TestPlayMovie:
             ]
         )
         fake_sonarr(library=[])
-        fake_tmdb.get(path="/movie/603").respond(json=tmdb_movie())
+        await store(movie_row())
 
         response = await client.post(
             "/api/play", json={"tmdb_id": 603, "kind": "movie"}, headers=user_headers
@@ -1532,7 +1507,7 @@ class TestContinueWatching:
 
 
 @pytest.fixture
-def show_server(fake_sonarr, fake_radarr, fake_tmdb, media_root, fake_probe):
+async def show_server(fake_sonarr, fake_radarr, store, media_root, fake_probe):
     """
     A server holding the first two episodes of a show, both on disk.
 
@@ -1555,18 +1530,7 @@ def show_server(fake_sonarr, fake_radarr, fake_tmdb, media_root, fake_probe):
         ],
     )
     fake_radarr(library=[])
-    register_browse_lists(fake_tmdb)
-    fake_tmdb.get(path="/tv/1396").respond(json=tmdb_show())
-    fake_tmdb.get(path="/tv/1396/season/1").respond(
-        json=tmdb_season(
-            1,
-            episodes=[
-                {"episode_number": n, "name": f"Episode {n}", "air_date": "2008-01-20",
-                 "runtime": 47, "still_path": f"/s1e{n}.jpg"}
-                for n in (1, 2, 3)
-            ],
-        )
-    )
+    await store(show_row())
     fake_probe(duration_s=2820.0)
     return fake_probe
 
@@ -1608,7 +1572,7 @@ class TestPlayEpisode:
     async def test_the_next_episode_is_offered_when_it_is_on_disk(
         self, client, user_headers, show_server
     ):
-        # Opening the season is what writes the TMDB half of the episode rows.
+        # Opening the season is what writes the episode rows.
         await client.get("/api/titles/1396/seasons/1?kind=show", headers=user_headers)
 
         payload = (
@@ -1623,7 +1587,6 @@ class TestPlayEpisode:
         assert upcoming["season"] == 1
         assert upcoming["number"] == 2
         assert upcoming["playable"] is True
-        assert upcoming["name"] == "Episode 2"
 
     async def test_a_missing_next_episode_is_still_reported_but_not_playable(
         self, client, user_headers, show_server

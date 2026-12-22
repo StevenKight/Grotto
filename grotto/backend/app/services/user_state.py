@@ -336,24 +336,6 @@ class RatingService:
         )
         await db.flush()
 
-    @staticmethod
-    async def top_loved(db: AsyncSession, user_id: int) -> Title | None:
-        """
-        The title Home's "Because you loved X" row is built from.
-
-        Strongest rating first, most recent breaking the tie: the row follows
-        what you liked most, and among equals what you said most recently.
-        Only positive ratings qualify - a row seeded by something you hated
-        would recommend more of it.
-        """
-        return await db.scalar(
-            select(Title)
-            .join(Rating, Rating.title_id == Title.id)
-            .where(Rating.user_id == user_id, Rating.value > 0)
-            .order_by(Rating.value.desc(), Rating.updated_at.desc())
-            .limit(1)
-        )
-
 
 # ---------------------------------------------------------------------------
 # Helpers

@@ -54,7 +54,6 @@ from app.services.progress import PreferencesService, WatchProgressService
 from app.services.search import RecentSearchService
 from app.services.stream import StreamError, StreamService
 from app.services.titles import TitleNotFoundError, TitleService
-from app.services.tmdb import TmdbError
 from app.services.user_state import ListService, RatingService
 
 router = APIRouter(prefix="/me", tags=["me"])
@@ -91,18 +90,14 @@ async def _resolve(
     db: AsyncSession, service: TitleService, tmdb_id: int, kind: TitleKind
 ):
     """
-    The `titles` row these routes hang off, fetched from TMDB if need be.
+    The `titles` row these routes hang off.
 
-    A title can be saved or rated straight from a card, without the detail
-    page ever having been opened, so this is where a title Grotto has never
-    seen gets written down.
+    A 404 for a title Grotto has no row for.
     """
     try:
         return await service.resolve_title(db, tmdb_id, kind)
     except TitleNotFoundError as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
-    except TmdbError as e:
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(e))
 
 
 # ---------------------------------------------------------------------------
@@ -153,8 +148,7 @@ async def add_to_my_list(
     Save a title. Idempotent.
 
     Raises:
-        HTTPException: 404 if TMDB has no such title, 502 if TMDB can't be
-            reached.
+        HTTPException: 404 if Grotto has no such title.
     """
     title = await _resolve(db, titles, tmdb_id, kind)
     row = await service.add(db, current_user.id, title, added_at=added_at)
@@ -180,8 +174,7 @@ async def remove_from_my_list(
     Remove a title from the list. Idempotent.
 
     Raises:
-        HTTPException: 404 if TMDB has no such title, 502 if TMDB can't be
-            reached.
+        HTTPException: 404 if Grotto has no such title.
     """
     title = await _resolve(db, titles, tmdb_id, kind)
     await service.remove(db, current_user.id, title)
@@ -210,8 +203,8 @@ async def rate_title(
     Rate a title: Hate -2, Dislike -1, Like 1, Love 2.
 
     Raises:
-        HTTPException: 404 if TMDB has no such title, 422 if the value isn't
-            one of the four levels, 502 if TMDB can't be reached.
+        HTTPException: 404 if Grotto has no such title, 422 if the value isn't
+            one of the four levels.
     """
     title = await _resolve(db, titles, tmdb_id, kind)
     row = await service.set(db, current_user.id, title, body.value)
@@ -232,8 +225,7 @@ async def clear_rating(
     Clear a rating. Idempotent.
 
     Raises:
-        HTTPException: 404 if TMDB has no such title, 502 if TMDB can't be
-            reached.
+        HTTPException: 404 if Grotto has no such title.
     """
     title = await _resolve(db, titles, tmdb_id, kind)
     await service.clear(db, current_user.id, title)

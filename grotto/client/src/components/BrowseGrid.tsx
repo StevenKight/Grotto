@@ -7,7 +7,7 @@ import PosterCard from '@/components/PosterCard'
  * A button rather than infinite scroll: it can be reached with a keyboard, it
  * doesn't move the footer out of reach, and it doesn't fetch pages nobody
  * asked for. `hasMore` comes from the API, because the client can't know
- * whether TMDB has another page.
+ * whether there is another page.
  */
 export default function BrowseGrid({
   items,
