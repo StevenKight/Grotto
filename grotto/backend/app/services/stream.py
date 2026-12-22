@@ -54,7 +54,7 @@ from app.db.models import (
     PLAY_DIRECT,
     PLAY_HLS,
 )
-from app.services.library import BACKEND_ERRORS, TitleKey
+from app.services.library import BACKEND_ERRORS, TitleKey, lock_for
 from app.services.probe import ProbeError, ProbeResult, probe_file
 from app.services.radarr import RadarrClient
 from app.services.sonarr import SonarrClient
@@ -463,16 +463,17 @@ class MediaFile:
 # across requests, and cleared between tests.
 open_files: dict[str, MediaFile] = {}
 
-# One lock for each thing being made, gone once nobody holds or awaits it.
-_locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
 # How many ffmpeg runs there are at once, across every viewer. Each takes a
 # thread, and a machine can't encode many at a useful speed anyway.
 converting = asyncio.Semaphore(8)
+# How many files are looked up and probed at once.
+_opening = asyncio.Semaphore(8)
+_turns: WeakValueDictionary[int, asyncio.Semaphore] = WeakValueDictionary()
 
 
-def lock_for(name: str) -> asyncio.Lock:
-    """The lock everyone making the same thing shares, so it is made once."""
-    return _locks.setdefault(name, asyncio.Lock())
+def turns_of(user_id: int) -> asyncio.Semaphore:
+    """What one viewer may have converted at once, so others get a turn."""
+    return _turns.setdefault(user_id, asyncio.Semaphore(3))
 
 
 # ---------------------------------------------------------------------------
@@ -1253,17 +1254,18 @@ class StreamService:
         self, namespace: str, external_id: int, season: int, episode: int
     ) -> MediaFile:
         """Locate a file, probe it, and remember it."""
-        if namespace == NAMESPACE_TV:
-            located = await self.locator.episode_file(external_id, season, episode)
-        else:
-            located = await self.locator.movie_file(external_id)
+        async with _opening:
+            if namespace == NAMESPACE_TV:
+                located = await self.locator.episode_file(external_id, season, episode)
+            else:
+                located = await self.locator.movie_file(external_id)
 
-        path = resolve_media_path(located.path)
-        try:
-            probe = await probe_file(path)
-        except ProbeError as e:
-            logger.warning(f"Probe failed for {path}: {e}")
-            raise StreamError(str(e)) from e
+            path = resolve_media_path(located.path)
+            try:
+                probe = await probe_file(path)
+            except ProbeError as e:
+                logger.warning(f"Probe failed for {path}: {e}")
+                raise StreamError(str(e)) from e
 
         file_id = FileId(namespace, external_id, season, episode, located.arr_file_id)
         opened = MediaFile(id=file_id, path=path, probe=probe)

@@ -25,6 +25,7 @@ app/services/stream.py for the signing itself.
 """
 
 import os
+from contextlib import asynccontextmanager
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
 from fastapi.responses import (
@@ -67,6 +68,7 @@ from app.services.stream import (
     iter_file_range,
     parse_range,
     sign_for,
+    turns_of,
     verify,
 )
 from app.services.subtitles import SubtitleError, SubtitleService
@@ -136,6 +138,15 @@ def _authorise(
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(e)
         )
+
+
+@asynccontextmanager
+async def _in_turn(request: Request, user_id: int):
+    """Wait for this viewer's turn to convert, and give up if they have left."""
+    async with turns_of(user_id):
+        if await request.is_disconnected():
+            raise HTTPException(status_code=499, detail="The player has left")
+        yield
 
 
 async def _file_or_404(service: StreamService, file_id: str) -> MediaFile:
@@ -503,6 +514,7 @@ async def hls_playlist(
 
 @router.get("/hls/{file_id}/{quality}/{index}.ts")
 async def hls_segment(
+    request: Request,
     file_id: str,
     quality: str,
     index: int,
@@ -533,7 +545,8 @@ async def hls_segment(
         )
 
     try:
-        path = await hls.segment(media_file, quality, index, audio)
+        async with _in_turn(request, user_id):
+            path = await hls.segment(media_file, quality, index, audio)
     except StreamError as e:
         # A segment outside the file is a 404; everything else is the
         # transcoder failing, which the player should retry rather than
@@ -561,6 +574,7 @@ async def hls_segment(
 
 @router.get("/subtitles/{file_id}/{track_id}.vtt")
 async def subtitle_track(
+    request: Request,
     file_id: str,
     track_id: int,
     signature: str = SignatureQuery,
@@ -585,7 +599,8 @@ async def subtitle_track(
     media_file = await _file_or_404(service, file_id)
 
     try:
-        vtt = await subtitles.webvtt(media_file, track_id)
+        async with _in_turn(request, user_id):
+            vtt = await subtitles.webvtt(media_file, track_id)
     except SubtitleError as e:
         detail = str(e)
         if "No subtitle track" in detail:

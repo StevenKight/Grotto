@@ -428,6 +428,21 @@ class TestBrowseFilters:
             _reading.release()
         assert await waiting == "already read"
 
+    async def test_two_pages_at_once_read_episodes_once(self, monkeypatch):
+        reads = []
+
+        def read(_, series):
+            reads.append(series.id)
+            time.sleep(0.02)
+            return "read"
+
+        monkeypatch.setattr(ServerLibrary, "_read_episodes", read)
+        series = SonarrClient(api_key="x")._to_series_result(SONARR[2], None)
+        entry = LibraryEntry(title_from_series(series), None, None, series)
+        pages = [ServerLibrary().with_episodes(entry) for _ in range(2)]
+        assert await asyncio.gather(*pages) == ["read", "read"]
+        assert len(reads) == 1
+
     async def test_the_genre_menu_offers_what_this_kind_has(
         self, client, user_headers, server
     ):

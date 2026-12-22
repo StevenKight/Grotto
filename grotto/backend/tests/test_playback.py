@@ -18,9 +18,11 @@ import time
 from pathlib import Path
 
 import pytest
+from fastapi import HTTPException
 
 from app.config import get_settings
 from app.db.models import PLAY_DIRECT, PLAY_HLS, SUBTITLE_EMBEDDED, SUBTITLE_EXTERNAL
+from app.routes.play import _in_turn
 from app.services.availability import resolve_series
 from app.services.probe import (
     ProbeResult,
@@ -602,6 +604,58 @@ class TestSegmentsMadeTogether:
         await self.make(range(24))
         assert ffmpeg["runs"] == 24
         assert 1 < ffmpeg["most"] <= 8
+
+
+class TestTurns:
+    """One viewer can't fill the queue every viewer's conversions wait in."""
+
+    class Player:
+        def __init__(self, left=False):
+            self.left = left
+
+        async def is_disconnected(self):
+            return self.left
+
+    async def test_a_viewer_has_a_few_at_once_and_others_dont_wait(self):
+        now = {1: 0, 2: 0}
+        most = {1: 0, 2: 0}
+
+        async def convert(user_id):
+            async with _in_turn(self.Player(), user_id):
+                now[user_id] += 1
+                most[user_id] = max(most[user_id], now[user_id])
+                await asyncio.sleep(0.01)
+                now[user_id] -= 1
+                return time.monotonic()
+
+        busy = [asyncio.create_task(convert(1)) for _ in range(30)]
+        other = await convert(2)
+        assert other < max(await asyncio.gather(*busy))
+        assert most == {1: 3, 2: 1}
+
+    async def test_nothing_is_made_for_a_player_that_left(self):
+        with pytest.raises(HTTPException):
+            async with _in_turn(self.Player(left=True), 1):
+                pytest.fail("made anyway")
+
+    async def test_files_are_opened_a_few_at_a_time(self, monkeypatch):
+        now = most = 0
+
+        class Locator:
+            async def movie_file(self, _):
+                nonlocal now, most
+                now += 1
+                most = max(most, now)
+                await asyncio.sleep(0.01)
+                now -= 1
+                raise StreamError("nothing here")
+
+        service = StreamService(Locator())
+        await asyncio.gather(
+            *(service.play(("movie", i), None, None) for i in range(30)),
+            return_exceptions=True,
+        )
+        assert most == 8
 
 
 class TestToneMapping:

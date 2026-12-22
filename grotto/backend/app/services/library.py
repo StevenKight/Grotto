@@ -29,6 +29,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime
 from functools import cached_property
 from typing import Any
+from weakref import WeakValueDictionary
 
 from requests import RequestException
 
@@ -97,6 +98,15 @@ SAVED_RETRY_SECONDS = 600
 LOOKUPS_AT_ONCE = 10
 # How many all pages together make, which leaves threads for playback.
 _reading = asyncio.Semaphore(40)
+
+# One lock for each thing being made, gone once nobody holds or awaits it.
+_locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
+
+
+def lock_for(name: str) -> asyncio.Lock:
+    """The lock everyone making the same thing shares, so it is made once."""
+    return _locks.setdefault(name, asyncio.Lock())
+
 
 # A title's identity: its namespace and its id there (TMDB for films, TVDB for
 # series).
@@ -680,7 +690,7 @@ class ServerLibrary:
         snapshot = episode_cache.get(key)
         if snapshot is None:
             try:
-                async with _reading:
+                async with lock_for(f"episodes {key}"), _reading:
                     # Another page may have read them while this one waited.
                     snapshot = episode_cache.get(key)
                     if snapshot is not None:

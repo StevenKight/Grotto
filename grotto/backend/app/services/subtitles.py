@@ -31,13 +31,8 @@ from typing import Any
 
 from app.config import get_settings
 from app.db.models import SUBTITLE_EXTERNAL
-from app.services.stream import (
-    MediaFile,
-    StreamError,
-    converting,
-    lock_for,
-    within_media_root,
-)
+from app.services.library import lock_for
+from app.services.stream import MediaFile, StreamError, converting, within_media_root
 from app.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
