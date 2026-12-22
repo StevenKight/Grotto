@@ -1,0 +1,46 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: grotto/backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: grotto/backend/requirements.txt
+      - run: sudo apt-get update && sudo apt-get install -y libpq-dev  # psycopg2 builds from source
+      - run: pip install -r requirements.txt
+      - run: python -m pytest -q  # puts the backend dir on the import path so "app" imports
+
+  client:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: grotto/client
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: grotto/client/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run build
+
+  images:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build grotto/backend
+      - run: docker build grotto/client

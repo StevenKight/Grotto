@@ -1,11 +1,55 @@
-# Home Media Server Stack
+# Grotto
 
-> This project is intended for use with legally obtained media. The authors take no responsibility for how the software is used.
+[![CI](https://github.com/StevenKight/Grotto/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/StevenKight/Grotto/actions/workflows/ci.yml)
 
+A self-hosted streaming app for a home media library, plus the Docker stack that runs it. Grotto is the part you use: browse, search, request titles, and watch them, with progress that resumes where you left off. Everything runs on your own server on your local network, with no cloud accounts and no telemetry.
 
-A self-hosted home media server built on Ubuntu Server 24.04 LTS and Docker. Automatically finds, downloads, organises, and subtitles movies, TV shows, and anime — fully local, no cloud accounts, no telemetry.
+> Intended for legally obtained media. The authors take no responsibility for how the software is used.
 
-Designed for local network use only. No port forwarding or external access required.
+<!-- SCREENSHOT: home page and a title detail page side by side -->
+
+## What it does
+
+- **Browse and search** movies, TV and anime, by category, people and genre, with recent searches
+- **Title pages** that show what's on the server, what's downloading (live progress), and what can be requested
+- **Requests** with a per-user daily quota, sent on to Sonarr and Radarr
+- **Playback** in the browser with continue-watching and resume, subtitles, and audio track selection
+- **Personal lists and ratings** per user
+
+## Architecture
+
+```
+browser ──> grotto-client (nginx: React build, proxies /api)
+                │
+                └──> grotto-api (FastAPI) ──> grotto-db (PostgreSQL 17)
+                          │
+                          ├──> Sonarr / Radarr   (library and requests)
+                          ├──> TMDB              (metadata)
+                          └──> media files       (signed stream URLs)
+```
+
+| Part | Stack |
+|---|---|
+| API | Python 3.13, FastAPI, SQLAlchemy 2 (async), Alembic migrations, Pydantic, JWT access tokens with httpOnly refresh cookies, OpenAPI spec |
+| Client | React 19, TypeScript, Vite, Tailwind, API client generated from the OpenAPI spec |
+| Data | PostgreSQL 17 (users, cached titles, availability, requests, lists, watch progress) |
+| Deployment | Docker Compose; nginx serves the client and proxies `/api` so the browser sees one origin |
+
+<!-- Optional: one or two design decisions worth explaining, e.g. why nginx proxies /api (keeps the refresh cookie same-origin, no CORS), or how stream URLs are signed. -->
+
+## Tests
+
+```bash
+cd grotto/backend
+pip install -r requirements.txt
+pytest -q
+```
+
+424 tests covering auth, browse, search, titles, availability, requests, lists, playback and media roles. They run against an in-memory SQLite database with strict fakes for Sonarr, Radarr and TMDB, so no test can reach a live service. CI runs them, lints and builds the client, and builds both Docker images on every push.
+
+## Running it
+
+Grotto runs as part of the media stack below. Follow **Getting Started** below, then open `http://<server-ip>:8080` (or your `GROTTO_PORT`).
 
 ---
 
@@ -19,6 +63,8 @@ Designed for local network use only. No port forwarding or external access requi
 | [qBittorrent](https://www.qbittorrent.org) | Torrent download client | `:8081` |
 | [Bazarr](https://www.bazarr.media) | Automatic subtitle downloader | `:6767` |
 | [Shoko Server](https://shokoanime.com) | Anime library manager — AniDB identification and metadata | `:8111` |
+| **Grotto** (this repo) | Browse, request, and watch — the app described above | `:8080` |
+| Grotto DB | PostgreSQL 17 for Grotto; internal only | — |
 
 All ports are configurable in `.env`.
 
@@ -35,6 +81,7 @@ No service in this stack sends personal data, usage habits, or identifiable info
 | qBittorrent | None | Torrent peers and trackers | Standard torrent traffic |
 | Bazarr | None | OpenSubtitles / Animetosho | IP + title name only |
 | Shoko Server | None | AniDB for anime identification | IP + anime title only |
+| Grotto | None | TMDB for metadata and artwork | IP + title lookups only |
 
 ---
 
@@ -72,6 +119,8 @@ Open `.env` and fill in:
 | `TZ` | Your timezone | [Timezone list](https://en.wikipedia.org/wiki/List_of_tz_database_time_zones) |
 | `MEDIA_ROOT` | Where your media storage is mounted | e.g. `/mnt/storage` or `/srv/media` |
 | `SERVER_IP` | This machine's local IP address | Run `hostname -I` |
+| `TMDB_API_KEY` | Grotto's metadata key | [themoviedb.org/settings/api](https://www.themoviedb.org/settings/api) |
+| `GROTTO_DB_PASSWORD`, `GROTTO_SECRET_KEY`, `GROTTO_STREAM_SIGNING_KEY`, `GROTTO_WEBHOOK_SECRET` | Grotto's database password and secrets | Generate each with `openssl rand -hex 32` |
 
 All other values (ports, config paths) have sensible defaults and can be left as-is unless you have conflicts.
 
@@ -208,7 +257,8 @@ Paths below reflect the defaults in `.env.example`. They can be changed to any l
 ├── prowlarr/config/
 ├── qbittorrent/config/
 ├── bazarr/config/
-└── shoko/config/
+├── shoko/config/
+└── grotto/postgres/     # Grotto database
 ```
 
 ---
