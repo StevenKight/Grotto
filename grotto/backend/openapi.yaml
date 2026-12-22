@@ -733,4 +733,3029 @@ paths:
       tags:
       - media
       summary: Get Library Item
-      description: "Return the details of a single library item, including its current
+      description: "Return the details of a single library item, including its current\n\
+        download status if Sonarr/Radarr has it queued or downloading.\n\nArgs:\n\
+        \    media_type: Whether `id` refers to a series (Sonarr) or movie (Radarr).\n\
+        \    id: The Sonarr or Radarr internal id, as returned by /media/library.\n\
+        \nRaises:\n    HTTPException: 502 if Sonarr/Radarr can't be reached or the\
+        \ item doesn't exist."
+      operationId: get_library_item_api_media_library__media_type___id__get
+      security:
+      - OAuth2PasswordBearer: []
+      parameters:
+      - name: media_type
+        in: path
+        required: true
+        schema:
+          $ref: '#/components/schemas/MediaType'
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          title: Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MediaResultResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/media/remove:
+    post:
+      tags:
+      - media
+      summary: Remove Media
+      description: "Remove a library item from whichever backend it belongs to.\n\n\
+        Admin only, since this can delete files off the disk.\n\nRaises:\n    HTTPException:\
+        \ 403 if the caller isn't an admin, 404 if no matching\n        library item\
+        \ is found, 502 if the backend rejects the remove\n        request."
+      operationId: remove_media_api_media_remove_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RemoveMediaRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - OAuth2PasswordBearer: []
+  /api/play:
+    post:
+      tags:
+      - play
+      summary: Start Play
+      description: "Everything the player needs to open, in one call.\n\nLocates the\
+        \ file, probes it, decides between\ndirect play and HLS, mints the signed\
+        \ URLs, and reads back where this\nviewer got to last time.\n\nRaises:\n \
+        \   HTTPException: 404 if there is no such title, 409 if there is nothing\n\
+        \        playable on the server, 503 if streaming isn't configured."
+      operationId: start_play_api_play_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PlayRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlayStart'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - OAuth2PasswordBearer: []
+  /api/stream/{file_id}:
+    get:
+      tags:
+      - play
+      summary: Stream File
+      description: "Serve the file itself, honouring byte ranges.\n\nRange support\
+        \ is not optional for video: a browser opens a file with\n`Range: bytes=0-`\
+        \ and then seeks by asking for the bytes it wants. Without\na 206 it has to\
+        \ download the whole film before it will let anyone scrub.\n\nAuthorised by\
+        \ the URL signature rather than a bearer token - see the module\ndocstring.\n\
+        \nRaises:\n    HTTPException: 403 if the signature is wrong or expired, 404\
+        \ if the\n        file has gone, 416 if the range can't be satisfied."
+      operationId: stream_file_api_stream__file_id__get
+      parameters:
+      - name: file_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: File Id
+      - name: sig
+        in: query
+        required: true
+        schema:
+          type: string
+          description: HMAC signature minted by POST /play.
+          title: Sig
+        description: HMAC signature minted by POST /play.
+      - name: exp
+        in: query
+        required: true
+        schema:
+          type: integer
+          description: Unix seconds at which the signature lapses.
+          title: Exp
+        description: Unix seconds at which the signature lapses.
+      - name: u
+        in: query
+        required: true
+        schema:
+          type: integer
+          description: Which user the signature was minted for. Not a secret - the
+            signature is what proves anything - but it has to be in the URL because
+            these endpoints carry no bearer token.
+          title: U
+        description: Which user the signature was minted for. Not a secret - the signature
+          is what proves anything - but it has to be in the URL because these endpoints
+          carry no bearer token.
+      - name: Range
+        in: header
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Range
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/hls/{file_id}/{quality}/index.m3u8:
+    get:
+      tags:
+      - play
+      summary: Hls Playlist
+      description: "The HLS playlist for a file at one quality.\n\nWritten out rather\
+        \ than produced by ffmpeg, because the segments it names\ndon't exist yet\
+        \ - each is transcoded when it is asked for. ENDLIST is what\ntells the player\
+        \ this is a complete VOD timeline it may seek anywhere in,\nrather than a\
+        \ live stream it has to follow.\n\nRaises:\n    HTTPException: 403 on a bad\
+        \ signature, 404 if the file has gone, 409\n        if the file has no duration\
+        \ to segment."
+      operationId: hls_playlist_api_hls__file_id___quality__index_m3u8_get
+      parameters:
+      - name: file_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: File Id
+      - name: quality
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Quality
+      - name: sig
+        in: query
+        required: true
+        schema:
+          type: string
+          description: HMAC signature minted by POST /play.
+          title: Sig
+        description: HMAC signature minted by POST /play.
+      - name: exp
+        in: query
+        required: true
+        schema:
+          type: integer
+          description: Unix seconds at which the signature lapses.
+          title: Exp
+        description: Unix seconds at which the signature lapses.
+      - name: u
+        in: query
+        required: true
+        schema:
+          type: integer
+          description: Which user the signature was minted for. Not a secret - the
+            signature is what proves anything - but it has to be in the URL because
+            these endpoints carry no bearer token.
+          title: U
+        description: Which user the signature was minted for. Not a secret - the signature
+          is what proves anything - but it has to be in the URL because these endpoints
+          carry no bearer token.
+      - name: audio
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          description: Audio stream index.
+          title: Audio
+        description: Audio stream index.
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/hls/{file_id}/{quality}/{index}.ts:
+    get:
+      tags:
+      - play
+      summary: Hls Segment
+      description: "One transcoded segment, produced on demand and cached.\n\nEach\
+        \ segment is its own short ffmpeg run, which is what makes seeking\ncheap:\
+        \ jumping an hour into a film costs the one segment landed on rather\nthan\
+        \ restarting an encode from the beginning.\n\nRaises:\n    HTTPException:\
+        \ 403 on a bad signature, 404 if the file or segment has\n        gone, 503\
+        \ if ffmpeg failed."
+      operationId: hls_segment_api_hls__file_id___quality___index__ts_get
+      parameters:
+      - name: file_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: File Id
+      - name: quality
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Quality
+      - name: index
+        in: path
+        required: true
+        schema:
+          type: integer
+          title: Index
+      - name: sig
+        in: query
+        required: true
+        schema:
+          type: string
+          description: HMAC signature minted by POST /play.
+          title: Sig
+        description: HMAC signature minted by POST /play.
+      - name: exp
+        in: query
+        required: true
+        schema:
+          type: integer
+          description: Unix seconds at which the signature lapses.
+          title: Exp
+        description: Unix seconds at which the signature lapses.
+      - name: u
+        in: query
+        required: true
+        schema:
+          type: integer
+          description: Which user the signature was minted for. Not a secret - the
+            signature is what proves anything - but it has to be in the URL because
+            these endpoints carry no bearer token.
+          title: U
+        description: Which user the signature was minted for. Not a secret - the signature
+          is what proves anything - but it has to be in the URL because these endpoints
+          carry no bearer token.
+      - name: audio
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          description: Audio stream index.
+          title: Audio
+        description: Audio stream index.
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/subtitles/{file_id}/{track_id}.vtt:
+    get:
+      tags:
+      - play
+      summary: Subtitle Track
+      description: "One subtitle track as WebVTT, which is the only format `<track>`\
+        \ reads.\n\nCovers both kinds the same way: a Bazarr `.srt` next to the media\
+        \ is\nconverted in-process, and an embedded text stream is pulled out with\n\
+        ffmpeg. Either way the conversion is cached, because some browsers\nre-fetch\
+        \ the track on every seek.\n\nRaises:\n    HTTPException: 403 on a bad signature,\
+        \ 404 if the file or track has\n        gone, 503 if the track couldn't be\
+        \ converted."
+      operationId: subtitle_track_api_subtitles__file_id___track_id__vtt_get
+      parameters:
+      - name: file_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: File Id
+      - name: track_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          title: Track Id
+      - name: sig
+        in: query
+        required: true
+        schema:
+          type: string
+          description: HMAC signature minted by POST /play.
+          title: Sig
+        description: HMAC signature minted by POST /play.
+      - name: exp
+        in: query
+        required: true
+        schema:
+          type: integer
+          description: Unix seconds at which the signature lapses.
+          title: Exp
+        description: Unix seconds at which the signature lapses.
+      - name: u
+        in: query
+        required: true
+        schema:
+          type: integer
+          description: Which user the signature was minted for. Not a secret - the
+            signature is what proves anything - but it has to be in the URL because
+            these endpoints carry no bearer token.
+          title: U
+        description: Which user the signature was minted for. Not a secret - the signature
+          is what proves anything - but it has to be in the URL because these endpoints
+          carry no bearer token.
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/requests:
+    post:
+      tags:
+      - requests
+      summary: Create Request
+      description: "Ask the server for a title, a season, or a set of episodes.\n\n\
+        Returns the request and the title's new availability, so the card that was\n\
+        clicked can redraw its badge without refetching the title.\n\nRaises:\n  \
+        \  HTTPException: 404 if there is no such title, 429 if the user is out of\n\
+        \        requests for today."
+      operationId: create_request_api_requests_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RequestScope'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RequestResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - OAuth2PasswordBearer: []
+  /api/requests/batch:
+    post:
+      tags:
+      - requests
+      summary: Create Requests
+      description: "Request several titles at once, which is My list's \"Request all\"\
+        .\n\nPartial by design: a list can be longer than a daily quota, so this\n\
+        requests what it can and reports the rest as `skipped` rather than\nrefusing\
+        \ the lot. Titles that can't be requested at all count as `failed`\nand don't\
+        \ stop the others.\n\nRaises:\n    HTTPException: 413 if the batch is implausibly\
+        \ large."
+      operationId: create_requests_api_requests_batch_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/BatchRequestBody'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BatchRequestResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - OAuth2PasswordBearer: []
+  /api/search:
+    get:
+      tags:
+      - search
+      summary: Search
+      description: "Search the server and Prowlarr's indexers for titles, and the\
+        \ genres here.\n\nRaises:\n    HTTPException: 503 if Sonarr and Radarr couldn't\
+        \ name what was found."
+      operationId: search_api_search_get
+      security:
+      - OAuth2PasswordBearer: []
+      parameters:
+      - name: q
+        in: query
+        required: true
+        schema:
+          type: string
+          minLength: 1
+          maxLength: 100
+          description: What the user typed.
+          title: Q
+        description: What the user typed.
+      - name: kind
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - $ref: '#/components/schemas/TitleKind'
+          - type: 'null'
+          description: Narrow the titles to one kind. Omit for all.
+          title: Kind
+        description: Narrow the titles to one kind. Omit for all.
+      - name: on_server
+        in: query
+        required: false
+        schema:
+          type: boolean
+          description: The "On my server only" switch.
+          default: false
+          title: On Server
+        description: The "On my server only" switch.
+      - name: indexers
+        in: query
+        required: false
+        schema:
+          type: boolean
+          description: False answers from the server alone, without waiting on Prowlarr.
+          default: true
+          title: Indexers
+        description: False answers from the server alone, without waiting on Prowlarr.
+      - name: pages
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 20
+          minimum: 1
+          description: How many pages of results to return, from the first.
+          default: 1
+          title: Pages
+        description: How many pages of results to return, from the first.
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SearchResults'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/search/suggestions:
+    get:
+      tags:
+      - search
+      summary: Search Suggestions
+      description: Return the popular titles and genre tiles for the search start
+        screen.
+      operationId: search_suggestions_api_search_suggestions_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SearchSuggestions'
+      security:
+      - OAuth2PasswordBearer: []
+  /api/titles/availability:
+    post:
+      tags:
+      - titles
+      summary: Get Availability
+      description: "Return where each of the named titles stands on the server, right\
+        \ now.\n\nA POST because the batch is a list, and it is still a read: nothing\
+        \ is\ncreated, and calling it twice says the same thing.\n\nThis is the one\
+        \ endpoint that re-reads Sonarr and Radarr rather than\nanswering from the\
+        \ library snapshot, because it exists to drive a progress\nbar. The client\
+        \ only asks about titles that are both on screen and\nmid-flight, so there\
+        \ is nothing to poll once everything has arrived.\n\nRaises:\n    HTTPException:\
+        \ 413 if the batch is over AVAILABILITY_BATCH_LIMIT."
+      operationId: get_availability_api_titles_availability_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AvailabilityBody'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AvailabilityPage'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - OAuth2PasswordBearer: []
+  /api/titles/{title_id}:
+    get:
+      tags:
+      - titles
+      summary: Get Title
+      description: "Return everything the detail page shows for one title.\n\nIt comes\
+        \ from Sonarr or Radarr, and the cast, crew, trailer and the seasons\nof a\
+        \ show the server hasn't got from TMDB. All of it is cached.\n\nRaises:\n\
+        \    HTTPException: 404 if there is no such title."
+      operationId: get_title_api_titles__title_id__get
+      security:
+      - OAuth2PasswordBearer: []
+      parameters:
+      - name: title_id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^(movie|tv)-[1-9][0-9]{0,8}$
+          title: Title Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TitleDetail'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/titles/{title_id}/anime:
+    get:
+      tags:
+      - titles
+      summary: Get Title Anime
+      description: "Return what AniDB adds to an anime's detail page, or null if it\
+        \ has nothing.\n\nApart from the details themselves, because the first time\
+        \ anybody opens an\nanime Shoko downloads its record, which can take several\
+        \ seconds.\n\nRaises:\n    HTTPException: 404 if there is no such title."
+      operationId: get_title_anime_api_titles__title_id__anime_get
+      security:
+      - OAuth2PasswordBearer: []
+      parameters:
+      - name: title_id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^(movie|tv)-[1-9][0-9]{0,8}$
+          title: Title Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                anyOf:
+                - $ref: '#/components/schemas/AnimeDetail'
+                - type: 'null'
+                title: Response Get Title Anime Api Titles  Title Id  Anime Get
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/titles/{title_id}/recommended:
+    get:
+      tags:
+      - titles
+      summary: Get Recommended Titles
+      description: "Return what TMDB recommends to people who liked this title, leaving\
+        \ out\nanything that neither the server nor an indexer has.\n\nSlow the first\
+        \ time, because the indexers are searched for each one.\n``indexers=false``\
+        \ answers at once with those already known to be had.\n\nRaises:\n    HTTPException:\
+        \ 404 if there is no such title."
+      operationId: get_recommended_titles_api_titles__title_id__recommended_get
+      security:
+      - OAuth2PasswordBearer: []
+      parameters:
+      - name: title_id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^(movie|tv)-[1-9][0-9]{0,8}$
+          title: Title Id
+      - name: indexers
+        in: query
+        required: false
+        schema:
+          type: boolean
+          default: true
+          title: Indexers
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/TitleCard'
+                title: Response Get Recommended Titles Api Titles  Title Id  Recommended
+                  Get
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/titles/{title_id}/seasons/{season_number}:
+    get:
+      tags:
+      - titles
+      summary: Get Title Season
+      description: "Return one season's episodes, with each episode's state on this\
+        \ server.\n\nRaises:\n    HTTPException: 404 if there is no such title or\
+        \ season, or the title\n        is a movie."
+      operationId: get_title_season_api_titles__title_id__seasons__season_number__get
+      security:
+      - OAuth2PasswordBearer: []
+      parameters:
+      - name: title_id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^(movie|tv)-[1-9][0-9]{0,8}$
+          title: Title Id
+      - name: season_number
+        in: path
+        required: true
+        schema:
+          type: integer
+          title: Season Number
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SeasonDetail'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+components:
+  schemas:
+    AnimeDetail:
+      properties:
+        anidb_id:
+          type: integer
+          title: Anidb Id
+        other_titles:
+          items:
+            type: string
+          type: array
+          title: Other Titles
+          description: Its romanized and Japanese titles.
+        rating:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Rating
+          description: 0-10.
+        votes:
+          type: integer
+          title: Votes
+        aired_from:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Aired From
+          description: 'As much as is known: 2024, 2024-03 or 2024-03-09.'
+        aired_to:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Aired To
+        episode_count:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Episode Count
+        cast:
+          items:
+            $ref: '#/components/schemas/CastMember'
+          type: array
+          title: Cast
+          description: Voice cast, for anime in Shoko's collection.
+      type: object
+      required:
+      - anidb_id
+      - other_titles
+      - votes
+      - cast
+      title: AnimeDetail
+      description: What AniDB adds to an anime's detail page. A series is its first
+        season.
+    AudioTrack:
+      properties:
+        index:
+          type: integer
+          title: Index
+          description: The ffmpeg stream index, for an HLS switch.
+        label:
+          type: string
+          title: Label
+          description: e.g. "English · 5.1".
+        language:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Language
+        codec:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Codec
+        channels:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Channels
+        default:
+          type: boolean
+          title: Default
+          default: false
+      type: object
+      required:
+      - index
+      - label
+      title: AudioTrack
+      description: One audio option in the captions panel.
+    Availability:
+      properties:
+        status:
+          $ref: '#/components/schemas/AvailabilityStatus'
+        episodes_have:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Episodes Have
+        episodes_total:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Episodes Total
+        progress_pct:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Progress Pct
+        quality:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Quality
+        available_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Available At
+          description: When the title first became watchable on this server.
+      type: object
+      required:
+      - status
+      title: Availability
+      description: Where a title stands on the server, as every badge and chip reads
+        it.
+    AvailabilityBody:
+      properties:
+        titles:
+          items:
+            $ref: '#/components/schemas/TitleRef'
+          type: array
+          title: Titles
+          description: The titles to re-read, at most AVAILABILITY_BATCH_LIMIT of
+            them.
+      type: object
+      title: AvailabilityBody
+      description: Which titles the caller wants the current availability of.
+    AvailabilityCounts:
+      properties:
+        all:
+          type: integer
+          title: All
+        'on':
+          type: integer
+          title: 'On'
+        coming:
+          type: integer
+          title: Coming
+        not_on_server:
+          type: integer
+          title: Not On Server
+      type: object
+      required:
+      - all
+      - 'on'
+      - coming
+      - not_on_server
+      title: AvailabilityCounts
+      description: 'How many saved titles sit under each availability chip.
+
+
+        Counted after the type filter and before the availability one, so the
+
+        numbers describe what pressing each chip would show you.'
+    AvailabilityEntry:
+      properties:
+        title_id:
+          type: string
+          pattern: ^(movie|tv)-[1-9][0-9]{0,8}$
+          title: Title Id
+        availability:
+          $ref: '#/components/schemas/Availability'
+      type: object
+      required:
+      - title_id
+      - availability
+      title: AvailabilityEntry
+      description: One title's availability, as the poll endpoint reports it.
+    AvailabilityPage:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/AvailabilityEntry'
+          type: array
+          title: Items
+      type: object
+      required:
+      - items
+      title: AvailabilityPage
+      description: 'Availability for a batch of titles, read fresh.
+
+
+        A title neither Sonarr nor Radarr has is reported as missing.'
+    AvailabilityStatus:
+      type: string
+      enum:
+      - ready
+      - partial
+      - downloading
+      - requested
+      - searching
+      - missing
+      - unavailable
+      title: AvailabilityStatus
+      description: "The one availability vocabulary, shared by every surface in the\
+        \ app.\n\nValues:\n    READY: Everything is on the server.\n    PARTIAL: Some\
+        \ episodes are on the server.\n    DOWNLOADING: A download is in progress.\n\
+        \    REQUESTED: Someone asked for it and it hasn't been sent on yet.\n   \
+        \ SEARCHING: Monitored, with nothing found to grab yet.\n    MISSING: Not\
+        \ on the server, but it could be requested.\n    UNAVAILABLE: Not on the server\
+        \ and it can't be requested."
+    BatchRequestBody:
+      properties:
+        titles:
+          items:
+            $ref: '#/components/schemas/TitleRef'
+          type: array
+          title: Titles
+      type: object
+      required:
+      - titles
+      title: BatchRequestBody
+      description: Request all, from the My list banner.
+    BatchRequestResponse:
+      properties:
+        requested:
+          items:
+            $ref: '#/components/schemas/RequestResponse'
+          type: array
+          title: Requested
+        skipped:
+          type: integer
+          title: Skipped
+        failed:
+          type: integer
+          title: Failed
+      type: object
+      required:
+      - requested
+      - skipped
+      - failed
+      title: BatchRequestResponse
+      description: 'What happened to a Request all.
+
+
+        `skipped` is how many the daily quota didn''t stretch to and `failed` how
+
+        many couldn''t be requested at all, so the toast can say what actually
+
+        happened instead of claiming the whole list went through.'
+    BrowseAudio:
+      type: string
+      enum:
+      - any
+      - dub
+      title: BrowseAudio
+      description: 'The anime page''s audio filter.
+
+
+        DUB reads the audio languages Sonarr reports for the file on disk, so it
+
+        only ever narrows to anime the server actually has dubbed.'
+    BrowseAvailability:
+      type: string
+      enum:
+      - all
+      - 'on'
+      - coming
+      - not
+      title: BrowseAvailability
+      description: 'The availability chips on Browse all.
+
+
+        Four buckets over the seven availability statuses, because "is it on my
+
+        server, on its way, or neither" is the only distinction worth a filter.'
+    BrowsePage:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/TitleCard'
+          type: array
+          title: Items
+        page:
+          type: integer
+          title: Page
+          description: 1-based page number.
+        has_more:
+          type: boolean
+          title: Has More
+        genres:
+          items:
+            type: string
+          type: array
+          title: Genres
+          description: Genre names for the genre filter.
+      type: object
+      required:
+      - items
+      - page
+      - has_more
+      - genres
+      title: BrowsePage
+      description: 'One page of the Browse all grid.
+
+
+        There is no total: `has_more` is the only question Load more asks.'
+    BrowseSort:
+      type: string
+      enum:
+      - added
+      - rating
+      - year
+      - az
+      title: BrowseSort
+      description: 'Browse all''s sort order.
+
+
+        ADDED is when *this server* got the title, which is the one people
+
+        actually want and the default.'
+    CastMember:
+      properties:
+        name:
+          type: string
+          title: Name
+        character:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Character
+      type: object
+      required:
+      - name
+      title: CastMember
+      description: One performer, in billing order.
+    CrewCredit:
+      properties:
+        name:
+          type: string
+          title: Name
+        job:
+          type: string
+          title: Job
+      type: object
+      required:
+      - name
+      - job
+      title: CrewCredit
+      description: A named crew credit, e.g. job "Director".
+    DownloadStatusResponse:
+      properties:
+        status:
+          type: string
+          title: Status
+        tracked_download_state:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Tracked Download State
+        tracked_download_status:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Tracked Download Status
+        title:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Title
+        size:
+          type: number
+          title: Size
+        size_remaining:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Size Remaining
+        time_remaining:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Time Remaining
+        estimated_completion:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Estimated Completion
+        protocol:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Protocol
+        download_client:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Download Client
+        indexer:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Indexer
+        error_message:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Error Message
+      type: object
+      required:
+      - status
+      - tracked_download_state
+      - tracked_download_status
+      - title
+      - size
+      - size_remaining
+      - time_remaining
+      - estimated_completion
+      - protocol
+      - download_client
+      - indexer
+      - error_message
+      title: DownloadStatusResponse
+    EpisodeDetail:
+      properties:
+        season:
+          type: integer
+          title: Season
+        number:
+          type: integer
+          title: Number
+        name:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Name
+        overview:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Overview
+        air_date:
+          anyOf:
+          - type: string
+            format: date
+          - type: 'null'
+          title: Air Date
+        runtime:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Runtime
+        still_path:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Still Path
+        status:
+          $ref: '#/components/schemas/EpisodeStatus'
+        progress_pct:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Progress Pct
+        watch_percent:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Watch Percent
+        watched:
+          type: boolean
+          title: Watched
+          default: false
+        time_left_label:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Time Left Label
+      type: object
+      required:
+      - season
+      - number
+      - status
+      title: EpisodeDetail
+      description: One episode row in the detail page's season list.
+    EpisodeStatus:
+      type: string
+      enum:
+      - ready
+      - downloading
+      - missing
+      - upcoming
+      title: EpisodeStatus
+      description: 'Where a single episode stands.
+
+
+        Narrower than AvailabilityStatus on purpose: an episode is never
+
+        "partial", and it can be waiting to air, which a title never is. The
+
+        watched / in-progress states the design also shows on an episode row come
+
+        from the viewer''s own progress, which the streaming slice adds.'
+    HTTPValidationError:
+      properties:
+        detail:
+          items:
+            $ref: '#/components/schemas/ValidationError'
+          type: array
+          title: Detail
+      type: object
+      title: HTTPValidationError
+    HeroKicker:
+      type: string
+      enum:
+      - check
+      - sparkle
+      title: HeroKicker
+      description: 'Which icon sits next to a hero slide''s kicker line.
+
+
+        The slide says what kind of news it is - something arrived, or something
+
+        is worth a look - and the icon has to agree with the words.'
+    HeroSlide:
+      properties:
+        title_id:
+          type: string
+          pattern: ^(movie|tv)-[1-9][0-9]{0,8}$
+          title: Title Id
+        kind:
+          $ref: '#/components/schemas/TitleKind'
+        title:
+          type: string
+          title: Title
+        year:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Year
+        poster_path:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Poster Path
+        backdrop_path:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Backdrop Path
+        genres:
+          items:
+            type: string
+          type: array
+          title: Genres
+        rating:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Rating
+          description: 0-10.
+        availability:
+          $ref: '#/components/schemas/Availability'
+        in_my_list:
+          type: boolean
+          title: In My List
+          default: false
+        my_rating:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: My Rating
+        progress:
+          anyOf:
+          - $ref: '#/components/schemas/TitleProgress'
+          - type: 'null'
+        kicker:
+          type: string
+          title: Kicker
+          description: The line above the title, e.g. "Just added".
+        kicker_icon:
+          $ref: '#/components/schemas/HeroKicker'
+        overview:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Overview
+        certification:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Certification
+        runtime:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Runtime
+        season_count:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Season Count
+          description: How many seasons, when known.
+      type: object
+      required:
+      - title_id
+      - kind
+      - title
+      - genres
+      - availability
+      - kicker
+      - kicker_icon
+      title: HeroSlide
+      description: 'One slide of the hero carousel.
+
+
+        A superset of TitleCard, so the hero and the cards below it can never
+
+        disagree about a title''s availability.'
+    KindCounts:
+      properties:
+        movie:
+          type: integer
+          title: Movie
+        show:
+          type: integer
+          title: Show
+        anime:
+          type: integer
+          title: Anime
+      type: object
+      required:
+      - movie
+      - show
+      - anime
+      title: KindCounts
+      description: How many saved titles of each kind, for the type select's labels.
+    ListItemResponse:
+      properties:
+        title_id:
+          type: string
+          pattern: ^(movie|tv)-[1-9][0-9]{0,8}$
+          title: Title Id
+        in_my_list:
+          type: boolean
+          title: In My List
+        added_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Added At
+      type: object
+      required:
+      - title_id
+      - in_my_list
+      title: ListItemResponse
+      description: The saved title as it now stands, so the card can redraw from it.
+    LoginRequest:
+      properties:
+        email:
+          type: string
+          format: email
+          title: Email
+        password:
+          type: string
+          title: Password
+      type: object
+      required:
+      - email
+      - password
+      title: LoginRequest
+    Markers:
+      properties:
+        intro_start_s:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Intro Start S
+        intro_end_s:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Intro End S
+        credits_start_s:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Credits Start S
+      type: object
+      title: Markers
+      description: 'The intro and credits marks, from the file''s chapters.
+
+
+        All three are often null: most files have generic chapter names, and
+
+        guessing from position instead would put a Skip intro button over the
+
+        opening scene of every film. The player simply doesn''t offer what isn''t
+
+        here.'
+    MediaResultResponse:
+      properties:
+        media_type:
+          $ref: '#/components/schemas/MediaType'
+        id:
+          type: integer
+          title: Id
+        title:
+          type: string
+          title: Title
+        monitored:
+          type: boolean
+          title: Monitored
+        external_id:
+          type: integer
+          title: External Id
+        tmdb_id:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Tmdb Id
+        year:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Year
+        overview:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Overview
+        poster_url:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Poster Url
+        fanart_url:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Fanart Url
+        genres:
+          items:
+            type: string
+          type: array
+          title: Genres
+        runtime:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Runtime
+        rating:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Rating
+        network:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Network
+        studio:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Studio
+        download_status:
+          anyOf:
+          - $ref: '#/components/schemas/DownloadStatusResponse'
+          - type: 'null'
+      type: object
+      required:
+      - media_type
+      - id
+      - title
+      - monitored
+      - external_id
+      - tmdb_id
+      - year
+      - overview
+      - poster_url
+      - fanart_url
+      - genres
+      - runtime
+      - rating
+      - network
+      - studio
+      - download_status
+      title: MediaResultResponse
+    MediaSearchResultResponse:
+      properties:
+        media_type:
+          $ref: '#/components/schemas/MediaType'
+        title:
+          type: string
+          title: Title
+        year:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Year
+        overview:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Overview
+        already_in_library:
+          type: boolean
+          title: Already In Library
+        external_id:
+          type: integer
+          title: External Id
+        poster_url:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Poster Url
+        fanart_url:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Fanart Url
+        genres:
+          items:
+            type: string
+          type: array
+          title: Genres
+        runtime:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Runtime
+        rating:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Rating
+        network:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Network
+        studio:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Studio
+      type: object
+      required:
+      - media_type
+      - title
+      - year
+      - overview
+      - already_in_library
+      - external_id
+      - poster_url
+      - fanart_url
+      - genres
+      - runtime
+      - rating
+      - network
+      - studio
+      title: MediaSearchResultResponse
+    MediaType:
+      type: string
+      enum:
+      - series
+      - movie
+      title: MediaType
+    MessageResponse:
+      properties:
+        message:
+          type: string
+          title: Message
+      type: object
+      required:
+      - message
+      title: MessageResponse
+    MyListEntry:
+      properties:
+        title_id:
+          type: string
+          pattern: ^(movie|tv)-[1-9][0-9]{0,8}$
+          title: Title Id
+        kind:
+          $ref: '#/components/schemas/TitleKind'
+        title:
+          type: string
+          title: Title
+        year:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Year
+        poster_path:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Poster Path
+        backdrop_path:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Backdrop Path
+        genres:
+          items:
+            type: string
+          type: array
+          title: Genres
+        rating:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Rating
+          description: 0-10.
+        availability:
+          $ref: '#/components/schemas/Availability'
+        in_my_list:
+          type: boolean
+          title: In My List
+          default: false
+        my_rating:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: My Rating
+        progress:
+          anyOf:
+          - $ref: '#/components/schemas/TitleProgress'
+          - type: 'null'
+        added_at:
+          type: string
+          format: date-time
+          title: Added At
+        arrived_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Arrived At
+          description: When the title arrived, if that happened after it was saved.
+      type: object
+      required:
+      - title_id
+      - kind
+      - title
+      - genres
+      - availability
+      - added_at
+      title: MyListEntry
+      description: 'One saved title.
+
+
+        ``arrived_at`` is only set when the title became watchable *after* it was
+
+        saved - that being the thing worth telling somebody ("Arrived yesterday").
+
+        A title that was already on the server when you saved it never arrived;
+
+        it was just there.'
+    MyListPage:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/MyListEntry'
+          type: array
+          title: Items
+        arrivals:
+          items:
+            $ref: '#/components/schemas/MyListEntry'
+          type: array
+          title: Arrivals
+          description: Saved titles that arrived in the last 14 days, newest first.
+        counts:
+          $ref: '#/components/schemas/AvailabilityCounts'
+        kind_counts:
+          $ref: '#/components/schemas/KindCounts'
+        requestable:
+          items:
+            $ref: '#/components/schemas/RequestableTitle'
+          type: array
+          title: Requestable
+          description: Saved titles that aren't on the server and can be requested.
+      type: object
+      required:
+      - items
+      - arrivals
+      - counts
+      - kind_counts
+      - requestable
+      title: MyListPage
+      description: 'The whole My list page.
+
+
+        `arrivals` and `requestable` describe the *whole* list rather than the
+
+        current filters, because the rail and the banner they drive are about the
+
+        list as a whole - a banner that said "3 titles aren''t on your server" only
+
+        while a particular chip was selected would be telling a different truth
+
+        per click.'
+    NextEpisode:
+      properties:
+        season:
+          type: integer
+          title: Season
+        number:
+          type: integer
+          title: Number
+        name:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Name
+        still_path:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Still Path
+        status:
+          $ref: '#/components/schemas/EpisodeStatus'
+        progress_pct:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Progress Pct
+          description: Download progress, while it is downloading.
+        air_date:
+          anyOf:
+          - type: string
+            format: date
+          - type: 'null'
+          title: Air Date
+        playable:
+          type: boolean
+          title: Playable
+          description: Whether there is a file to play right now.
+      type: object
+      required:
+      - season
+      - number
+      - status
+      - playable
+      title: NextEpisode
+      description: 'What follows the episode being played.
+
+
+        Returned even when it isn''t playable, because the end card has something
+
+        to say either way: a countdown when it''s ready, and Request or Notify me
+
+        when it isn''t.'
+    PasswordResetRequest:
+      properties:
+        token:
+          type: string
+          title: Token
+        new_password:
+          type: string
+          title: New Password
+      type: object
+      required:
+      - token
+      - new_password
+      title: PasswordResetRequest
+      description: Redeem a reset token and set a new password.
+    PasswordResetTokenRequest:
+      properties:
+        email:
+          type: string
+          format: email
+          title: Email
+      type: object
+      required:
+      - email
+      title: PasswordResetTokenRequest
+      description: Request a reset token for an email address.
+    PlayRequest:
+      properties:
+        title_id:
+          type: string
+          pattern: ^(movie|tv)-[1-9][0-9]{0,8}$
+          title: Title Id
+        season:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Season
+        episode:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Episode
+        quality:
+          type: string
+          title: Quality
+          description: 'A quality preset id: "original", "1080p", "720p", "480p".'
+          default: original
+        audio_track:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Audio Track
+          description: The ffmpeg stream index of the audio track to use. Only honoured
+            on an HLS stream, where the server picks the track; direct play hands
+            the browser the whole file and it chooses.
+      type: object
+      required:
+      - title_id
+      title: PlayRequest
+      description: 'What to play.
+
+
+        `season` and `episode` are required together for a series and ignored for
+
+        a film. `quality` names one of the presets the settings panel offers;
+
+        "original" means direct play where the browser can manage it.'
+    PlayStart:
+      properties:
+        file_id:
+          type: string
+          pattern: ^(movie-[1-9][0-9]{0,8}|tv(-[1-9][0-9]{0,8}){3})-[0-9]{1,9}$
+          title: File Id
+        mode:
+          type: string
+          title: Mode
+          description: '"direct" or "hls".'
+        url:
+          type: string
+          title: Url
+          description: Signed stream URL - the file, or an HLS playlist.
+        expires_at:
+          type: integer
+          title: Expires At
+          description: Unix seconds at which the signature lapses, so a long film
+            can re-sign before it does rather than finding out mid-playback.
+        title:
+          type: string
+          title: Title
+        kind:
+          $ref: '#/components/schemas/TitleKind'
+        title_id:
+          type: string
+          pattern: ^(movie|tv)-[1-9][0-9]{0,8}$
+          title: Title Id
+        year:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Year
+        certification:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Certification
+        backdrop_path:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Backdrop Path
+        duration_s:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Duration S
+        quality:
+          type: string
+          title: Quality
+          description: The preset this URL is for.
+        qualities:
+          items:
+            $ref: '#/components/schemas/QualityOption'
+          type: array
+          title: Qualities
+        source_quality:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Source Quality
+          description: The file's own quality, e.g. "Bluray-1080p".
+        audio_tracks:
+          items:
+            $ref: '#/components/schemas/AudioTrack'
+          type: array
+          title: Audio Tracks
+        subtitle_tracks:
+          items:
+            $ref: '#/components/schemas/SubtitleTrack'
+          type: array
+          title: Subtitle Tracks
+        markers:
+          $ref: '#/components/schemas/Markers'
+        resume_position_s:
+          type: number
+          title: Resume Position S
+          description: Where to start. Zero for something not started or finished.
+        season:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Season
+        episode:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Episode
+        episode_name:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Episode Name
+        still_path:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Still Path
+        next_episode:
+          anyOf:
+          - $ref: '#/components/schemas/NextEpisode'
+          - type: 'null'
+        availability:
+          $ref: '#/components/schemas/Availability'
+      type: object
+      required:
+      - file_id
+      - mode
+      - url
+      - expires_at
+      - title
+      - kind
+      - title_id
+      - quality
+      - qualities
+      - audio_tracks
+      - subtitle_tracks
+      - markers
+      - resume_position_s
+      - availability
+      title: PlayStart
+      description: Everything the player needs to open.
+    Preferences:
+      properties:
+        audio_lang:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Audio Lang
+        subtitle_lang:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Subtitle Lang
+          description: A language code, or "off" for no subtitles.
+        subtitle_size:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Subtitle Size
+          description: '"S", "M", or "L".'
+        subtitle_bg:
+          anyOf:
+          - type: boolean
+          - type: 'null'
+          title: Subtitle Bg
+          description: Captions on a box rather than a shadow.
+        autoplay_next:
+          anyOf:
+          - type: boolean
+          - type: 'null'
+          title: Autoplay Next
+      type: object
+      title: Preferences
+      description: 'The player settings one user wants remembered.
+
+
+        Every field is nullable and null means "no preference": the player then
+
+        follows the file''s own default track and its own defaults for the rest.
+
+        A PUT only changes the fields it carries, so saving a caption size doesn''t
+
+        clear a chosen audio language.'
+    ProgressRequest:
+      properties:
+        file_id:
+          type: string
+          pattern: ^(movie-[1-9][0-9]{0,8}|tv(-[1-9][0-9]{0,8}){3})-[0-9]{1,9}$
+          title: File Id
+        position_s:
+          type: number
+          minimum: 0.0
+          title: Position S
+        duration_s:
+          anyOf:
+          - type: number
+            minimum: 0.0
+          - type: 'null'
+          title: Duration S
+      type: object
+      required:
+      - file_id
+      - position_s
+      title: ProgressRequest
+      description: 'One progress save.
+
+
+        Sent every ten seconds while playing and again on pause and close. The
+
+        file id rather than the title, because a show''s progress is per episode.'
+    ProgressResponse:
+      properties:
+        saved:
+          type: boolean
+          title: Saved
+        file_id:
+          type: string
+          pattern: ^(movie-[1-9][0-9]{0,8}|tv(-[1-9][0-9]{0,8}){3})-[0-9]{1,9}$
+          title: File Id
+        position_s:
+          type: number
+          title: Position S
+        percent:
+          type: integer
+          title: Percent
+        completed:
+          type: boolean
+          title: Completed
+      type: object
+      required:
+      - saved
+      - file_id
+      - position_s
+      - percent
+      - completed
+      title: ProgressResponse
+      description: 'What was stored.
+
+
+        `saved` is false when the position was too early to be worth remembering
+
+        (PROGRESS_MIN_SECONDS), which is a successful call rather than an error -
+
+        the player doesn''t need to do anything about it.'
+    QualityOption:
+      properties:
+        id:
+          type: string
+          title: Id
+        label:
+          type: string
+          title: Label
+        note:
+          type: string
+          title: Note
+          description: '"Direct play", "Repackaged", or "Converted".'
+        height:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Height
+      type: object
+      required:
+      - id
+      - label
+      - note
+      title: QualityOption
+      description: One row of the settings panel's Quality list.
+    RatingRequest:
+      properties:
+        value:
+          type: integer
+          title: Value
+          description: One of -2, -1, 1, 2.
+      type: object
+      required:
+      - value
+      title: RatingRequest
+      description: 'A thumbs rating: Hate -2, Dislike -1, Like 1, Love 2.
+
+
+        There is no 0. "No opinion" is clearing the rating, which is a DELETE -
+
+        which is also what makes "Because you loved" a query over rows that exist
+
+        rather than one that has to exclude a neutral value.'
+    RatingResponse:
+      properties:
+        title_id:
+          type: string
+          pattern: ^(movie|tv)-[1-9][0-9]{0,8}$
+          title: Title Id
+        value:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Value
+      type: object
+      required:
+      - title_id
+      - value
+      title: RatingResponse
+      description: The rating as it now stands, or null once cleared.
+    RemoveMediaRequest:
+      properties:
+        media_type:
+          $ref: '#/components/schemas/MediaType'
+        id:
+          type: integer
+          title: Id
+        delete_files:
+          type: boolean
+          title: Delete Files
+          default: false
+        add_exclusion:
+          type: boolean
+          title: Add Exclusion
+          default: false
+      type: object
+      required:
+      - media_type
+      - id
+      title: RemoveMediaRequest
+    RequestResponse:
+      properties:
+        id:
+          type: integer
+          title: Id
+        title_id:
+          type: string
+          pattern: ^(movie|tv)-[1-9][0-9]{0,8}$
+          title: Title Id
+        scope:
+          type: string
+          title: Scope
+        status:
+          type: string
+          title: Status
+        availability:
+          $ref: '#/components/schemas/AvailabilityStatus'
+        created_at:
+          type: string
+          format: date-time
+          title: Created At
+      type: object
+      required:
+      - id
+      - title_id
+      - scope
+      - status
+      - availability
+      - created_at
+      title: RequestResponse
+      description: 'What happened to one request.
+
+
+        `availability` is what the card should now show, so the client can redraw
+
+        the badge from the response rather than guessing or refetching the title.'
+    RequestScope:
+      properties:
+        title_id:
+          type: string
+          pattern: ^(movie|tv)-[1-9][0-9]{0,8}$
+          title: Title Id
+        scope:
+          type: string
+          title: Scope
+          description: title, season, or episodes.
+          default: title
+        seasons:
+          items:
+            type: integer
+            exclusiveMaximum: 1000000.0
+            minimum: 0.0
+          type: array
+          maxItems: 2000
+          title: Seasons
+        episodes:
+          items:
+            prefixItems:
+            - type: integer
+              exclusiveMaximum: 1000000.0
+              minimum: 0.0
+            - type: integer
+              exclusiveMaximum: 1000000.0
+              minimum: 0.0
+            type: array
+            maxItems: 2
+            minItems: 2
+          type: array
+          maxItems: 2000
+          title: Episodes
+          description: (season, episode number) pairs.
+      type: object
+      required:
+      - title_id
+      title: RequestScope
+      description: 'What a request asks for.
+
+
+        `title` is the whole thing and needs nothing else. `season` takes the
+
+        season numbers. `episodes` takes explicit (season, number) pairs, which is
+
+        the detail page''s "Request missing" button.'
+    RequestableTitle:
+      properties:
+        title_id:
+          type: string
+          pattern: ^(movie|tv)-[1-9][0-9]{0,8}$
+          title: Title Id
+        title:
+          type: string
+          title: Title
+        poster_path:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Poster Path
+      type: object
+      required:
+      - title_id
+      - title
+      title: RequestableTitle
+      description: 'One saved title the server hasn''t got, for the request-all banner.
+
+
+        Carries its poster because the banner stacks three of them, and it has to
+
+        be able to do that whatever the grid below is currently filtered to -
+
+        looking the art up among the visible cards would leave empty tiles the
+
+        moment somebody pressed a chip.'
+    RowsPage:
+      properties:
+        hero:
+          items:
+            $ref: '#/components/schemas/HeroSlide'
+          type: array
+          title: Hero
+        rows:
+          items:
+            $ref: '#/components/schemas/TitleRow'
+          type: array
+          title: Rows
+      type: object
+      required:
+      - hero
+      - rows
+      title: RowsPage
+      description: 'A hero carousel over a stack of rows: Home, and each Featured
+        view.'
+    SearchCounts:
+      properties:
+        all:
+          type: integer
+          title: All
+        movie:
+          type: integer
+          title: Movie
+        show:
+          type: integer
+          title: Show
+        anime:
+          type: integer
+          title: Anime
+      type: object
+      required:
+      - all
+      - movie
+      - show
+      - anime
+      title: SearchCounts
+      description: 'What each type chip says next to its label.
+
+
+        Counted after the "On my server only" switch and before the type chip, so
+
+        each number is what pressing that chip would show.'
+    SearchGenre:
+      properties:
+        kind:
+          $ref: '#/components/schemas/TitleKind'
+        genre:
+          type: string
+          title: Genre
+      type: object
+      required:
+      - kind
+      - genre
+      title: SearchGenre
+      description: 'A genre the query matched, as a link into Browse all.
+
+
+        `kind` is which category page to open it on, so the link lands on
+
+        `/movies?view=browse&genre=Horror` rather than a genre with no home.'
+    SearchResults:
+      properties:
+        query:
+          type: string
+          title: Query
+        top_result:
+          anyOf:
+          - $ref: '#/components/schemas/SearchTopResult'
+          - type: 'null'
+          description: The one title the query most likely meant.
+        genres:
+          items:
+            $ref: '#/components/schemas/SearchGenre'
+          type: array
+          title: Genres
+        groups:
+          items:
+            $ref: '#/components/schemas/TitleRow'
+          type: array
+          title: Groups
+          description: On your server, on the way, and not on your server yet.
+        counts:
+          $ref: '#/components/schemas/SearchCounts'
+        has_more:
+          type: boolean
+          title: Has More
+          description: Whether asking for another page would add any.
+        indexers_searched:
+          type: boolean
+          title: Indexers Searched
+          description: False when Prowlarr couldn't be asked, so only the server was.
+      type: object
+      required:
+      - query
+      - genres
+      - groups
+      - counts
+      - has_more
+      - indexers_searched
+      title: SearchResults
+      description: 'One search: the best answer, the genres, and everything else grouped
+        by
+
+        where it stands on the server.'
+    SearchSuggestions:
+      properties:
+        genres:
+          items:
+            $ref: '#/components/schemas/SearchGenre'
+          type: array
+          title: Genres
+          description: Genre tiles, strongest on this server first.
+        popular:
+          $ref: '#/components/schemas/TitleRow'
+          description: What is popular on the indexers. Empty until that is known.
+      type: object
+      required:
+      - genres
+      - popular
+      title: SearchSuggestions
+      description: 'The search start screen: somewhere to go before anything is typed.'
+    SearchTopResult:
+      properties:
+        title_id:
+          type: string
+          pattern: ^(movie|tv)-[1-9][0-9]{0,8}$
+          title: Title Id
+        kind:
+          $ref: '#/components/schemas/TitleKind'
+        title:
+          type: string
+          title: Title
+        year:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Year
+        poster_path:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Poster Path
+        backdrop_path:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Backdrop Path
+        genres:
+          items:
+            type: string
+          type: array
+          title: Genres
+        rating:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Rating
+          description: 0-10.
+        availability:
+          $ref: '#/components/schemas/Availability'
+        in_my_list:
+          type: boolean
+          title: In My List
+          default: false
+        my_rating:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: My Rating
+        progress:
+          anyOf:
+          - $ref: '#/components/schemas/TitleProgress'
+          - type: 'null'
+        overview:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Overview
+      type: object
+      required:
+      - title_id
+      - kind
+      - title
+      - genres
+      - availability
+      title: SearchTopResult
+      description: 'The one card that leads the page.
+
+
+        A TitleCard with the synopsis added, because the top result is given the
+
+        room to say what the title actually is - the same reason a hero slide
+
+        carries one. Everything else about it is the card the groups below show,
+
+        so the two can''t disagree.'
+    SeasonDetail:
+      properties:
+        season_number:
+          type: integer
+          title: Season Number
+        name:
+          type: string
+          title: Name
+        episodes_have:
+          type: integer
+          title: Episodes Have
+        episodes_total:
+          type: integer
+          title: Episodes Total
+        episodes:
+          items:
+            $ref: '#/components/schemas/EpisodeDetail'
+          type: array
+          title: Episodes
+      type: object
+      required:
+      - season_number
+      - name
+      - episodes_have
+      - episodes_total
+      - episodes
+      title: SeasonDetail
+      description: A season with its episodes, for the detail page's season picker.
+    SeasonSummary:
+      properties:
+        season_number:
+          type: integer
+          title: Season Number
+        name:
+          type: string
+          title: Name
+        episode_count:
+          type: integer
+          title: Episode Count
+        air_date:
+          anyOf:
+          - type: string
+            format: date
+          - type: 'null'
+          title: Air Date
+      type: object
+      required:
+      - season_number
+      - name
+      - episode_count
+      title: SeasonSummary
+      description: One season as the picker lists it, without its episodes.
+    SubtitleTrack:
+      properties:
+        id:
+          type: integer
+          title: Id
+        label:
+          type: string
+          title: Label
+          description: e.g. "English (SDH)".
+        language:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Language
+        url:
+          type: string
+          title: Url
+          description: Signed WebVTT URL for this track.
+        forced:
+          type: boolean
+          title: Forced
+          default: false
+        sdh:
+          type: boolean
+          title: Sdh
+          default: false
+        default:
+          type: boolean
+          title: Default
+          default: false
+      type: object
+      required:
+      - id
+      - label
+      - url
+      title: SubtitleTrack
+      description: 'One subtitle option.
+
+
+        `id` is the track''s position in the file''s list rather than a stream
+
+        index, because external Bazarr files have no stream index and the menu is
+
+        one list of both kinds. It is what the WebVTT URL names.'
+    TitleCard:
+      properties:
+        title_id:
+          type: string
+          pattern: ^(movie|tv)-[1-9][0-9]{0,8}$
+          title: Title Id
+        kind:
+          $ref: '#/components/schemas/TitleKind'
+        title:
+          type: string
+          title: Title
+        year:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Year
+        poster_path:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Poster Path
+        backdrop_path:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Backdrop Path
+        genres:
+          items:
+            type: string
+          type: array
+          title: Genres
+        rating:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Rating
+          description: 0-10.
+        availability:
+          $ref: '#/components/schemas/Availability'
+        in_my_list:
+          type: boolean
+          title: In My List
+          default: false
+        my_rating:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: My Rating
+        progress:
+          anyOf:
+          - $ref: '#/components/schemas/TitleProgress'
+          - type: 'null'
+      type: object
+      required:
+      - title_id
+      - kind
+      - title
+      - genres
+      - availability
+      title: TitleCard
+      description: 'The shared card shape returned by every list endpoint.
+
+
+        `in_my_list`, `my_rating`, and `progress` describe the signed-in user
+
+        rather than the title, and are loaded once per page for every card on it
+
+        (see app/services/user_state.py). They default to false/null/absent, which
+
+        is the right answer for the few places that have no user to ask about.'
+    TitleDetail:
+      properties:
+        title_id:
+          type: string
+          pattern: ^(movie|tv)-[1-9][0-9]{0,8}$
+          title: Title Id
+        kind:
+          $ref: '#/components/schemas/TitleKind'
+        title:
+          type: string
+          title: Title
+        year:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Year
+        poster_path:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Poster Path
+        backdrop_path:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Backdrop Path
+        genres:
+          items:
+            type: string
+          type: array
+          title: Genres
+        rating:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Rating
+          description: 0-10.
+        availability:
+          $ref: '#/components/schemas/Availability'
+        in_my_list:
+          type: boolean
+          title: In My List
+          default: false
+        my_rating:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: My Rating
+        progress:
+          anyOf:
+          - $ref: '#/components/schemas/TitleProgress'
+          - type: 'null'
+        imdb_id:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Imdb Id
+        overview:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Overview
+        certification:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Certification
+        runtime:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Runtime
+        tagline:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Tagline
+        cast:
+          items:
+            $ref: '#/components/schemas/CastMember'
+          type: array
+          title: Cast
+        crew:
+          items:
+            $ref: '#/components/schemas/CrewCredit'
+          type: array
+          title: Crew
+        trailer_key:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Trailer Key
+          description: YouTube key, embedded via youtube-nocookie.
+        audio_languages:
+          items:
+            type: string
+          type: array
+          title: Audio Languages
+        subtitle_languages:
+          items:
+            type: string
+          type: array
+          title: Subtitle Languages
+        seasons:
+          items:
+            $ref: '#/components/schemas/SeasonSummary'
+          type: array
+          title: Seasons
+      type: object
+      required:
+      - title_id
+      - kind
+      - title
+      - genres
+      - availability
+      - cast
+      - crew
+      - audio_languages
+      - subtitle_languages
+      - seasons
+      title: TitleDetail
+      description: 'Everything the detail page shows.
+
+
+        A superset of TitleCard, so the card the user clicked and the page they
+
+        land on can never disagree about the title''s availability.'
+    TitleKind:
+      type: string
+      enum:
+      - movie
+      - show
+      - anime
+      title: TitleKind
+      description: 'What the UI files a title under.
+
+
+        These are the three category pages. Anime is separate from shows because
+
+        it has its own page, its own Sonarr root folder, and its own dub/sub
+
+        filter.'
+    TitleProgress:
+      properties:
+        position_s:
+          type: number
+          title: Position S
+        duration_s:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Duration S
+        percent:
+          type: integer
+          title: Percent
+          description: How far through, 0-100.
+        completed:
+          type: boolean
+          title: Completed
+          description: Whether they got past PROGRESS_COMPLETE_PCT of it.
+        season:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Season
+        episode:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Episode
+        episode_label:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Episode Label
+          description: e.g. "S2 · E4".
+        episode_name:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Episode Name
+        still_path:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Still Path
+          description: Artwork URL for the episode, for still cards.
+        time_left_label:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Time Left Label
+          description: e.g. "24m left".
+        up_next:
+          type: boolean
+          title: Up Next
+          description: True when this names the *next* episode rather than one in
+            progress - the viewer finished the last one. The card shows "Up next"
+            and no progress bar.
+          default: false
+      type: object
+      required:
+      - position_s
+      - percent
+      - completed
+      title: TitleProgress
+      description: 'Where the signed-in viewer is in a title.
+
+
+        Present only once they''ve actually started it, which is what makes
+
+        `progress` on a card the same question as "should this show a progress
+
+        bar". For a series it describes one episode, named by `episode_label`.
+
+
+        The labels are built on the server rather than left to the client because
+
+        the same wording appears on a still card, an episode row, and the player''s
+
+        resume chip, and three implementations of "24m left" is three chances to
+
+        disagree.'
+    TitleRef:
+      properties:
+        title_id:
+          type: string
+          pattern: ^(movie|tv)-[1-9][0-9]{0,8}$
+          title: Title Id
+      type: object
+      required:
+      - title_id
+      title: TitleRef
+      description: The smallest way to name a title.
+    TitleRow:
+      properties:
+        id:
+          type: string
+          title: Id
+        title:
+          type: string
+          title: Title
+        subtitle:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Subtitle
+        link_label:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Link Label
+          description: Overrides the "See all" link text.
+        genre:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Genre
+        availability:
+          anyOf:
+          - $ref: '#/components/schemas/BrowseAvailability'
+          - type: 'null'
+        still:
+          type: boolean
+          title: Still
+          description: 'Render this row as 16:9 still cards rather than posters. Continue
+            watching does: the card is about an episode you are partway through, so
+            it shows that episode''s still and a progress bar, which a poster has
+            no room for.'
+          default: false
+        items:
+          items:
+            $ref: '#/components/schemas/TitleCard'
+          type: array
+          title: Items
+      type: object
+      required:
+      - id
+      - title
+      - items
+      title: TitleRow
+      description: 'One horizontal rail: a heading and the cards in it.
+
+
+        `genre` and `availability` are the row''s "See all" destination - the
+
+        filters Browse all should open with. A genre row sends you to that genre;
+
+        Coming soon and Popular-not-on-your-server send you to their chip.'
+    Token:
+      properties:
+        access_token:
+          type: string
+          title: Access Token
+        token_type:
+          type: string
+          title: Token Type
+      type: object
+      required:
+      - access_token
+      - token_type
+      title: Token
+    UserCreate:
+      properties:
+        email:
+          type: string
+          format: email
+          title: Email
+        username:
+          type: string
+          title: Username
+        password:
+          type: string
+          title: Password
+      type: object
+      required:
+      - email
+      - username
+      - password
+      title: UserCreate
+    UserResponse:
+      properties:
+        id:
+          type: integer
+          title: Id
+        email:
+          type: string
+          title: Email
+        username:
+          type: string
+          title: Username
+        is_active:
+          type: boolean
+          title: Is Active
+        email_verified:
+          type: boolean
+          title: Email Verified
+        role:
+          type: string
+          title: Role
+        created_at:
+          type: string
+          format: date-time
+          title: Created At
+        updated_at:
+          type: string
+          format: date-time
+          title: Updated At
+      type: object
+      required:
+      - id
+      - email
+      - username
+      - is_active
+      - email_verified
+      - role
+      - created_at
+      - updated_at
+      title: UserResponse
+    ValidationError:
+      properties:
+        loc:
+          items:
+            anyOf:
+            - type: string
+            - type: integer
+          type: array
+          title: Location
+        msg:
+          type: string
+          title: Message
+        type:
+          type: string
+          title: Error Type
+        input:
+          title: Input
+        ctx:
+          type: object
+          title: Context
+      type: object
+      required:
+      - loc
+      - msg
+      - type
+      title: ValidationError
+  securitySchemes:
+    OAuth2PasswordBearer:
+      type: oauth2
+      flows:
+        password:
+          scopes: {}
+          tokenUrl: /api/auth/login
