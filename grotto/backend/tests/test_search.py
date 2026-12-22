@@ -46,23 +46,29 @@ async def search(client, headers, **query) -> dict:
 
 
 async def test_one_user_leaves_a_slot_for_others(client, user_headers, monkeypatch):
-    now = most = 0
+    now = most = here = 0
 
-    async def slow(*_, indexers, **__):
-        nonlocal now, most
-        now += indexers
-        most = max(most, now)
-        await asyncio.sleep(0.05)
-        now -= indexers
+    async def slow(*_, indexers, on_server, **__):
+        nonlocal now, most, here
+        if on_server or not indexers:
+            here += 1
+        else:
+            now += 1
+            most = max(most, now)
+            # Searches of the server alone never wait for these.
+            while here < 16:
+                await asyncio.sleep(0.01)
+            now -= 1
         raise LibraryUnavailableError("done")
 
     monkeypatch.setattr(SearchService, "search", slow)
     ask = [
-        client.get("/api/search", params={"q": f"{i}", "indexers": n}, headers=user_headers)
+        client.get("/api/search", params={"q": f"{i}", **where}, headers=user_headers)
         for i in range(8)
-        for n in (True, False)
+        for where in ({}, {"indexers": False}, {"on_server": True})
     ]
-    assert {r.status_code for r in await asyncio.gather(*ask)} == {503}
+    answers = await asyncio.wait_for(asyncio.gather(*ask), timeout=5)
+    assert {r.status_code for r in answers} == {503}
     assert most == 3 < _searching._value
 
 

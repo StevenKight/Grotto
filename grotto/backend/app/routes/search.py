@@ -66,8 +66,9 @@ async def search(
         HTTPException: 503 if Sonarr and Radarr couldn't name what was found.
     """
     user_id = current_user.id
+    asks_indexers = indexers and not on_server
     try:
-        async with in_turn(request, "search", user_id) if indexers else nullcontext():
+        async with in_turn(request, "search", user_id) if asks_indexers else nullcontext():
             return await service.search(
                 db,
                 q,
