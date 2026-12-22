@@ -100,6 +100,7 @@ class ReleaseName:
     Attributes:
         external_id: Its TMDB or TVDB id, from the few indexers that give one.
         popularity: Peers on its busiest torrent, or grabs for usenet.
+        unsure: It is only a show if an anime has this name.
     """
 
     namespace: str
@@ -107,6 +108,7 @@ class ReleaseName:
     year: int | None
     external_id: int | None = None
     popularity: int = 0
+    unsure: bool = False
 
 
 _LEADING_TAG = re.compile(r"^\s*(?:\[[^\]]*\]|www\.\S+\s+-)\s*", re.I)
@@ -114,7 +116,7 @@ _SEASON = re.compile(
     r"^(.+?)[\s._\-(\[]+(?:S\d{1,3}(?:[\s._-]?E\d+)*|Seasons?[\s._]*\d+|\d{1,2}x\d{2,3})(?![a-z0-9])",
     re.I,
 )
-# "[Group] Frieren - 12 (1080p)", which only anime releases use.
+# "[Group] Frieren - 12 (1080p)", the way anime releases are named.
 _ANIME_EPISODE = re.compile(r"^(.+?)\s+-\s+\d{1,4}(?:v\d)?(?![\w.])")
 # Greedy, so the last year wins: "2001 A Space Odyssey 1968".
 _YEAR = re.compile(r"^(.+)[\s._(\[]+((?:19|20)\d{2})(?![\dpx])", re.I)
@@ -134,8 +136,11 @@ def release_name(release: dict[str, Any]) -> ReleaseName | None:
     categories = {c.get("id") for c in release.get("categories") or []}
 
     season = _SEASON.match(text)
-    if season is None and CATEGORY_ANIME in categories:
+    unsure = False
+    if season is None and any(c and c // 1000 == CATEGORY_TV // 1000 for c in categories):
         season = _ANIME_EPISODE.match(text)
+        # Few general indexers have the anime category to say it with.
+        unsure = season is not None and CATEGORY_ANIME not in categories
     head = season[1] if season else text
 
     # Past next year it is part of the name: "Blade Runner 2049".
@@ -157,6 +162,7 @@ def release_name(release: dict[str, Any]) -> ReleaseName | None:
         year=int(dated[2]) if dated else None,
         external_id=release.get("tvdbId" if season else "tmdbId") or None,
         popularity=peers or release.get("grabs") or 0,
+        unsure=unsure,
     )
 
 
@@ -243,6 +249,7 @@ class ReleaseNames:
             known = batch.setdefault(key, found)
             known.popularity = max(known.popularity, found.popularity)
             known.external_id = known.external_id or found.external_id
+            known.unsure = known.unsure and found.unsure
 
         self._more = self._batches < MAX_BATCHES and any(
             n >= RELEASE_LIMIT for n in per_indexer.values()

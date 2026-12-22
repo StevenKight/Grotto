@@ -277,6 +277,9 @@ services:
       - PROWLARR_HOST=prowlarr
       - PROWLARR_PORT=9696
       - PROWLARR_API_KEY=${PROWLARR_API_KEY}
+      - SHOKO_HOST=shoko
+      - SHOKO_PORT=8111
+      - SHOKO_API_KEY=${SHOKO_API_KEY:-}
       - MEDIA_ROOT=/media
       - HLS_CACHE_DIR=/hls
       - REQUEST_DAILY_LIMIT=${GROTTO_REQUEST_DAILY_LIMIT}

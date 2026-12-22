@@ -7,6 +7,7 @@ the start screen's genre tiles.
 
 import pytest
 
+from app.config import get_settings
 from app.services.prowlarr import normal_name, release_name
 from app.services.search import (
     TIER_CONTAINS,
@@ -15,7 +16,14 @@ from app.services.search import (
     TIER_WORD,
     relevance_tier,
 )
-from tests.conftest import PROWLARR_URL, radarr_movie, release, sonarr_series
+from tests.conftest import (
+    PROWLARR_URL,
+    SHOKO_URL,
+    SONARR_URL,
+    radarr_movie,
+    release,
+    sonarr_series,
+)
 
 
 async def search(client, headers, **query) -> dict:
@@ -76,6 +84,8 @@ class TestReleaseName:
         title = "[SubsPlease] Frieren - 12 (1080p) [ABCD].mkv"
         assert release_name(release(title, category=5070)).name == "Frieren"
         assert release_name(release(title)) is None
+        # Another kind of television has to be checked with Shoko.
+        assert release_name(release(title, category=5040)).unsure is True
 
     def test_a_name_with_neither_year_nor_season_is_skipped(self):
         assert release_name(release("matrix wallpapers")) is None
@@ -247,6 +257,48 @@ class TestResults:
         fake_prowlarr([])
         payload = await search(client, user_headers, q="dram")
         assert payload["genres"] == [{"kind": "movie", "genre": "Drama"}]
+
+
+class TestFansubReleases:
+    """Ones named "Title - 05", which only Shoko can say are anime."""
+
+    @pytest.fixture
+    def shoko(self, fake_sonarr, fake_radarr, fake_prowlarr, monkeypatch):
+        monkeypatch.setattr(get_settings(), "SHOKO_API_KEY", "test-shoko-key")
+        fake_radarr(library=[])
+        fake_sonarr(
+            library=[],
+            search=[{"tvdbId": 9, "title": "Solo Leveling", "seriesType": "anime"}],
+        )
+        return fake_prowlarr(
+            [
+                release("[Group] Ore dake Level Up na Ken 2nd Season - 05 (1080p)", category=5040),
+                release("Next Level Chef - 05 (1080p)", category=5040),
+            ]
+        )
+
+    async def test_a_japanese_name_finds_the_show(self, client, user_headers, shoko):
+        titles = [
+            {"Name": "俺だけレベルアップな件", "Language": "ja", "Type": "Official"},
+            {"Name": "Ore dake Level Up na Ken 2nd Season", "Language": "x-jat", "Type": "Main"},
+            {"Name": "Solo Leveling Season 2", "Language": "en", "Type": "Official"},
+        ]
+        shoko.add("GET", f"{SHOKO_URL}/Series/AniDB/Search", json={"List": [{"Titles": titles}]})
+        # The words of the name, so the search keeps the release.
+        payload = await search(client, user_headers, q="level")
+        assert payload["counts"]["anime"] == payload["counts"]["all"] == 1
+        terms = [
+            c.request.params["term"]
+            for c in shoko.calls
+            if c.request.url.startswith(f"{SONARR_URL}/series/lookup")
+        ]
+        assert terms == ["Solo Leveling"]
+
+    async def test_without_shoko_the_rest_still_works(self, client, user_headers, shoko):
+        shoko.add("GET", f"{SHOKO_URL}/Series/AniDB/Search", status=500)
+        payload = await search(client, user_headers, q="level")
+        assert payload["counts"]["all"] == 0
+        assert payload["indexers_searched"] is True
 
 
 class TestPaging:

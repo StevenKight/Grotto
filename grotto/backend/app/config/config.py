@@ -84,6 +84,11 @@ class Settings(BaseSettings):
     PROWLARR_PORT: int = 9696
     PROWLARR_API_KEY: str = ""
 
+    # Shoko Settings. Without a key, fansub releases go unrecognized.
+    SHOKO_HOST: str = "localhost"
+    SHOKO_PORT: int = 8111
+    SHOKO_API_KEY: str = ""
+
     # Availability cache
     # What was read about one title, its episodes included, is read again from
     # Sonarr/Radarr once it is older than this and someone opens the title.

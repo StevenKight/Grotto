@@ -85,6 +85,8 @@ async def lifespan(app: FastAPI):
         with open("openapi.yaml", "w") as f:
             yaml.dump(app.openapi(), f, allow_unicode=True, sort_keys=False)
         logger.info("OpenAPI schema written to openapi.yaml")
+        if not settings.SHOKO_API_KEY:
+            logger.warning("No SHOKO_API_KEY, so fansub releases won't be recognized")
 
         # Not under test: the suite is hermetic and a loop waking up mid-test
         # to talk to a faked Sonarr would make it anything but.

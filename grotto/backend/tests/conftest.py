@@ -35,6 +35,10 @@ os.environ.update(
         "PROWLARR_HOST": "prowlarr.test",
         "PROWLARR_PORT": "9696",
         "PROWLARR_API_KEY": "test-prowlarr-key",
+        # No key, so Shoko is only asked by the tests that set one.
+        "SHOKO_HOST": "shoko.test",
+        "SHOKO_PORT": "8111",
+        "SHOKO_API_KEY": "",
         # Generous limits so ordinary tests aren't throttled. The rate limit
         # test tightens them itself.
         "LOGIN_RATE_LIMIT": "1000",
@@ -89,6 +93,7 @@ from app.services.stream import encoder_probe, open_files, tonemap_probe  # noqa
 SONARR_URL = "http://sonarr.test:8989/api/v3"
 RADARR_URL = "http://radarr.test:7878/api/v3"
 PROWLARR_URL = "http://prowlarr.test:9696/api/v1"
+SHOKO_URL = "http://shoko.test:8111/api/v3"
 
 # The test client's origin. It needs a dot in it: http.cookiejar refuses to
 # send a cookie whose domain was set by hand for a dotless host, which would

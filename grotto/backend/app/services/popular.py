@@ -60,7 +60,7 @@ def _searches() -> list[tuple[str, int]]:
     Films are found by year. Shows rarely name one, so they are found by
     season, and by a resolution for whichever season is on now. Anime has
     fewer peers than other television, so it gets terms of its own: Crunchyroll's
-    tag, and the two languages it is often released in.
+    tag, the languages it is often released in, and a group that subtitles it.
     """
     year = datetime.now(UTC).year
     return [
@@ -71,6 +71,8 @@ def _searches() -> list[tuple[str, int]]:
         ("S02", CATEGORY_TV),
         ("CR WEB-DL", CATEGORY_TV),
         ("Dual Audio", CATEGORY_TV),
+        ("Multiple Subtitle", CATEGORY_TV),
+        ("Erai-raws", CATEGORY_TV),
     ]
 
 

@@ -53,6 +53,7 @@ from app.services.radarr import (
     RadarrClient,
     RadarrError,
 )
+from app.services.shoko import ShokoClient, ShokoError
 from app.services.sonarr import (
     SeriesResult,
     SeriesSearchResult,
@@ -484,7 +485,13 @@ class ServerLibrary:
                 return await self.title_for_release(release)
 
         found = await asyncio.gather(*map(look_up, releases), return_exceptions=True)
-        failed = [f for f in found if isinstance(f, BaseException)]
+        # Without Shoko only the releases that need it are lost.
+        unread = [f for f in found if isinstance(f, ShokoError)]
+        if unread:
+            logger.warning(f"{len(unread)} releases couldn't be recognized: {unread[0]}")
+        failed = [
+            f for f in found if isinstance(f, BaseException) and f not in unread
+        ]
         for error in failed:
             if not isinstance(error, BACKEND_ERRORS):
                 raise error
@@ -505,13 +512,16 @@ class ServerLibrary:
         """
         The title a release is of, or None if nothing matches it exactly.
 
-        Raises one of BACKEND_ERRORS if Sonarr/Radarr couldn't be asked.
+        Raises one of BACKEND_ERRORS if Sonarr/Radarr couldn't be asked, or
+        ShokoError if only Shoko could have said.
         """
         for entry in (await self.snapshot()).entries.values():
             if _is_release_of(entry.title, release):
                 return entry.title
 
-        key = (release.namespace, normal_name(release.name), release.year)
+        key = (
+            release.namespace, normal_name(release.name), release.year, release.unsure
+        )
         cached = release_cache.get(key)
         if cached is None:
             # In a tuple, because "nothing matches" is worth remembering too.
@@ -532,11 +542,19 @@ class ServerLibrary:
         if release.namespace == NAMESPACE_MOVIE:
             found = self.radarr.search_movies(f"{release.name} {release.year}")
             titles = [title_from_movie(movie) for movie in found]
-        else:
-            titles = [title_from_series(s) for s in self.sonarr.search_series(release.name)]
-        return next(
-            (t for t in titles if t.external_id and _is_release_of(t, release)), None
-        )
+            return _first_match(titles, [release])
+
+        title = None if release.unsure else self._match_series(release.name, [release])
+        if title is None:
+            names = ShokoClient().anime_titles(release.name)
+            if names:
+                known_as = [replace(release, name=name) for name in names]
+                title = self._match_series(names[0], known_as)
+        return title
+
+    def _match_series(self, term: str, releases: list[ReleaseName]) -> Title | None:
+        found = self.sonarr.search_series(term)
+        return _first_match([title_from_series(s) for s in found], releases)
 
     async def with_episodes(self, entry: LibraryEntry) -> AvailabilitySnapshot:
         """
@@ -567,6 +585,14 @@ class ServerLibrary:
             self.sonarr.get_episodes(series.id),
             self.sonarr.download_status_by_episode_id(series_ids=[series.id]),
         )
+
+
+def _first_match(titles: list[Title], releases: list[ReleaseName]) -> Title | None:
+    """The first title that any of these releases names."""
+    return next(
+        (t for t in titles if t.external_id and any(_is_release_of(t, r) for r in releases)),
+        None,
+    )
 
 
 def _is_release_of(title: Title, release: ReleaseName) -> bool:
