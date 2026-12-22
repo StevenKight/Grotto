@@ -23,15 +23,15 @@ from app.services.library import episode_cache, lookup_cache, snapshot_cache
 from tests.conftest import (
     PROWLARR_URL,
     SHOKO_URL,
-    SONARR_URL,
     SONARR_LIBRARY,
+    SONARR_URL,
     TMDB_URL,
     UNKNOWN_ID,
     radarr_movie,
     release,
     sonarr_episode,
-    sonarr_series,
     sonarr_queue_entry,
+    sonarr_series,
 )
 
 
@@ -124,7 +124,7 @@ class TestAnimeDetail:
             "aired_to": "2019-09",
             "episode_count": 25,
             "cast": [
-                {"name": "Iwami Manaka", "character": "Honda Tooru", "profile_path": None}
+                {"name": "Iwami Manaka", "character": "Honda Tooru"}
             ],
         }
         refresh = next(c for c in shoko.calls if c.request.method == "POST")

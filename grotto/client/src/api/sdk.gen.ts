@@ -306,7 +306,7 @@ export const clearRatingApiMeRatingsTitleIdDelete = <ThrowOnError extends boolea
  * Rate a title: Hate -2, Dislike -1, Like 1, Love 2.
  *
  * Raises:
- * HTTPException: 422 if the value isn't
+ * HTTPException: 404 if there is no such title, 422 if the value isn't
  * one of the four levels.
  */
 export const rateTitleApiMeRatingsTitleIdPut = <ThrowOnError extends boolean = false>(options: Options<RateTitleApiMeRatingsTitleIdPutData, ThrowOnError>) => (options.client ?? client).put<RateTitleApiMeRatingsTitleIdPutResponses, RateTitleApiMeRatingsTitleIdPutErrors, ThrowOnError>({
@@ -325,12 +325,15 @@ export const rateTitleApiMeRatingsTitleIdPut = <ThrowOnError extends boolean = f
  * Record how far through a file the viewer is.
  *
  * Called every ten seconds while playing, and again on pause and on close,
- * so this is the hottest write in the app: one upsert, no reads around it.
+ * so this is the hottest write in the app.
  *
  * A position under PROGRESS_MIN_SECONDS is dropped rather than stored, and
  * the response says so with `saved: false`. That is a successful call -
  * opening something and closing it is not watching it, and there is nothing
  * the player needs to do about it.
+ *
+ * Raises:
+ * HTTPException: 404 for the first save of something the server hasn't got.
  */
 export const saveProgressApiMeProgressPut = <ThrowOnError extends boolean = false>(options: Options<SaveProgressApiMeProgressPutData, ThrowOnError>) => (options.client ?? client).put<SaveProgressApiMeProgressPutResponses, SaveProgressApiMeProgressPutErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],

@@ -313,10 +313,6 @@ export type CastMember = {
      * Character
      */
     character?: string | null;
-    /**
-     * Profile Path
-     */
-    profile_path?: string | null;
 };
 
 /**
@@ -1528,10 +1524,6 @@ export type SeasonDetail = {
      */
     name: string;
     /**
-     * Overview
-     */
-    overview?: string | null;
-    /**
      * Episodes Have
      */
     episodes_have: number;
@@ -1567,10 +1559,6 @@ export type SeasonSummary = {
      * Air Date
      */
     air_date?: string | null;
-    /**
-     * Poster Path
-     */
-    poster_path?: string | null;
 };
 
 /**

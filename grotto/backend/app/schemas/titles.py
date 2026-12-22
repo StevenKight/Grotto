@@ -134,7 +134,6 @@ class CastMember(BaseModel):
 
     name: str
     character: str | None = None
-    profile_path: str | None = None
 
 
 class CrewCredit(BaseModel):
@@ -151,7 +150,6 @@ class SeasonSummary(BaseModel):
     name: str
     episode_count: int
     air_date: date | None = None
-    poster_path: str | None = None
 
 
 class EpisodeDetail(BaseModel):
@@ -178,7 +176,6 @@ class SeasonDetail(BaseModel):
 
     season_number: int
     name: str
-    overview: str | None = None
     episodes_have: int
     episodes_total: int
     episodes: list[EpisodeDetail]

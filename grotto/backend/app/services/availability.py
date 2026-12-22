@@ -78,7 +78,6 @@ class EpisodeAvailability:
 
     season: int
     number: int
-    sonarr_episode_id: int | None
     has_file: bool
     air_date: date | None
     monitored: bool
@@ -100,7 +99,6 @@ class AvailabilitySnapshot:
 
     status: AvailabilityStatus
     source: str | None = None
-    source_id: int | None = None
     episodes_have: int | None = None
     episodes_total: int | None = None
     progress_pct: int | None = None
@@ -290,7 +288,6 @@ def resolve_movie(movie: MovieResult | None) -> AvailabilitySnapshot:
     snapshot = AvailabilitySnapshot(
         status=AvailabilityStatus.MISSING,
         source="radarr",
-        source_id=movie.id,
         quality=_quality_name(file_record),
         audio_languages=audio,
         subtitle_languages=subtitles,
@@ -374,7 +371,6 @@ def resolve_series(
     snapshot = AvailabilitySnapshot(
         status=AvailabilityStatus.MISSING,
         source="sonarr",
-        source_id=series.id,
         episodes_have=have,
         episodes_total=total,
         quality=quality,
@@ -462,7 +458,6 @@ def _resolve_episodes(
             EpisodeAvailability(
                 season=record.get("seasonNumber", 0),
                 number=record.get("episodeNumber", 0),
-                sonarr_episode_id=episode_id,
                 has_file=has_file,
                 air_date=air_date,
                 monitored=bool(record.get("monitored")),

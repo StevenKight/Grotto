@@ -206,7 +206,7 @@ services:
   # ----------------------------------------------------------------------------
   #  GROTTO DB — Postgres for the Grotto API
   #
-  #  Holds users, stored titles, availability, requests, lists, and
+  #  Holds users, their requests, lists and ratings, and
   #  watch progress. Internal only: nothing outside the compose network
   #  needs to reach it.
   # ----------------------------------------------------------------------------

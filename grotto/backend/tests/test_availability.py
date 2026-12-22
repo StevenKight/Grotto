@@ -88,7 +88,6 @@ class TestMovieRules:
         snapshot = resolve_movie(movie_result())
         assert snapshot.status is AvailabilityStatus.READY
         assert snapshot.source == "radarr"
-        assert snapshot.source_id == 7
         assert snapshot.quality == "Bluray-1080p"
 
     def test_ready_carries_media_languages(self):

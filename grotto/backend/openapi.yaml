@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
-  title: FastAPI
-  description: FastAPI
+  title: Grotto
+  description: A front end for a self-hosted Sonarr, Radarr, and Bazarr stack.
   version: 1.0.0
 paths:
   /api/auth/register:
@@ -488,7 +488,8 @@ paths:
       - me
       summary: Rate Title
       description: "Rate a title: Hate -2, Dislike -1, Like 1, Love 2.\n\nRaises:\n\
-        \    HTTPException: 422 if the value isn't\n        one of the four levels."
+        \    HTTPException: 404 if there is no such title, 422 if the value isn't\n\
+        \        one of the four levels."
       operationId: rate_title_api_me_ratings__title_id__put
       security:
       - OAuth2PasswordBearer: []
@@ -553,21 +554,14 @@ paths:
       tags:
       - me
       summary: Save Progress
-      description: 'Record how far through a file the viewer is.
-
-
-        Called every ten seconds while playing, and again on pause and on close,
-
-        so this is the hottest write in the app: one upsert, no reads around it.
-
-
-        A position under PROGRESS_MIN_SECONDS is dropped rather than stored, and
-
-        the response says so with `saved: false`. That is a successful call -
-
-        opening something and closing it is not watching it, and there is nothing
-
-        the player needs to do about it.'
+      description: "Record how far through a file the viewer is.\n\nCalled every ten\
+        \ seconds while playing, and again on pause and on close,\nso this is the\
+        \ hottest write in the app.\n\nA position under PROGRESS_MIN_SECONDS is dropped\
+        \ rather than stored, and\nthe response says so with `saved: false`. That\
+        \ is a successful call -\nopening something and closing it is not watching\
+        \ it, and there is nothing\nthe player needs to do about it.\n\nRaises:\n\
+        \    HTTPException: 404 for the first save of something the server hasn't\
+        \ got."
       operationId: save_progress_api_me_progress_put
       requestBody:
         content:
@@ -1800,11 +1794,6 @@ components:
           - type: string
           - type: 'null'
           title: Character
-        profile_path:
-          anyOf:
-          - type: string
-          - type: 'null'
-          title: Profile Path
       type: object
       required:
       - name
@@ -3212,11 +3201,6 @@ components:
         name:
           type: string
           title: Name
-        overview:
-          anyOf:
-          - type: string
-          - type: 'null'
-          title: Overview
         episodes_have:
           type: integer
           title: Episodes Have
@@ -3254,11 +3238,6 @@ components:
             format: date
           - type: 'null'
           title: Air Date
-        poster_path:
-          anyOf:
-          - type: string
-          - type: 'null'
-          title: Poster Path
       type: object
       required:
       - season_number
