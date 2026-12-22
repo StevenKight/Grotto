@@ -294,7 +294,6 @@ class RequestService:
         invalidate that, once however many they send.
         """
         request.attempts += 1
-        now = utcnow()
 
         try:
             await asyncio.to_thread(self._send, request)
@@ -312,12 +311,13 @@ class RequestService:
                 delay = RETRY_BACKOFF_MINUTES[
                     min(request.attempts - 1, len(RETRY_BACKOFF_MINUTES) - 1)
                 ]
-                request.next_attempt_at = now + timedelta(minutes=delay)
+                request.next_attempt_at = utcnow() + timedelta(minutes=delay)
             await db.commit()
             return False
 
         request.status = REQUEST_SENT
-        request.dispatched_at = now
+        # Taken after sending, so a library copy read meanwhile counts as older.
+        request.dispatched_at = utcnow()
         request.next_attempt_at = None
         request.last_error = None
         await db.commit()
@@ -486,6 +486,8 @@ class RequestService:
         Close out requests for titles that have arrived.
 
         Called when a snapshot shows a requested title is now on the server.
+        Only sent ones: a show with some of its episodes counts as on the
+        server, and a request for the rest may still be waiting to go out.
         The notification that goes with it is a later slice's; this is the
         state change it will read.
         """
@@ -494,7 +496,7 @@ class RequestService:
         requests = await db.scalars(
             select(Request).where(
                 _is_one_of(keys),
-                Request.status.in_(REQUEST_OPEN_STATUSES),
+                Request.status == REQUEST_SENT,
             )
         )
         now = utcnow()

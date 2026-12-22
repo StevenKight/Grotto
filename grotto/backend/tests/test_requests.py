@@ -17,6 +17,7 @@ What these guard, beyond "it returns 200":
 """
 
 import asyncio
+import json
 import os
 import time
 from datetime import timedelta
@@ -41,8 +42,11 @@ from app.db.models import (
 from app.services.library import snapshot_cache
 from app.services.requests import RequestQuotaError, RequestService
 from tests.conftest import (
+    RADARR_URL,
     SONARR_LOOKUP,
+    SONARR_URL,
     UNKNOWN_ID,
+    radarr_movie,
     sonarr_episode,
     sonarr_series,
 )
@@ -152,8 +156,6 @@ class TestRequestingAMovie:
         )
 
         add = calls_to(mock_requests, "POST", "/movie")[0]
-        import json
-
         payload = json.loads(add.request.body)
         assert payload["rootFolderPath"] == "/media/movies"
         assert payload["addOptions"]["searchForMovie"] is True
@@ -227,8 +229,6 @@ class TestRequestingAShow:
         )
         assert response.status_code == 200, response.text
 
-        import json
-
         monitor = json.loads(
             calls_to(mock_requests, "PUT", "/episode/monitor")[0].request.body
         )
@@ -263,8 +263,6 @@ class TestRequestingAShow:
             headers=user_headers,
         )
 
-        import json
-
         monitor = json.loads(
             calls_to(mock_requests, "PUT", "/episode/monitor")[0].request.body
         )
@@ -296,8 +294,6 @@ class TestRequestingAShow:
             headers=user_headers,
         )
 
-        import json
-
         add = json.loads(calls_to(mock_requests, "POST", "/series")[0].request.body)
         assert add["addOptions"]["monitor"] == "none"
         assert add["addOptions"]["searchForMissingEpisodes"] is False
@@ -320,8 +316,6 @@ class TestAnimeRootFolder:
         )
         assert response.status_code == 200, response.text
 
-        import json
-
         add = json.loads(calls_to(mock_requests, "POST", "/series")[0].request.body)
         assert add["rootFolderPath"] == "/media/anime"
 
@@ -329,6 +323,86 @@ class TestAnimeRootFolder:
 # ---------------------------------------------------------------------------
 # Failure and retries
 # ---------------------------------------------------------------------------
+
+
+class TestStoppedTitles:
+    """In Radarr or Sonarr, but unmonitored, so nothing is looking for it."""
+
+    @staticmethod
+    def sent(mock, method, path):
+        return json.loads(calls_to(mock, method, path)[0].request.body)
+
+    async def test_a_film_is_looked_for_again(
+        self, client, user_headers, fake_sonarr, fake_radarr
+    ):
+        fake_sonarr()
+        mock = fake_radarr(
+            library=[radarr_movie(5, 27205, "Inception", has_file=False, monitored=False)]
+        )
+        mock.add("PUT", f"{RADARR_URL}/movie/editor", json=[], status=202)
+        mock.add("POST", f"{RADARR_URL}/command", json={"id": 1}, status=201)
+        await client.post(
+            "/api/requests", json={"title_id": "movie-27205"}, headers=user_headers
+        )
+        assert self.sent(mock, "PUT", "/movie/editor") == {"movieIds": [5], "monitored": True}
+        assert self.sent(mock, "POST", "/command") == {"name": "MoviesSearch", "movieIds": [5]}
+
+    async def test_a_show_is_looked_for_again(
+        self, client, user_headers, fake_sonarr, fake_radarr
+    ):
+        fake_radarr()
+        mock = fake_sonarr(
+            library=[sonarr_series(12, 81189, "Show", monitored=False, have=0, total=9)]
+        )
+        mock.add("POST", f"{SONARR_URL}/seasonpass", json={}, status=202)
+        await client.post(
+            "/api/requests", json={"title_id": "tv-81189"}, headers=user_headers
+        )
+        assert self.sent(mock, "POST", "/seasonpass") == {
+            "series": [{"id": 12, "monitored": True}],
+            "monitoringOptions": {"monitor": "all"},
+        }
+        assert self.sent(mock, "POST", "/command") == {"name": "SeriesSearch", "seriesId": 12}
+
+
+async def test_a_request_is_dated_after_it_was_sent(
+    client, user_headers, db, fake_sonarr, fake_radarr, monkeypatch
+):
+    """Or a library copy read during a slow send could cancel it."""
+    fake_sonarr()
+    fake_radarr()
+    done = []
+    monkeypatch.setattr(
+        RequestService, "_send", lambda *_: (time.sleep(0.05), done.append(utcnow()))
+    )
+    await client.post("/api/requests", json={"title_id": "movie-27205"}, headers=user_headers)
+    row = await db.scalar(select(Request))
+    assert row.dispatched_at.replace(tzinfo=None) >= done[0].replace(tzinfo=None)
+
+
+async def test_a_waiting_request_is_not_closed_by_a_partial_show(
+    client, user_headers, session_factory, fake_sonarr, fake_radarr
+):
+    """Home settles requests, and a show with some episodes is on the server."""
+    fake_radarr()
+    mock = fake_sonarr(
+        library=[sonarr_series(12, 81189, "Show", have=1, total=2)],
+        episodes=[sonarr_episode(1), sonarr_episode(2, episode_id=502, has_file=False)],
+    )
+    mock.replace("PUT", f"{SONARR_URL}/episode/monitor", status=500)
+    asked = {"title_id": "tv-81189", "scope": "episodes", "episodes": [[1, 2]]}
+    response = await client.post("/api/requests", json=asked, headers=user_headers)
+    assert response.json()["status"] == REQUEST_PENDING
+
+    await client.get("/api/home", headers=user_headers)
+
+    mock.replace("PUT", f"{SONARR_URL}/episode/monitor", status=202)
+    async with session_factory() as session:
+        row = await session.scalar(select(Request))
+        assert row.status == REQUEST_PENDING
+        row.next_attempt_at = utcnow()
+        await session.commit()
+        assert await RequestService().dispatch_pending(session) == 1
 
 
 class TestDispatchFailure:

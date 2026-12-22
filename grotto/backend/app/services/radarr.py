@@ -312,9 +312,9 @@ class RadarrClient:
         Add a movie to the library by its TMDB id alone.
 
         What a request needs, as opposed to add_movie(): no search term and no
-        result to pick from. A movie already in the library is returned as it
-        stands rather than raising, because two people requesting the same film
-        is a normal thing to happen and the second one shouldn't see an error.
+        result to pick from. A movie already in the library is not an error,
+        because two people requesting the same film is a normal thing to
+        happen. One that Radarr had stopped looking for is looked for again.
 
         Args:
             tmdb_id: The TMDB movie id to add.
@@ -329,6 +329,8 @@ class RadarrClient:
         """
         existing = self.find_in_library_by_tmdb_id(tmdb_id)
         if existing is not None:
+            if monitored and not existing.monitored and not existing.raw.get("hasFile"):
+                self._look_again(existing.id, search_now)
             return existing
 
         match = self.lookup_by_tmdb_id(tmdb_id)
@@ -343,6 +345,15 @@ class RadarrClient:
             minimum_availability=minimum_availability,
             search_now=search_now,
         )
+
+    def _look_again(self, movie_id: int, search_now: bool) -> None:
+        self._request(
+            "PUT", "/movie/editor", json={"movieIds": [movie_id], "monitored": True}
+        )
+        if search_now:
+            self._request(
+                "POST", "/command", json={"name": "MoviesSearch", "movieIds": [movie_id]}
+            )
 
     # ------------------------------------------------------------------
     # Removing

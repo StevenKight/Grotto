@@ -36,6 +36,8 @@ import { cn } from '@/lib/utils'
 
 const AVAILABILITIES: BrowseAvailability[] = ['all', 'on', 'coming', 'not']
 const SORTS: BrowseSort[] = ['added', 'az', 'rating']
+/** The most titles the server takes in one batch. */
+const MAX_BATCH = 100
 const KINDS: TitleKind[] = ['movie', 'show', 'anime']
 
 const CHIPS: { value: BrowseAvailability; label: string; dot?: string }[] = [
@@ -322,22 +324,31 @@ function RequestAllBanner({
 
   async function requestAll() {
     setSending(true)
+    const titles = page.requestable.map(({ title_id }) => ({ title_id }))
+    let requested = 0
+    let skipped = 0
+    let failed = 0
     try {
-      const { data } = await requestBatch({
-        body: {
-          titles: page.requestable.map(({ title_id }) => ({ title_id })),
-        },
-        throwOnError: true,
-      })
-
-      for (const request of data?.requested ?? []) {
-        apply(request.title_id, {
-          availability: { status: request.availability },
+      for (let i = 0; i < titles.length && !skipped; i += MAX_BATCH) {
+        const { data } = await requestBatch({
+          body: { titles: titles.slice(i, i + MAX_BATCH) },
+          throwOnError: true,
         })
+        for (const request of data.requested) {
+          apply(request.title_id, {
+            availability: { status: request.availability },
+          })
+        }
+        requested += data.requested.length
+        skipped += data.skipped
+        failed += data.failed
       }
-      showToast(summarise(data?.requested.length ?? 0, data?.skipped ?? 0, data?.failed ?? 0))
+      // Out of requests, so the batches after that one weren't sent.
+      if (skipped) skipped = titles.length - requested - failed
+      showToast(summarise(requested, skipped, failed))
       onRequested()
     } catch {
+      if (requested) onRequested()
       showToast("Those couldn't be requested right now. Try again in a moment.")
     } finally {
       setSending(false)

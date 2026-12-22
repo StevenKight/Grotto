@@ -354,9 +354,9 @@ class SonarrClient:
 
         What a request needs, as opposed to add_series(): no search term, no
         result to pick from, and no chance of adding the wrong show. A show
-        already in the library is returned as it stands rather than raising,
-        because two people requesting the same show is a normal thing to
-        happen and the second one shouldn't see an error.
+        already in the library is not an error, because two people requesting
+        the same show is a normal thing to happen. One that Sonarr had stopped
+        looking for is looked for again, if all of it is wanted.
 
         Args:
             tvdb_id: TheTVDB id to add.
@@ -373,6 +373,8 @@ class SonarrClient:
         """
         existing = self.find_in_library_by_tvdb_id(tvdb_id)
         if existing is not None:
+            if monitored and search_now and not existing.monitored:
+                self._look_again(existing.id)
             return existing
 
         match = self.lookup_by_tvdb_id(tvdb_id)
@@ -387,6 +389,20 @@ class SonarrClient:
             season_folder=season_folder,
             search_now=search_now,
             monitor=monitor,
+        )
+
+    def _look_again(self, series_id: int) -> None:
+        """Monitor every episode but the specials, and search for them."""
+        self._request(
+            "POST",
+            "/seasonpass",
+            json={
+                "series": [{"id": series_id, "monitored": True}],
+                "monitoringOptions": {"monitor": "all"},
+            },
+        )
+        self._request(
+            "POST", "/command", json={"name": "SeriesSearch", "seriesId": series_id}
         )
 
     # ------------------------------------------------------------------
