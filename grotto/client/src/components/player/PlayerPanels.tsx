@@ -268,7 +268,7 @@ export function SettingsPanel({
           options={SPEED_OPTIONS.map((rate) => ({ value: rate, label: `${rate}×` }))}
         />
 
-        {payload.kind !== 'movie' && (
+        {payload.title_id.startsWith('tv-') && (
           <>
             <Heading gap>Next episode</Heading>
             <Segmented

@@ -778,6 +778,12 @@ class TestPlayMovie:
         assert payload["duration_s"] == pytest.approx(5175.2)
         assert payload["resume_position_s"] == 0.0
 
+    async def test_a_film_is_never_an_episode(self, client, user_headers, movie_server):
+        asked = {"title_id": "movie-603", "season": 1, "episode": 1}
+        response = await client.post("/api/play", json=asked, headers=user_headers)
+        payload = response.json()
+        assert (payload["season"], payload["episode"]) == (None, None)
+
     async def test_hevc_file_gets_hls(self, client, user_headers, movie_server):
         movie_server(video_codec="hevc", container="matroska,webm")
         payload = (

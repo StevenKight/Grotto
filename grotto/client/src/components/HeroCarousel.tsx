@@ -135,7 +135,7 @@ function Slide({
   const backdrop = artUrl(slide.backdrop_path, 'w1280')
   const playable = isPlayable(state.availability)
   const Kicker = slide.kicker_icon === 'check' ? Check : Sparkles
-  const isSeries = slide.kind !== 'movie'
+  const isSeries = slide.title_id.startsWith('tv-')
 
   return (
     <div

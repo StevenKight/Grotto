@@ -46,7 +46,7 @@ export default function StillCard({
       backdropPath: item.backdrop_path,
     })
 
-  const label = `${playLabel(progress, item.kind !== 'movie')} ${item.title}`
+  const label = `${playLabel(progress, item.title_id.startsWith('tv-'))} ${item.title}`
   const bar = watchedFraction(progress)
 
   return (

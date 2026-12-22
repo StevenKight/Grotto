@@ -40,7 +40,7 @@ export default function CardOverlay({
 
   const playable = isPlayable(state.availability)
   const note = overlayNote(state.availability)
-  const isSeries = item.kind !== 'movie'
+  const isSeries = item.title_id.startsWith('tv-')
 
   return (
     <>

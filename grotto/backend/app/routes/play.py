@@ -275,8 +275,9 @@ async def _play_start(
             credits_start_s=probe.credits_start_s,
         ),
         resume_position_s=await progress.resume_position(db, user_id, media_file.id),
-        season=season,
-        episode=episode,
+        # A film has neither, whatever was asked for.
+        season=season if title.is_series else None,
+        episode=episode if title.is_series else None,
         episode_name=current.name if current else None,
         still_path=current.still_path if current else None,
         next_episode=_next_episode(

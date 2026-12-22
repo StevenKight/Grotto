@@ -250,7 +250,7 @@ function RateCard({
   return (
     <div className={CARD} role="region" aria-label="Rate this title">
       <h4 className={KICKER}>
-        {payload.kind === 'movie' ? 'Finished' : 'Season finale'}
+        {payload.title_id.startsWith('tv-') ? 'Season finale' : 'Finished'}
       </h4>
       <div className="text-[14.5px] font-semibold leading-tight">
         How was {payload.title}?
