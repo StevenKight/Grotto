@@ -284,7 +284,7 @@ export type BrowsePage = {
     /**
      * Genres
      *
-     * Genre names for the genre filter. Empty for now.
+     * Genre names for the genre filter.
      */
     genres: Array<string>;
 };

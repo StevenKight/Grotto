@@ -1758,7 +1758,7 @@ components:
             type: string
           type: array
           title: Genres
-          description: Genre names for the genre filter. Empty for now.
+          description: Genre names for the genre filter.
       type: object
       required:
       - items

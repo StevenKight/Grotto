@@ -681,6 +681,10 @@ class ServerLibrary:
         if snapshot is None:
             try:
                 async with _reading:
+                    # Another page may have read them while this one waited.
+                    snapshot = episode_cache.get(key)
+                    if snapshot is not None:
+                        return snapshot
                     snapshot = await asyncio.to_thread(self._read_episodes, entry.series)
             except BACKEND_ERRORS as e:
                 logger.warning(f"Episodes of '{entry.title.title}' couldn't be read: {e}")

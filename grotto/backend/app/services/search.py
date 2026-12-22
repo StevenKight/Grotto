@@ -29,7 +29,7 @@ from app.schemas.titles import TitleCard, TitleKind
 # The same four availability buckets Browse all and My list use. Imported
 # rather than restated: a search group that disagreed with a browse chip about
 # what "on the way" means would be a bug nobody would think to look for.
-from app.services.browse import CHIP_STATUSES, ROW_LIMIT
+from app.services.browse import ROW_LIMIT
 from app.services.library import (
     LibrarySnapshot,
     ServerLibrary,
@@ -42,6 +42,7 @@ from app.services.popular import popular_so_far
 from app.services.prowlarr import PROWLARR_ERRORS, ReleaseNames
 from app.services.requests import RequestService
 from app.services.titles import TitleService
+from app.services.user_state import CHIP_STATUSES
 from app.utils.logger import setup_logger
 
 logger = setup_logger(__name__)

@@ -15,13 +15,22 @@ What these guard, beyond "it returns 200":
   only thing Load more can read.
 """
 
+import asyncio
 import time
 
 import pytest
 
 from app.schemas.titles import TitleKind
 from app.services.browse import BrowseService
-from app.services.library import LOOKUPS_AT_ONCE, release_cache
+from app.services.library import (
+    LOOKUPS_AT_ONCE,
+    LibraryEntry,
+    ServerLibrary,
+    _reading,
+    episode_cache,
+    release_cache,
+    title_from_series,
+)
 from app.services.popular import _searches, refresh_popular
 from app.services.prowlarr import CATEGORY_TV, ProwlarrClient, ProwlarrError
 from app.services.sonarr import SonarrClient
@@ -402,6 +411,22 @@ class TestBrowseFilters:
         response = await client.get("/api/browse/show?audio=dub", headers=user_headers)
         assert response.status_code == 200, response.text
         assert 1 < most <= LOOKUPS_AT_ONCE
+
+    async def test_episodes_read_while_waiting_are_not_read_again(self, monkeypatch):
+        monkeypatch.setattr(
+            SonarrClient, "get_episodes", lambda *_, **__: pytest.fail("read again")
+        )
+        series = SonarrClient(api_key="x")._to_series_result(SONARR[2], None)
+        entry = LibraryEntry(title_from_series(series), None, None, series)
+        slots = _reading._value
+        for _ in range(slots):
+            await _reading.acquire()
+        waiting = asyncio.create_task(ServerLibrary().with_episodes(entry))
+        await asyncio.sleep(0)
+        episode_cache.set(entry.title.key, "already read", 60)
+        for _ in range(slots):
+            _reading.release()
+        assert await waiting == "already read"
 
     async def test_the_genre_menu_offers_what_this_kind_has(
         self, client, user_headers, server

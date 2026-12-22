@@ -137,5 +137,5 @@ class BrowsePage(BaseModel):
     page: int = Field(description="1-based page number.")
     has_more: bool
     genres: list[str] = Field(
-        description="Genre names for the genre filter. Empty for now."
+        description="Genre names for the genre filter."
     )

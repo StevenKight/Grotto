@@ -38,7 +38,7 @@ from app.schemas.browse import (
     TitleRow,
 )
 from app.schemas.titles import TitleCard, TitleKind
-from app.services.availability import AvailabilitySnapshot, AvailabilityStatus
+from app.services.availability import AvailabilitySnapshot
 from app.services.library import (
     LibraryEntry,
     LibrarySnapshot,
@@ -50,7 +50,7 @@ from app.services.popular import popular_so_far, popular_titles
 from app.services.progress import WatchProgressService
 from app.services.requests import RequestService
 from app.services.titles import TitleService
-from app.services.user_state import UserTitleState
+from app.services.user_state import CHIP_STATUSES, UserTitleState
 
 # How many popular titles a hero shows after the server's own.
 POPULAR_SLIDES = 3
@@ -60,22 +60,6 @@ POPULAR_SLIDES = 3
 ROW_LIMIT = 20
 # Genre rails on a Featured view, by how much of that genre the server has.
 FEATURED_GENRE_ROWS = 6
-# Which statuses each availability chip covers.
-CHIP_STATUSES: dict[BrowseAvailability, tuple[AvailabilityStatus, ...]] = {
-    BrowseAvailability.ON_SERVER: (
-        AvailabilityStatus.READY,
-        AvailabilityStatus.PARTIAL,
-    ),
-    BrowseAvailability.COMING_SOON: (
-        AvailabilityStatus.DOWNLOADING,
-        AvailabilityStatus.REQUESTED,
-        AvailabilityStatus.SEARCHING,
-    ),
-    BrowseAvailability.NOT_ON_SERVER: (
-        AvailabilityStatus.MISSING,
-        AvailabilityStatus.UNAVAILABLE,
-    ),
-}
 
 # What counts as a dub. Sonarr reports mediaInfo languages as plain names.
 ORIGINAL_AUDIO = {"japanese", "ja", "jpn"}
