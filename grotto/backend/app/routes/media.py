@@ -12,8 +12,8 @@ Endpoints:
 
 These are a window onto Sonarr and Radarr as they actually are, which is a
 thing an admin wants when something looks wrong and nothing the UI needs:
-Grotto's own screens read TMDB metadata joined with the availability snapshot
-(see app/services/titles.py), and adding a title is `POST /requests`, which
+Grotto's own screens read a cached copy of both libraries
+(see app/services/library.py), and adding a title is `POST /requests`, which
 records who asked, applies the quota, and adds by id rather than by name.
 
 Security:
@@ -22,6 +22,7 @@ Security:
 """
 
 from fastapi import APIRouter, Depends, HTTPException, status
+from requests import RequestException
 
 from app.db.models import User
 from app.routes.auth import get_current_admin
@@ -37,7 +38,7 @@ from app.services.sonarr import SonarrError
 
 router = APIRouter(prefix="/media", tags=["media"])
 
-BackendErrors = (MediaError, SonarrError, RadarrError)
+BackendErrors = (MediaError, SonarrError, RadarrError, RequestException)
 
 
 def get_media_client() -> MediaClient:
