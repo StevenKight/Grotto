@@ -26,7 +26,7 @@ from datetime import datetime
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
-from app.db.models import Request
+from app.db.models import SCOPE_TITLE, Request
 from app.schemas.browse import (
     BrowseAudio,
     BrowseAvailability,
@@ -230,9 +230,21 @@ class BrowseService:
         if not requests:
             return []
 
+        snapshots = {r.title_key: library.availability(r.title_key) for r in requests}
+        # Only its episodes say whether part of a show has arrived.
+        in_part = [
+            library.entries[key]
+            for key in {r.title_key for r in requests if r.scope != SCOPE_TITLE}
+            if key in library.entries and snapshots[key].is_on_server
+        ]
+        if in_part:
+            await db.commit()  # Not held while Sonarr answers.
+            read = await self.library.with_all_episodes(in_part)
+            snapshots.update((e.title.key, s) for e, s in zip(in_part, read))
+
         await RequestService.reconcile(
             db,
-            {r.title_key: library.availability(r.title_key) for r in requests},
+            snapshots,
             # The snapshot is shared and can be minutes old, which reconcile
             # needs to know before it believes an absence.
             evidence_age_seconds=library.age_seconds,

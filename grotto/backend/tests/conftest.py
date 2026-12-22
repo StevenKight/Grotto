@@ -316,7 +316,7 @@ def fake_sonarr(mock_requests):
         mock_requests.add(
             responses_lib.POST,
             f"{SONARR_URL}/series",
-            json=added if added is not None else {**SONARR_LOOKUP, "id": 99},
+            json=added if added is not None else {**SONARR_LOOKUP, "id": 99, "monitored": True},
             status=add_status,
         )
         mock_requests.add(

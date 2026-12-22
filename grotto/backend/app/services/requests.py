@@ -35,6 +35,7 @@ from __future__ import annotations
 import asyncio
 from dataclasses import dataclass
 from datetime import timedelta
+from typing import Any
 
 from sqlalchemy import ColumnElement, func, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -50,14 +51,17 @@ from app.db.models import (
     REQUEST_OPEN_STATUSES,
     REQUEST_PENDING,
     REQUEST_SENT,
-    SCOPE_EPISODES,
     SCOPE_SEASON,
     SCOPE_TITLE,
     Request,
     User,
     utcnow,
 )
-from app.services.availability import AvailabilitySnapshot, AvailabilityStatus
+from app.services.availability import (
+    AvailabilitySnapshot,
+    AvailabilityStatus,
+    EpisodeStatus,
+)
 from app.services.library import (
     BACKEND_ERRORS,
     LibraryUnavailableError,
@@ -356,14 +360,31 @@ class RequestService:
         if whole_show:
             return
 
-        episode_ids = self._episode_ids_for(request, series.id)
+        # Read now rather than from the episode cache: a show that was only just
+        # added isn't in it.
+        records = self.sonarr.get_episodes(series.id, include_episode_file=False)
+        episode_ids = self._episode_ids_for(request, records)
         if not episode_ids:
             # Nothing to monitor means the request asked for episodes Sonarr
             # doesn't know about. The add above still stands, so the show is
             # on the server; there is nothing further to do and nothing to
             # retry, so this counts as sent rather than failed.
             return
+        if not series.monitored:
+            # Sonarr ignores new releases of a show it isn't monitoring. Its other
+            # episodes are stopped first, or they would start downloading too.
+            # shortcut: new episodes of a season still monitored do download, unmonitor the season if that is unwanted
+            self.sonarr.monitor_episodes(
+                [
+                    r["id"]
+                    for r in records
+                    if r.get("monitored") and r["id"] not in episode_ids
+                ],
+                monitored=False,
+            )
         self.sonarr.monitor_episodes(episode_ids)
+        if not series.monitored:
+            self.sonarr.monitor_series(series.id)
         self.sonarr.search_episodes(episode_ids)
 
     def _sonarr_root_for(self, request: Request) -> str:
@@ -372,33 +393,21 @@ class RequestService:
             return self.sonarr_anime_root_folder
         return self.sonarr_root_folder
 
-    def _episode_ids_for(self, request: Request, series_id: int) -> list[int]:
+    @staticmethod
+    def _episode_ids_for(request: Request, records: list[dict[str, Any]]) -> list[int]:
         """
         Sonarr's episode ids for what the request asked for.
-
-        Read now rather than from the episode cache: a show that was only just
-        added isn't in it.
 
         Episodes that already have a file are left out. "Request missing
         episodes" means the missing ones, and re-searching what is already
         there would have Sonarr hunting for upgrades nobody asked for.
         """
-        records = self.sonarr.get_episodes(series_id, include_episode_file=False)
-        wanted_seasons = {int(s) for s in request.seasons or []}
-        wanted_episodes = {(int(s), int(n)) for s, n in request.episodes or []}
-
-        ids: list[int] = []
-        for record in records:
-            episode_id = record.get("id")
-            if episode_id is None or record.get("hasFile"):
-                continue
-            season = record.get("seasonNumber")
-            number = record.get("episodeNumber")
-            if request.scope == SCOPE_SEASON and season in wanted_seasons:
-                ids.append(episode_id)
-            elif request.scope == SCOPE_EPISODES and (season, number) in wanted_episodes:
-                ids.append(episode_id)
-        return ids
+        return [
+            record["id"]
+            for record in records
+            if not record.get("hasFile")
+            and _asks_for(request, record.get("seasonNumber"), record.get("episodeNumber"))
+        ]
 
     # ------------------------------------------------------------------
     # The retry loop's half
@@ -481,28 +490,33 @@ class RequestService:
         return list(result)
 
     @staticmethod
-    async def mark_available(db: AsyncSession, keys: set[TitleKey]) -> None:
+    async def mark_available(
+        db: AsyncSession, arrived: dict[TitleKey, AvailabilitySnapshot]
+    ) -> None:
         """
         Close out requests for titles that have arrived.
 
         Called when a snapshot shows a requested title is now on the server.
         Only sent ones: a show with some of its episodes counts as on the
-        server, and a request for the rest may still be waiting to go out.
+        server, and a request for the rest may still be waiting to go out. One
+        for part of a show is closed when that part is here, which only a
+        snapshot with its episodes read can say.
         The notification that goes with it is a later slice's; this is the
         state change it will read.
         """
-        if not keys:
+        if not arrived:
             return
         requests = await db.scalars(
             select(Request).where(
-                _is_one_of(keys),
+                _is_one_of(set(arrived)),
                 Request.status == REQUEST_SENT,
             )
         )
         now = utcnow()
         for request in requests:
-            request.status = REQUEST_AVAILABLE
-            request.fulfilled_at = now
+            if _has_arrived(request, arrived[request.title_key]):
+                request.status = REQUEST_AVAILABLE
+                request.fulfilled_at = now
         await db.flush()
 
     @staticmethod
@@ -573,13 +587,35 @@ class RequestService:
                 snapshot, which is what lets one be passed here safely at all.
         """
         arrived = {
-            key for key, snapshot in snapshots.items() if snapshot.is_on_server
+            key: snapshot for key, snapshot in snapshots.items() if snapshot.is_on_server
         }
         gone = {
             key for key, snapshot in snapshots.items() if snapshot.is_off_server
         }
         await RequestService.mark_available(db, arrived)
         await RequestService.mark_cancelled(db, gone, evidence_age_seconds)
+
+
+def _asks_for(request: Request, season: int | None, number: int | None) -> bool:
+    """Whether a request for part of a show includes this episode."""
+    if request.scope == SCOPE_SEASON:
+        return season in (request.seasons or [])
+    return [season, number] in (request.episodes or [])
+
+
+def _has_arrived(request: Request, snapshot: AvailabilitySnapshot) -> bool:
+    """Whether what a request asked for is among a show's files."""
+    if request.scope == SCOPE_TITLE:
+        return True
+    if not snapshot.episodes:
+        return False
+    # shortcut: an episode nobody can find keeps its request open, add a way to dismiss one if they pile up
+    wanted = [e for e in snapshot.episodes if _asks_for(request, e.season, e.number)]
+    waiting = [e for e in wanted if not e.has_file]
+    if request.scope == SCOPE_SEASON and len(waiting) < len(wanted):
+        # A season still airing has arrived once it has caught up.
+        waiting = [e for e in waiting if e.status is not EpisodeStatus.UPCOMING]
+    return not waiting
 
 
 def _is_one_of(keys: set[TitleKey]) -> ColumnElement[bool]:

@@ -314,7 +314,7 @@ class RadarrClient:
         What a request needs, as opposed to add_movie(): no search term and no
         result to pick from. A movie already in the library is not an error,
         because two people requesting the same film is a normal thing to
-        happen. One that Radarr had stopped looking for is looked for again.
+        happen. One without a file is searched for again.
 
         Args:
             tmdb_id: The TMDB movie id to add.
@@ -329,8 +329,21 @@ class RadarrClient:
         """
         existing = self.find_in_library_by_tmdb_id(tmdb_id)
         if existing is not None:
-            if monitored and not existing.monitored and not existing.raw.get("hasFile"):
-                self._look_again(existing.id, search_now)
+            if monitored and not existing.raw.get("hasFile"):
+                if not existing.monitored:
+                    self._request(
+                        "PUT",
+                        "/movie/editor",
+                        json={"movieIds": [existing.id], "monitored": True},
+                    )
+                # Searched for even if monitored: an earlier try may have got
+                # that far and no further.
+                if search_now:
+                    self._request(
+                        "POST",
+                        "/command",
+                        json={"name": "MoviesSearch", "movieIds": [existing.id]},
+                    )
             return existing
 
         match = self.lookup_by_tmdb_id(tmdb_id)
@@ -345,15 +358,6 @@ class RadarrClient:
             minimum_availability=minimum_availability,
             search_now=search_now,
         )
-
-    def _look_again(self, movie_id: int, search_now: bool) -> None:
-        self._request(
-            "PUT", "/movie/editor", json={"movieIds": [movie_id], "monitored": True}
-        )
-        if search_now:
-            self._request(
-                "POST", "/command", json={"name": "MoviesSearch", "movieIds": [movie_id]}
-            )
 
     # ------------------------------------------------------------------
     # Removing

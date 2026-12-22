@@ -355,8 +355,8 @@ class SonarrClient:
         What a request needs, as opposed to add_series(): no search term, no
         result to pick from, and no chance of adding the wrong show. A show
         already in the library is not an error, because two people requesting
-        the same show is a normal thing to happen. One that Sonarr had stopped
-        looking for is looked for again, if all of it is wanted.
+        the same show is a normal thing to happen. If all of it is wanted, the
+        episodes without a file are searched for again.
 
         Args:
             tvdb_id: TheTVDB id to add.
@@ -373,8 +373,8 @@ class SonarrClient:
         """
         existing = self.find_in_library_by_tvdb_id(tvdb_id)
         if existing is not None:
-            if monitored and search_now and not existing.monitored:
-                self._look_again(existing.id)
+            if monitored and search_now:
+                self._search_missing(existing)
             return existing
 
         match = self.lookup_by_tvdb_id(tvdb_id)
@@ -391,18 +391,25 @@ class SonarrClient:
             monitor=monitor,
         )
 
-    def _look_again(self, series_id: int) -> None:
-        """Monitor every episode but the specials, and search for them."""
+    def _search_missing(self, series: SeriesResult) -> None:
+        """
+        Search for what a show is missing, monitoring that first if Sonarr had
+        stopped looking for the show. Files already here are never replaced.
+        """
+        if not series.monitored:
+            self._request(
+                "POST",
+                "/seasonpass",
+                json={
+                    "series": [{"id": series.id, "monitored": True}],
+                    "monitoringOptions": {"monitor": "missing"},
+                },
+            )
+        # Sent even if monitored: an earlier try may have got no further.
         self._request(
             "POST",
-            "/seasonpass",
-            json={
-                "series": [{"id": series_id, "monitored": True}],
-                "monitoringOptions": {"monitor": "all"},
-            },
-        )
-        self._request(
-            "POST", "/command", json={"name": "SeriesSearch", "seriesId": series_id}
+            "/command",
+            json={"name": "MissingEpisodeSearch", "seriesId": series.id},
         )
 
     # ------------------------------------------------------------------
@@ -428,6 +435,12 @@ class SonarrClient:
             "PUT",
             "/episode/monitor",
             json={"episodeIds": episode_ids, "monitored": monitored},
+        )
+
+    def monitor_series(self, series_id: int) -> None:
+        """Monitor a show itself, leaving its episodes as they are."""
+        self._request(
+            "PUT", "/series/editor", json={"seriesIds": [series_id], "monitored": True}
         )
 
     def search_episodes(self, episode_ids: list[int]) -> None:

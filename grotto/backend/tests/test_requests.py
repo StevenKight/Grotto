@@ -360,9 +360,76 @@ class TestStoppedTitles:
         )
         assert self.sent(mock, "POST", "/seasonpass") == {
             "series": [{"id": 12, "monitored": True}],
-            "monitoringOptions": {"monitor": "all"},
+            "monitoringOptions": {"monitor": "missing"},
         }
-        assert self.sent(mock, "POST", "/command") == {"name": "SeriesSearch", "seriesId": 12}
+        assert self.sent(mock, "POST", "/command") == {
+            "name": "MissingEpisodeSearch",
+            "seriesId": 12,
+        }
+
+    @pytest.mark.parametrize("title_id", ["movie-27205", "tv-81189"])
+    async def test_a_retry_searches_when_only_the_monitoring_worked(
+        self, client, user_headers, fake_sonarr, fake_radarr, title_id
+    ):
+        """The title is monitored by then, which must not read as all done."""
+        fake_sonarr(library=[sonarr_series(12, 81189, "Show", have=0, total=9)])
+        mock = fake_radarr(library=[radarr_movie(5, 27205, "Inception", has_file=False)])
+        mock.add("POST", f"{RADARR_URL}/command", json={"id": 1}, status=201)
+        await client.post("/api/requests", json={"title_id": title_id}, headers=user_headers)
+        assert len(calls_to(mock, "POST", "/command")) == 1
+
+    async def test_part_of_a_show_is_looked_for_without_the_rest(
+        self, client, user_headers, fake_sonarr, fake_radarr
+    ):
+        fake_radarr()
+        mock = fake_sonarr(
+            library=[sonarr_series(12, 81189, "Show", monitored=False, have=1, total=3)],
+            episodes=[
+                sonarr_episode(1, episode_id=501, has_file=True),
+                sonarr_episode(2, episode_id=502, has_file=False, monitored=False),
+                sonarr_episode(3, episode_id=503, has_file=False),
+            ],
+        )
+        mock.add("PUT", f"{SONARR_URL}/series/editor", json=[], status=202)
+        await client.post(
+            "/api/requests",
+            json={"title_id": "tv-81189", "scope": "episodes", "episodes": [[1, 2]]},
+            headers=user_headers,
+        )
+        writes = [
+            (c.request.url.removeprefix(SONARR_URL), json.loads(c.request.body))
+            for c in mock.calls
+            if c.request.method != "GET"
+        ]
+        assert writes == [
+            ("/episode/monitor", {"episodeIds": [501, 503], "monitored": False}),
+            ("/episode/monitor", {"episodeIds": [502], "monitored": True}),
+            ("/series/editor", {"seriesIds": [12], "monitored": True}),
+            ("/command", {"name": "EpisodeSearch", "episodeIds": [502]}),
+        ]
+
+
+@pytest.mark.parametrize("here,status", [(False, "sent"), (True, "available")])
+@pytest.mark.parametrize(
+    "asked", [{"scope": "episodes", "episodes": [[1, 2]]}, {"scope": "season", "seasons": [1]}]
+)
+async def test_part_of_a_show_arrives_when_that_part_is_here(
+    client, user_headers, db, fake_sonarr, fake_radarr, here, status, asked
+):
+    fake_radarr()
+    fake_sonarr(
+        library=[sonarr_series(12, 81189, "Show", have=1, total=3)],
+        episodes=[
+            sonarr_episode(1, episode_id=501),
+            sonarr_episode(2, episode_id=502, has_file=here),
+            sonarr_episode(3, episode_id=503, has_file=False, air_date="2999-01-01"),
+        ],
+    )
+    await client.post(
+        "/api/requests", json={"title_id": "tv-81189", **asked}, headers=user_headers
+    )
+    assert (await client.get("/api/home", headers=user_headers)).status_code == 200
+    assert (await db.scalar(select(Request))).status == status
 
 
 async def test_a_request_is_dated_after_it_was_sent(

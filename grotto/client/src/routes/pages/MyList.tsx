@@ -349,7 +349,11 @@ function RequestAllBanner({
       onRequested()
     } catch {
       if (requested) onRequested()
-      showToast("Those couldn't be requested right now. Try again in a moment.")
+      showToast(
+        requested
+          ? `${requested} requested, but the rest couldn't be right now. Try again in a moment.`
+          : "Those couldn't be requested right now. Try again in a moment.",
+      )
     } finally {
       setSending(false)
     }
