@@ -261,13 +261,8 @@ class ListService:
         # imports this module by way of titles.
         from app.services.requests import RequestService
 
-        # Rows the TVDB migration couldn't convert have no id to show or open.
         items = list(
-            await db.scalars(
-                select(ListItem).where(
-                    ListItem.user_id == user_id, ListItem.external_id.is_not(None)
-                )
-            )
+            await db.scalars(select(ListItem).where(ListItem.user_id == user_id))
         )
         if not items:
             return []
