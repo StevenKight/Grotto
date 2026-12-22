@@ -333,9 +333,6 @@ export const rateTitleApiMeRatingsTitleIdPut = <ThrowOnError extends boolean = f
  * the response says so with `saved: false`. That is a successful call -
  * opening something and closing it is not watching it, and there is nothing
  * the player needs to do about it.
- *
- * Raises:
- * HTTPException: 404 if there is no such file.
  */
 export const saveProgressApiMeProgressPut = <ThrowOnError extends boolean = false>(options: Options<SaveProgressApiMeProgressPutData, ThrowOnError>) => (options.client ?? client).put<SaveProgressApiMeProgressPutResponses, SaveProgressApiMeProgressPutErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
@@ -354,9 +351,6 @@ export const saveProgressApiMeProgressPut = <ThrowOnError extends boolean = fals
  *
  * The row is deleted rather than zeroed, so the title leaves Continue
  * watching rather than sitting at the front of it at 0%.
- *
- * Raises:
- * HTTPException: 404 if there is no such file.
  */
 export const clearProgressApiMeProgressFileIdDelete = <ThrowOnError extends boolean = false>(options: Options<ClearProgressApiMeProgressFileIdDeleteData, ThrowOnError>) => (options.client ?? client).delete<ClearProgressApiMeProgressFileIdDeleteResponses, ClearProgressApiMeProgressFileIdDeleteErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
@@ -479,7 +473,7 @@ export const removeMediaApiMediaRemovePost = <ThrowOnError extends boolean = fal
  *
  * Everything the player needs to open, in one call.
  *
- * Locates the file, probes it the first time it is played, decides between
+ * Locates the file, probes it, decides between
  * direct play and HLS, mints the signed URLs, and reads back where this
  * viewer got to last time.
  *

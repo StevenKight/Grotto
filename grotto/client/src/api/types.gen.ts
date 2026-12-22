@@ -930,7 +930,7 @@ export type PlayStart = {
     /**
      * File Id
      */
-    file_id: number;
+    file_id: string;
     /**
      * Mode
      *
@@ -1076,7 +1076,7 @@ export type ProgressRequest = {
     /**
      * File Id
      */
-    file_id: number;
+    file_id: string;
     /**
      * Position S
      */
@@ -1104,7 +1104,7 @@ export type ProgressResponse = {
     /**
      * File Id
      */
-    file_id: number;
+    file_id: string;
     /**
      * Position S
      */
@@ -2391,7 +2391,7 @@ export type ClearProgressApiMeProgressFileIdDeleteData = {
         /**
          * File Id
          */
-        file_id: number;
+        file_id: string;
     };
     query?: never;
     url: '/api/me/progress/{file_id}';
@@ -2597,7 +2597,7 @@ export type StreamFileApiStreamFileIdGetData = {
         /**
          * File Id
          */
-        file_id: number;
+        file_id: string;
     };
     query: {
         /**
@@ -2644,7 +2644,7 @@ export type HlsPlaylistApiHlsFileIdQualityIndexM3U8GetData = {
         /**
          * File Id
          */
-        file_id: number;
+        file_id: string;
         /**
          * Quality
          */
@@ -2701,7 +2701,7 @@ export type HlsSegmentApiHlsFileIdQualityIndexTsGetData = {
         /**
          * File Id
          */
-        file_id: number;
+        file_id: string;
         /**
          * Quality
          */
@@ -2762,7 +2762,7 @@ export type SubtitleTrackApiSubtitlesFileIdTrackIdVttGetData = {
         /**
          * File Id
          */
-        file_id: number;
+        file_id: string;
         /**
          * Track Id
          */

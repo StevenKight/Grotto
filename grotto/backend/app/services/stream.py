@@ -9,8 +9,9 @@ Four jobs, in the order a play goes through them:
 1. **Locate.** Sonarr and Radarr know where a file is. Translate the path they
    report into one this process can open (MEDIA_PATH_MAP) and refuse anything
    outside MEDIA_ROOT.
-2. **Probe.** Read what's inside it once, through app/services/probe.py, and
-   store it in `media_files` so the next play costs nothing.
+2. **Probe.** Read what's inside it on every play, through
+   app/services/probe.py, and keep the answer in memory for the requests that
+   follow. Nothing is stored: a restart just probes again.
 3. **Sign.** A ``<video>`` element can't send an Authorization header, so the
    stream URL carries its own proof: an HMAC over the user, the file, and an
    expiry. The JWT never goes in a URL.
@@ -27,8 +28,8 @@ Example:
     from app.services.stream import StreamService
 
     service = StreamService()
-    row = await service.media_file(db, ("movie", 603), None, None)
-    print(row.path)
+    file = await service.play(("movie", 603), None, None)
+    print(file.path, file.probe.video_codec)
 """
 
 from __future__ import annotations
@@ -37,6 +38,7 @@ import asyncio
 import hashlib
 import hmac
 import os
+import re
 import shutil
 import subprocess
 import time
@@ -44,23 +46,17 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
 from app.config import get_settings
 from app.db.models import (
     NAMESPACE_MOVIE,
     NAMESPACE_TV,
     PLAY_DIRECT,
     PLAY_HLS,
-    MediaFile,
-    utcnow,
 )
 from app.services.library import BACKEND_ERRORS, TitleKey
 from app.services.probe import ProbeError, ProbeResult, probe_file
 from app.services.radarr import RadarrClient
 from app.services.sonarr import SonarrClient
-from app.services.titles import get_or_create
 from app.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
@@ -218,7 +214,7 @@ class StreamGrant:
     """
 
     user_id: int
-    file_id: int
+    file_id: str
     resource: str
     expires_at: int
 
@@ -243,7 +239,7 @@ def sign(grant: StreamGrant) -> str:
     ).hexdigest()
 
 
-def sign_for(user_id: int, file_id: int, resource: str) -> tuple[str, int]:
+def sign_for(user_id: int, file_id: str, resource: str) -> tuple[str, int]:
     """
     Mint a signature for a resource, and say when it expires.
 
@@ -260,7 +256,7 @@ def sign_for(user_id: int, file_id: int, resource: str) -> tuple[str, int]:
 
 
 def verify(
-    user_id: int, file_id: int, resource: str, expires_at: int, signature: str
+    user_id: int, file_id: str, resource: str, expires_at: int, signature: str
 ) -> None:
     """
     Check a presented signature, or raise.
@@ -290,16 +286,12 @@ class LocatedFile:
     """
     A file Sonarr or Radarr says exists, before Grotto has looked at it.
 
-    ``episode`` is None for a film. ``season``/``number`` are carried
-    separately from the Episode row because the row may not exist yet - a
-    season nobody has opened in the UI has no `episodes` rows - and the file
-    is still playable.
+    ``arr_file_id`` is Sonarr/Radarr's own id for the file. It changes when
+    the file is replaced, which is what tells an upgrade from the original.
     """
 
     path: str
-    quality: str | None = None
-    season: int | None = None
-    number: int | None = None
+    arr_file_id: str
 
 
 class MediaLocator:
@@ -361,10 +353,7 @@ class MediaLocator:
         if not path:
             raise StreamError("Radarr has no file for this film yet")
 
-        return LocatedFile(
-            path=path,
-            quality=((file_record.get("quality") or {}).get("quality") or {}).get("name"),
-        )
+        return LocatedFile(path=path, arr_file_id=file_record.get("id") or 0)
 
     async def episode_file(
         self, tvdb_id: int, season: int, number: int
@@ -401,159 +390,78 @@ class MediaLocator:
             path = file_record.get("path")
             if not path:
                 raise StreamError(f"Sonarr has no file for S{season}E{number} yet")
-            return LocatedFile(
-                path=path,
-                quality=((file_record.get("quality") or {}).get("quality") or {}).get(
-                    "name"
-                ),
-                season=season,
-                number=number,
-            )
+            return LocatedFile(path=path, arr_file_id=file_record.get("id") or 0)
 
         raise StreamError(f"Sonarr doesn't know about S{season}E{number}")
 
 
 # ---------------------------------------------------------------------------
-# The media file cache
+# An open file
 # ---------------------------------------------------------------------------
 
 
-class MediaFileService:
+# What a file id looks like in a URL. The length limits keep every number
+# inside the database's integer range.
+FILE_ID_PATTERN = (
+    r"^(movie-[1-9][0-9]{0,8}|tv(-[1-9][0-9]{0,8}){3})-[0-9]{1,9}$"
+)
+
+
+@dataclass(frozen=True)
+class FileId:
     """
-    Keeps `media_files` in step with what's on disk.
+    Names one file: the film or episode it is, and Sonarr/Radarr's id for it.
 
-    A file is probed the first time anyone plays it and then never again: the
-    contents of a file don't change, and a replaced file is a different path,
-    which is a different row.
+    As text, "movie-603-7" or "tv-81189-1-2-55". It says everything needed to
+    find the file again, so a URL minted before a restart still works after it.
     """
 
-    def __init__(self, locator: MediaLocator | None = None) -> None:
-        self._locator = locator
+    namespace: str
+    external_id: int
+    season: int
+    episode: int
+    arr_file_id: int
 
-    @property
-    def locator(self) -> MediaLocator:
-        if self._locator is None:
-            self._locator = MediaLocator()
-        return self._locator
+    def __str__(self) -> str:
+        parts = [self.namespace, self.external_id]
+        if self.namespace == NAMESPACE_TV:
+            parts += [self.season, self.episode]
+        return "-".join(map(str, [*parts, self.arr_file_id]))
 
-    async def for_movie(self, db: AsyncSession, tmdb_id: int) -> MediaFile:
-        """The `media_files` row for a film, locating and probing if need be."""
-        located = await self.locator.movie_file(tmdb_id)
-        return await self.ensure(db, (NAMESPACE_MOVIE, tmdb_id), located)
-
-    async def for_episode(
-        self, db: AsyncSession, tvdb_id: int, season: int, number: int
-    ) -> MediaFile:
-        """The `media_files` row for one episode, likewise."""
-        located = await self.locator.episode_file(tvdb_id, season, number)
-        return await self.ensure(db, (NAMESPACE_TV, tvdb_id), located)
-
-    async def ensure(
-        self,
-        db: AsyncSession,
-        key: TitleKey,
-        located: LocatedFile,
-    ) -> MediaFile:
+    @classmethod
+    def parse(cls, text: str) -> FileId:
         """
-        The row for a located file, probing it if it hasn't been read yet.
-
         Raises:
-            StreamError: The file is out of bounds, missing, or unprobeable.
+            StreamError: This isn't a file id.
         """
-        path = resolve_media_path(located.path)
+        if not re.fullmatch(FILE_ID_PATTERN, text):
+            raise StreamError(f"No media file {text}")
+        namespace, *numbers = text.split("-")
+        external_id, *episode, arr_file_id = map(int, numbers)
+        season, number = episode or (0, 0)
+        return cls(namespace, external_id, season, number, arr_file_id)
 
-        about = {
-            "namespace": key[0],
-            "external_id": key[1],
-            "season": located.season or 0,
-            "episode": located.number or 0,
-        }
-        row, _ = await get_or_create(db, MediaFile, defaults=about, path=path)
-        # A file can move between a title's folders - Sonarr renaming a season
-        # pack - and the row should follow the title it is actually under.
-        for column, value in about.items():
-            setattr(row, column, value)
 
-        if not row.is_probed:
-            await self.probe_into(row, path)
+@dataclass
+class MediaFile:
+    """
+    One file being played.
 
-        await db.flush()
+    Attributes:
+        id: What a signed stream URL names.
+        path: Absolute path, as this process sees it.
+        probe: What ffprobe found inside it.
+    """
 
-        if row.probe_error:
-            raise StreamError(row.probe_error)
-        return row
+    id: FileId
+    path: str
+    probe: ProbeResult
 
-    async def probe_into(self, row: MediaFile, path: str) -> None:
-        """
-        Run ffprobe and write the answer onto a row.
 
-        A failed probe is stored rather than raised past here, so the next
-        pass doesn't retry a file that will never work and the player has
-        something to say about it.
-        """
-        row.probed_at = utcnow()
-        try:
-            result = await probe_file(path)
-        except ProbeError as e:
-            logger.warning(f"Probe failed for {path}: {e}")
-            row.probe_error = str(e)
-            return
-
-        row.probe_error = None
-        row.container = result.container
-        row.video_codec = result.video_codec
-        row.color_transfer = result.color_transfer
-        row.audio_tracks = result.audio_tracks
-        row.subtitle_tracks = result.subtitle_tracks
-        row.duration_s = result.duration_s
-        row.size = result.size
-        row.intro_start_s = result.intro_start_s
-        row.intro_end_s = result.intro_end_s
-        row.credits_start_s = result.credits_start_s
-
-    async def reprobe_unread(self, db: AsyncSession, limit: int) -> int:
-        """
-        Probe rows nothing has read yet. The probe job's one pass.
-
-        Rows arrive unprobed when something records progress or lists a file
-        without playing it. Everything the player itself touches is probed
-        inline, so this is a sweeper rather than the main path.
-        """
-        rows = list(
-            await db.scalars(
-                select(MediaFile).where(MediaFile.probed_at.is_(None)).limit(limit)
-            )
-        )
-        for row in rows:
-            if not within_media_root(row.path) or not os.path.isfile(row.path):
-                row.probe_error = f"Media file isn't readable: {row.path}"
-                row.probed_at = utcnow()
-                continue
-            await self.probe_into(row, row.path)
-        if rows:
-            await db.commit()
-        return len(rows)
-
-    @staticmethod
-    def as_probe_result(row: MediaFile) -> ProbeResult:
-        """
-        A stored row back as a ProbeResult.
-
-        So the direct-play and transcode decisions live in one place - on
-        ProbeResult - rather than being re-derived from columns here.
-        """
-        return ProbeResult(
-            container=row.container,
-            video_codec=row.video_codec,
-            color_transfer=row.color_transfer,
-            duration_s=row.duration_s,
-            size=row.size,
-            audio_tracks=list(row.audio_tracks or []),
-            subtitle_tracks=list(row.subtitle_tracks or []),
-            intro_start_s=row.intro_start_s,
-            intro_end_s=row.intro_end_s,
-            credits_start_s=row.credits_start_s,
-        )
+# The files somebody has played since this process started, by id. Shared
+# across requests, and cleared between tests.
+open_files: dict[str, MediaFile] = {}
+_open_lock = asyncio.Lock()
 
 
 # ---------------------------------------------------------------------------
@@ -561,7 +469,7 @@ class MediaFileService:
 # ---------------------------------------------------------------------------
 
 
-def choose_mode(row: MediaFile, quality: str) -> str:
+def choose_mode(file: MediaFile, quality: str) -> str:
     """
     Direct play or HLS, for a file and a requested quality.
 
@@ -572,10 +480,10 @@ def choose_mode(row: MediaFile, quality: str) -> str:
     """
     if quality != "original":
         return PLAY_HLS
-    return PLAY_DIRECT if MediaFileService.as_probe_result(row).can_direct_play else PLAY_HLS
+    return PLAY_DIRECT if file.probe.can_direct_play else PLAY_HLS
 
 
-def available_qualities(row: MediaFile) -> list[dict[str, Any]]:
+def available_qualities(file: MediaFile) -> list[dict[str, Any]]:
     """
     The quality options the settings panel shows for this file, in its order.
 
@@ -584,7 +492,7 @@ def available_qualities(row: MediaFile) -> list[dict[str, Any]]:
     finds out whether the server is working hard for them. Presets above the
     file's own resolution are dropped: there is nothing to gain.
     """
-    result = MediaFileService.as_probe_result(row)
+    result = file.probe
     if result.can_direct_play:
         note = "Direct play"
     elif result.needs_transcode:
@@ -927,18 +835,18 @@ class HlsService:
         self.segment_seconds = settings.HLS_SEGMENT_SECONDS
         self._locks: dict[str, asyncio.Lock] = {}
 
-    def segment_dir(self, file_id: int, quality: str) -> Path:
+    def segment_dir(self, file_id: str, quality: str) -> Path:
         return self.cache_dir / str(file_id) / quality
 
-    def segment_path(self, file_id: int, quality: str, index: int) -> Path:
+    def segment_path(self, file_id: str, quality: str, index: int) -> Path:
         return self.segment_dir(file_id, quality) / f"{index:06d}{SEGMENT_SUFFIX}"
 
-    def lengths(self, row: MediaFile) -> list[float]:
+    def lengths(self, file: MediaFile) -> list[float]:
         """This file's segment lengths."""
-        return segment_plan(row.duration_s, self.segment_seconds)
+        return segment_plan(file.probe.duration_s, self.segment_seconds)
 
     async def segment(
-        self, row: MediaFile, quality: str, index: int, audio_index: int | None
+        self, file: MediaFile, quality: str, index: int, audio_index: int | None
     ) -> Path:
         """
         The file for one segment, transcoding it if it isn't cached.
@@ -946,14 +854,14 @@ class HlsService:
         Raises:
             StreamError: The index is out of range, or ffmpeg failed.
         """
-        lengths = self.lengths(row)
+        lengths = self.lengths(file)
         if index < 0 or index >= len(lengths):
             raise StreamError(f"Segment {index} is outside this file")
 
         # The audio track is part of the cache key: switching language
         # mid-film must not be answered out of the previous track's segments.
         suffix = "" if audio_index is None else f"-a{audio_index}"
-        path = self.segment_path(row.id, f"{quality}{suffix}", index)
+        path = self.segment_path(str(file.id), f"{quality}{suffix}", index)
         if path.exists() and path.stat().st_size > 0:
             return path
 
@@ -964,13 +872,13 @@ class HlsService:
             if path.exists() and path.stat().st_size > 0:
                 return path
             start = sum(lengths[:index])
-            await self._transcode(row, path, quality, start, lengths[index], audio_index)
+            await self._transcode(file, path, quality, start, lengths[index], audio_index)
         self._locks.pop(key, None)
         return path
 
     async def _transcode(
         self,
-        row: MediaFile,
+        file: MediaFile,
         output: Path,
         quality: str,
         start: float,
@@ -981,10 +889,10 @@ class HlsService:
         encoder = await encoder_probe.encoder()
         # Only an HDR source needs the tone-map probe, and probing opens an
         # OpenCL device - so an all-SDR library never pays for it.
-        needs_tonemap = MediaFileService.as_probe_result(row).is_hdr
+        needs_tonemap = file.probe.is_hdr
         tonemap = await tonemap_probe.mode() if needs_tonemap else TONEMAP_SOFTWARE
         command = self._command(
-            row, output, quality, start, length, audio_index, encoder, tonemap
+            file, output, quality, start, length, audio_index, encoder, tonemap
         )
 
         output.parent.mkdir(parents=True, exist_ok=True)
@@ -1026,7 +934,7 @@ class HlsService:
 
     def _command(
         self,
-        row: MediaFile,
+        file: MediaFile,
         output: Path,
         quality: str,
         start: float,
@@ -1049,7 +957,7 @@ class HlsService:
         height, video_kbps, audio_kbps = QUALITY_PRESETS.get(
             quality, QUALITY_PRESETS["original"]
         )
-        result = MediaFileService.as_probe_result(row)
+        result = file.probe
 
         # The filter chain, and whatever has to be set up before the input is
         # opened for it to work (an OpenCL device, when tone mapping on GPU).
@@ -1070,7 +978,7 @@ class HlsService:
             "-ss",
             f"{start:.6f}",
             "-i",
-            row.path,
+            file.path,
             "-t",
             f"{length:.6f}",
             "-map",
@@ -1284,61 +1192,78 @@ async def iter_file_range(path: str, byte_range: ByteRange, chunk_size: int = 1 
 
 
 class StreamService:
-    """Everything a play needs, from a title id to a signed URL."""
+    """Finds the file behind a title, opens it, and finds it again by id."""
 
-    def __init__(
-        self,
-        files: MediaFileService | None = None,
-        hls: HlsService | None = None,
-    ) -> None:
-        self._files = files
-        self._hls = hls
+    def __init__(self, locator: MediaLocator | None = None) -> None:
+        self.locator = locator or MediaLocator()
 
-    @property
-    def files(self) -> MediaFileService:
-        if self._files is None:
-            self._files = MediaFileService()
-        return self._files
-
-    @property
-    def hls(self) -> HlsService:
-        if self._hls is None:
-            self._hls = HlsService()
-        return self._hls
-
-    async def media_file(
-        self,
-        db: AsyncSession,
-        key: TitleKey,
-        season: int | None,
-        episode: int | None,
+    async def play(
+        self, key: TitleKey, season: int | None, episode: int | None
     ) -> MediaFile:
         """
         The file to play for a title, and an episode when it is a series.
 
+        Probed every time, so subtitles Bazarr has added since the last play
+        are in the menu.
+
         Raises:
             StreamError: There is nothing playable, or the file can't be read.
         """
-        namespace, external_id = key
-        if namespace == NAMESPACE_TV:
-            if season is None or episode is None:
-                raise StreamError("A series needs a season and an episode to play")
-            if season <= 0 or episode <= 0:
-                raise StreamError("Season and episode numbers start at 1")
-            return await self.files.for_episode(db, external_id, season, episode)
+        if key[0] == NAMESPACE_MOVIE:
+            season = episode = 0
+        elif season is None or episode is None:
+            raise StreamError("A series needs a season and an episode to play")
+        elif season <= 0 or episode <= 0:
+            raise StreamError("Season and episode numbers start at 1")
 
-        return await self.files.for_movie(db, external_id)
+        return await self._open(*key, season, episode)
 
-    async def file_by_id(self, db: AsyncSession, file_id: int) -> MediaFile:
+    async def file(self, file_id: str) -> MediaFile:
         """
-        One `media_files` row, for the stream and subtitle routes.
+        A file by the id a play gave it, for the stream and subtitle routes.
 
         Raises:
-            StreamError: No such row, or the file has gone from disk.
+            StreamError: There is no such file, or it has been replaced.
         """
-        row = await db.get(MediaFile, file_id)
-        if row is None:
-            raise StreamError(f"No media file {file_id}")
-        if not within_media_root(row.path) or not os.path.isfile(row.path):
-            raise StreamError(f"Media file isn't readable: {row.path}")
-        return row
+        wanted = FileId.parse(file_id)
+        if (found := _still_open(file_id)) is not None:
+            return found
+
+        # After a restart the player asks for several things at once, and one
+        # probe should answer them all.
+        async with _open_lock:
+            if (found := _still_open(file_id)) is not None:
+                return found
+            found = await self._open(
+                wanted.namespace, wanted.external_id, wanted.season, wanted.episode
+            )
+        if found.id != wanted:
+            raise StreamError("This file has been replaced. Press Play again.")
+        return found
+
+    async def _open(
+        self, namespace: str, external_id: int, season: int, episode: int
+    ) -> MediaFile:
+        """Locate a file, probe it, and remember it."""
+        if namespace == NAMESPACE_TV:
+            located = await self.locator.episode_file(external_id, season, episode)
+        else:
+            located = await self.locator.movie_file(external_id)
+
+        path = resolve_media_path(located.path)
+        try:
+            probe = await probe_file(path)
+        except ProbeError as e:
+            logger.warning(f"Probe failed for {path}: {e}")
+            raise StreamError(str(e)) from e
+
+        file_id = FileId(namespace, external_id, season, episode, located.arr_file_id)
+        opened = MediaFile(id=file_id, path=path, probe=probe)
+        open_files[str(file_id)] = opened
+        return opened
+
+
+def _still_open(file_id: str) -> MediaFile | None:
+    """A file already played, unless it has since moved."""
+    found = open_files.get(file_id)
+    return found if found is not None and os.path.isfile(found.path) else None

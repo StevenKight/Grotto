@@ -79,7 +79,7 @@ from app.services.library import (  # noqa: E402
 )
 from app.services.probe import ProbeResult  # noqa: E402
 from app.services.rate_limit import ALL_LIMITERS  # noqa: E402
-from app.services.stream import encoder_probe, tonemap_probe  # noqa: E402
+from app.services.stream import encoder_probe, open_files, tonemap_probe  # noqa: E402
 
 SONARR_URL = "http://sonarr.test:8989/api/v3"
 RADARR_URL = "http://radarr.test:7878/api/v3"
@@ -400,7 +400,7 @@ def clear_caches():
     The library snapshot outlives a test by design, so without this a test
     that registers a different Sonarr library would never be asked for it.
     """
-    for cache in (snapshot_cache, episode_cache, lookup_cache):
+    for cache in (snapshot_cache, episode_cache, lookup_cache, open_files):
         cache.clear()
     encoder_probe.reset()
     tonemap_probe.reset()
@@ -609,6 +609,7 @@ def radarr_movie(
     genres: tuple[str, ...] = ("Action", "Science Fiction"),
     language: str = "English",
     file_added: str | None = None,
+    file_id: int = 70,
     file_path: str | None = None,
 ) -> dict:
     """
@@ -636,6 +637,7 @@ def radarr_movie(
     }
     if has_file:
         record["movieFile"] = {
+            "id": file_id,
             "quality": {"quality": {"name": "Bluray-1080p"}},
             "mediaInfo": {"audioLanguages": audio, "subtitles": "English"},
             "path": file_path or f"/media/movies/{title} ({year})/{title}.mp4",
@@ -707,6 +709,7 @@ def sonarr_episode(
     }
     if (with_file_info or file_path) and has_file:
         record["episodeFile"] = {
+            "id": 5000 + record["id"],
             "quality": {"quality": {"name": "WEBDL-1080p"}},
             "mediaInfo": {"audioLanguages": "English", "subtitles": "English / Spanish"},
             "dateAdded": "2026-01-01T00:00:00Z",

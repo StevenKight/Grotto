@@ -145,11 +145,6 @@ class Settings(BaseSettings):
     PROGRESS_REWATCH_SECONDS: int = 120
     # How many titles the Continue watching row holds.
     CONTINUE_WATCHING_LIMIT: int = 20
-    # How often the probe job looks for files it hasn't read yet.
-    PROBE_INTERVAL_SECONDS: int = 900
-    # How many files one probe pass reads. ffprobe is cheap but not free, and
-    # a cold library shouldn't peg a core for minutes on startup.
-    PROBE_BATCH_LIMIT: int = 40
 
     # Webhooks
     WEBHOOK_SECRET: str = ""

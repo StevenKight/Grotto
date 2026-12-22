@@ -17,7 +17,7 @@ from pathlib import Path
 import pytest
 
 from app.config import get_settings
-from app.db.models import PLAY_DIRECT, PLAY_HLS, SUBTITLE_EMBEDDED, SUBTITLE_EXTERNAL, MediaFile
+from app.db.models import PLAY_DIRECT, PLAY_HLS, SUBTITLE_EMBEDDED, SUBTITLE_EXTERNAL
 from app.services.availability import resolve_series
 from app.services.probe import (
     ProbeResult,
@@ -32,10 +32,13 @@ from app.services.sonarr import SonarrClient
 from app.services.stream import (
     TONEMAP_OPENCL,
     TONEMAP_SOFTWARE,
+    FileId,
     HlsService,
+    MediaFile,
     SignatureError,
     StreamError,
     build_playlist,
+    open_files,
     parse_range,
     resolve_media_path,
     segment_plan,
@@ -484,16 +487,14 @@ class TestSegmentCommand:
         tonemap: str = TONEMAP_SOFTWARE,
     ):
         row = MediaFile(
-            id=1,
-            namespace="movie",
-            external_id=1,
+            id=FileId("movie", 1, 0, 0, 1),
             path="/media/movies/x.mkv",
-            container="matroska,webm",
-            video_codec=codec,
-            color_transfer=transfer,
-            duration_s=120.0,
-            audio_tracks=[],
-            subtitle_tracks=[],
+            probe=ProbeResult(
+                container="matroska,webm",
+                video_codec=codec,
+                color_transfer=transfer,
+                duration_s=120.0,
+            ),
         )
         service = HlsService()
         lengths = service.lengths(row)
@@ -1369,15 +1370,15 @@ class TestProgressRoute:
         ).json()
         assert payload["resume_position_s"] == 0.0
 
-    async def test_progress_against_a_file_that_does_not_exist_is_a_404(
+    async def test_progress_against_a_malformed_file_id_is_refused(
         self, client, user_headers, movie_server
     ):
         response = await client.put(
             "/api/me/progress",
-            json={"file_id": 9999, "position_s": 100},
+            json={"file_id": "movie-603", "position_s": 100},
             headers=user_headers,
         )
-        assert response.status_code == 404
+        assert response.status_code == 422
 
     async def test_a_negative_position_is_rejected(
         self, client, user_headers, movie_server
@@ -1392,7 +1393,7 @@ class TestProgressRoute:
 
     async def test_progress_needs_a_signed_in_user(self, client, movie_server):
         response = await client.put(
-            "/api/me/progress", json={"file_id": 1, "position_s": 100}
+            "/api/me/progress", json={"file_id": "movie-603-70", "position_s": 100}
         )
         assert response.status_code == 401
 
@@ -1828,36 +1829,63 @@ class TestPreferences:
 
 
 # ---------------------------------------------------------------------------
-# The media file row
+# Finding a file again by its id
 # ---------------------------------------------------------------------------
 
 
-class TestMediaFileRow:
-    async def test_a_file_is_probed_once_and_reused(
-        self, client, user_headers, movie_server, db
+class TestFileId:
+    @pytest.mark.parametrize(
+        "text,expected",
+        [
+            ("movie-603-70", FileId("movie", 603, 0, 0, 70)),
+            ("tv-81189-1-2-55", FileId("tv", 81189, 1, 2, 55)),
+        ],
+    )
+    def test_round_trip(self, text, expected):
+        assert FileId.parse(text) == expected
+        assert str(expected) == text
+
+    @pytest.mark.parametrize(
+        "text",
+        ["", "1", "movie-603", "movie-603-1-2-70", "tv-81189-70", "movie-603-../x", "movie-603-70\n"],
+    )
+    def test_anything_else_is_refused(self, text):
+        with pytest.raises(StreamError):
+            FileId.parse(text)
+
+    async def play(self, client, user_headers) -> dict:
+        response = await client.post(
+            "/api/play", json={"title_id": "movie-603"}, headers=user_headers
+        )
+        return response.json()
+
+    async def test_a_stream_url_survives_a_restart(
+        self, client, user_headers, movie_server
     ):
-        """
-        The contents of a file don't change, so `probed_at` is a "have we
-        looked at this" marker rather than a cache expiry.
-        """
-        from sqlalchemy import select
+        """Nothing about an open file is stored, so it has to be found again."""
+        payload = await self.play(client, user_headers)
+        open_files.clear()
+        response = await client.get(payload["url"], headers={"Range": "bytes=0-9"})
+        assert response.status_code == 206
 
-        first = (
-            await client.post(
-                "/api/play", json={"title_id": "movie-603"}, headers=user_headers
-            )
-        ).json()
-        second = (
-            await client.post(
-                "/api/play", json={"title_id": "movie-603"}, headers=user_headers
-            )
-        ).json()
-
-        assert first["file_id"] == second["file_id"]
-        rows = list(await db.scalars(select(MediaFile)))
-        assert len(rows) == 1
-        assert rows[0].probed_at is not None
-        assert rows[0].probe_error is None
+    async def test_an_old_url_never_serves_the_replacement(
+        self, client, user_headers, movie_server, mock_requests
+    ):
+        payload = await self.play(client, user_headers)
+        open_files.clear()
+        mock_requests.replace(
+            "GET",
+            f"{RADARR_URL}/movie",
+            json=[
+                radarr_movie(
+                    7, 603, "The Matrix", file_id=71,
+                    file_path="/media/movies/The Matrix (1999)/The Matrix.mp4",
+                )
+            ],
+        )
+        response = await client.get(payload["url"])
+        assert response.status_code == 404
+        assert "replaced" in response.json()["detail"]
 
     async def test_progress_survives_the_file_being_replaced(
         self, client, user_headers, movie_server, media_root, mock_requests
@@ -1877,7 +1905,7 @@ class TestMediaFileRow:
             f"{RADARR_URL}/movie",
             json=[
                 radarr_movie(
-                    7, 603, "The Matrix",
+                    7, 603, "The Matrix", file_id=71,
                     file_path="/media/movies/The Matrix (1999)/better.mp4",
                 )
             ],

@@ -12,11 +12,16 @@ Image fields are stored as they came, as everywhere else in the API.
 """
 
 from datetime import date
+from typing import Annotated
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
 
 from app.schemas.titles import Availability, TitleId, TitleKind
 from app.services.availability import EpisodeStatus
+from app.services.stream import FILE_ID_PATTERN
+
+# The file a play opened, as POST /play named it: "movie-603-7".
+FileIdText = Annotated[str, StringConstraints(pattern=FILE_ID_PATTERN)]
 
 
 class PlayRequest(BaseModel):
@@ -122,7 +127,7 @@ class NextEpisode(BaseModel):
 class PlayStart(BaseModel):
     """Everything the player needs to open."""
 
-    file_id: int
+    file_id: FileIdText
     mode: str = Field(description='"direct" or "hls".')
     url: str = Field(description="Signed stream URL - the file, or an HLS playlist.")
     expires_at: int = Field(
@@ -166,7 +171,7 @@ class ProgressRequest(BaseModel):
     file id rather than the title, because a show's progress is per episode.
     """
 
-    file_id: int
+    file_id: FileIdText
     position_s: float = Field(ge=0)
     duration_s: float | None = Field(default=None, ge=0)
 
@@ -181,7 +186,7 @@ class ProgressResponse(BaseModel):
     """
 
     saved: bool
-    file_id: int
+    file_id: FileIdText
     position_s: float
     percent: int
     completed: bool

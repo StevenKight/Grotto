@@ -19,7 +19,6 @@ from __future__ import annotations
 from typing import Any
 
 from sqlalchemy import select
-from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.models import WatchProgress
@@ -311,55 +310,3 @@ def availability_of(snapshot: AvailabilitySnapshot) -> Availability:
         quality=snapshot.quality,
         available_at=snapshot.available_at,
     )
-
-
-# ---------------------------------------------------------------------------
-# Database helpers
-# ---------------------------------------------------------------------------
-
-
-async def get_or_create(
-    db: AsyncSession,
-    model: type[Any],
-    defaults: dict[str, Any] | None = None,
-    **keys: Any,
-) -> tuple[Any, bool]:
-    """
-    Fetch a row by its natural key, inserting it if it isn't there yet.
-    Returns the row and whether this call is the one that created it.
-
-    The obvious version of this - select, and insert when the select finds
-    nothing - loses a race. Two requests for the same new row both select
-    nothing and both insert, and the second one violates the unique
-    constraint. That isn't an exotic case: React fires every request twice in
-    development, and two people can press Play on the same film at once.
-
-    So the insert is attempted inside a savepoint. If someone else got there
-    first, the savepoint rolls back on its own - leaving the surrounding
-    transaction intact, which a plain failed flush would not - and the row
-    they inserted is returned instead. Losing the race is a normal outcome
-    here, not an error: both callers wanted the row to exist, and it does.
-
-    `defaults` seeds the columns that can't be null, so the insert is valid
-    on its own; the caller still overwrites them afterwards.
-    """
-    statement = select(model).filter_by(**keys)
-
-    row = await db.scalar(statement)
-    if row is not None:
-        return row, False
-
-    row = model(**keys, **(defaults or {}))
-    try:
-        async with db.begin_nested():
-            db.add(row)
-            await db.flush()
-        return row, True
-    except IntegrityError:
-        # Rolling the savepoint back has already dropped the pending row
-        # from the session, so there is nothing to clean up by hand.
-        existing = await db.scalar(statement)
-        if existing is None:
-            # The conflict wasn't this key, so it isn't ours to absorb.
-            raise
-        return existing, False

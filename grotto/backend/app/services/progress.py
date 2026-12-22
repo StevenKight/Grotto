@@ -22,7 +22,7 @@ Example:
     from app.services.progress import WatchProgressService
 
     service = WatchProgressService()
-    await service.save(db, 1, media_file, position_s=812, duration_s=5175)
+    await service.save(db, 1, media_file.id, position_s=812, duration_s=5175)
 """
 
 from __future__ import annotations
@@ -35,7 +35,6 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.db.models import (
-    MediaFile,
     UserPreferences,
     WatchProgress,
     utcnow,
@@ -49,6 +48,7 @@ from app.services.library import (
     Title,
     TitleKey,
 )
+from app.services.stream import FileId
 
 # Season 0 is the specials bucket. It is never what "the next episode" means:
 # finishing S1E8 should offer S2E1, not a making-of featurette.
@@ -124,7 +124,7 @@ class WatchProgressService:
         self,
         db: AsyncSession,
         user_id: int,
-        media_file: MediaFile,
+        file_id: FileId,
         position_s: float,
         duration_s: float | None = None,
     ) -> WatchProgress | None:
@@ -138,14 +138,9 @@ class WatchProgressService:
         Returns the row, or None when the position was too early to be worth
         remembering and nothing was written.
         """
-        # The player's idea of the duration wins over the probe's: a remuxed
-        # file occasionally reports a duration a second or two off what the
-        # browser actually decodes, and the bar should match what the viewer
-        # saw.
-        length = duration_s or media_file.duration_s
         position = max(0.0, position_s)
-
-        row = await self.for_file(db, user_id, media_file)
+        row = await self.for_file(db, user_id, file_id)
+        length = duration_s or (row.duration_s if row else None)
 
         finished = bool(length) and position / length * 100 >= self.complete_pct
 
@@ -158,10 +153,10 @@ class WatchProgressService:
         if row is None:
             row = WatchProgress(
                 user_id=user_id,
-                namespace=media_file.namespace,
-                external_id=media_file.external_id,
-                season=media_file.season,
-                episode=media_file.episode,
+                namespace=file_id.namespace,
+                external_id=file_id.external_id,
+                season=file_id.season,
+                episode=file_id.episode,
                 position_s=position,
                 duration_s=length,
                 completed=finished,
@@ -200,7 +195,7 @@ class WatchProgressService:
         return False
 
     async def restart(
-        self, db: AsyncSession, user_id: int, media_file: MediaFile
+        self, db: AsyncSession, user_id: int, file_id: FileId
     ) -> None:
         """
         Forget a file's progress, for "Start over".
@@ -208,7 +203,7 @@ class WatchProgressService:
         Deletes the row rather than zeroing it, so the title leaves Continue
         watching rather than sitting in it at 0%.
         """
-        row = await self.for_file(db, user_id, media_file)
+        row = await self.for_file(db, user_id, file_id)
         if row is not None:
             await db.delete(row)
             await db.flush()
@@ -218,21 +213,21 @@ class WatchProgressService:
     # ------------------------------------------------------------------
 
     async def for_file(
-        self, db: AsyncSession, user_id: int, media_file: MediaFile
+        self, db: AsyncSession, user_id: int, file_id: FileId
     ) -> WatchProgress | None:
         """Progress through the film or episode a file is a copy of."""
         return await db.scalar(
             select(WatchProgress).where(
                 WatchProgress.user_id == user_id,
-                WatchProgress.namespace == media_file.namespace,
-                WatchProgress.external_id == media_file.external_id,
-                WatchProgress.season == media_file.season,
-                WatchProgress.episode == media_file.episode,
+                WatchProgress.namespace == file_id.namespace,
+                WatchProgress.external_id == file_id.external_id,
+                WatchProgress.season == file_id.season,
+                WatchProgress.episode == file_id.episode,
             )
         )
 
     async def resume_position(
-        self, db: AsyncSession, user_id: int, media_file: MediaFile
+        self, db: AsyncSession, user_id: int, file_id: FileId
     ) -> float:
         """
         Where playback should start.
@@ -240,7 +235,7 @@ class WatchProgressService:
         Zero for something finished: pressing Play on a film you watched means
         watching it again, not seeing the last ninety seconds of it.
         """
-        row = await self.for_file(db, user_id, media_file)
+        row = await self.for_file(db, user_id, file_id)
         if row is None or row.completed:
             return 0.0
         return row.position_s

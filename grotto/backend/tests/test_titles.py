@@ -15,13 +15,9 @@ What these guard, beyond "it returns 200":
 from urllib.parse import urlparse
 
 import pytest
-from sqlalchemy import select
-from sqlalchemy.exc import IntegrityError
 
 from app.config import get_settings
-from app.db.models import Rating
 from app.services.library import episode_cache, snapshot_cache
-from app.services.titles import get_or_create
 from tests.conftest import (
     SONARR_LIBRARY,
     UNKNOWN_ID,
@@ -513,113 +509,3 @@ class TestAvailabilityPoll:
             headers=user_headers,
         )
         assert response.status_code == 413
-
-
-# ---------------------------------------------------------------------------
-# Concurrent writes
-# ---------------------------------------------------------------------------
-
-
-class TestConcurrentCacheWrites:
-    """
-    Two requests for the same new row arriving together.
-
-    This isn't a corner case: React fires every request twice in
-    development. Both requests select nothing, both insert, and one of them
-    has to survive losing.
-    """
-
-    KEY = {"user_id": 1, "namespace": "movie", "external_id": 603}
-
-    async def test_losing_the_insert_race_returns_the_other_request_s_row(
-        self, db, monkeypatch
-    ):
-        existing = Rating(**self.KEY, value=1)
-        db.add(existing)
-        await db.flush()
-
-        # Make the first lookup miss, the way it would if the other request
-        # hadn't committed yet when this one looked.
-        real_scalar = db.scalar
-        seen = {"lookups": 0}
-
-        async def miss_once(*args, **kwargs):
-            seen["lookups"] += 1
-            if seen["lookups"] == 1:
-                return None
-            return await real_scalar(*args, **kwargs)
-
-        monkeypatch.setattr(db, "scalar", miss_once)
-
-        row, created = await get_or_create(
-            db,
-            Rating,
-            defaults={"value": 2},
-            **self.KEY,
-        )
-
-        assert created is False
-        assert row is existing
-
-    async def test_the_surrounding_transaction_survives_the_conflict(
-        self, db, monkeypatch
-    ):
-        """
-        The failed insert happens in a savepoint, so the session is still
-        usable afterwards. Without that, one lost race would poison the
-        whole request and 500 it.
-        """
-        db.add(
-            Rating(**self.KEY, value=1)
-        )
-        await db.flush()
-
-        real_scalar = db.scalar
-        seen = {"lookups": 0}
-
-        async def miss_once(*args, **kwargs):
-            seen["lookups"] += 1
-            if seen["lookups"] == 1:
-                return None
-            return await real_scalar(*args, **kwargs)
-
-        monkeypatch.setattr(db, "scalar", miss_once)
-
-        await get_or_create(
-            db,
-            Rating,
-            defaults={"value": 2},
-            **self.KEY,
-        )
-        monkeypatch.undo()
-
-        db.add(
-            Rating(**{**self.KEY, "external_id": 604}, value=1)
-        )
-        await db.flush()
-        assert await db.scalar(select(Rating).where(Rating.external_id == 604)) is not None
-
-    async def test_a_conflict_on_a_different_key_is_not_swallowed(self, db, monkeypatch):
-        """
-        Absorbing the race must not turn every integrity error into a silent
-        success; only a conflict on the key we asked for is ours to recover
-        from.
-        """
-        real_scalar = db.scalar
-
-        async def always_miss(*args, **kwargs):
-            return None
-
-        monkeypatch.setattr(db, "scalar", always_miss)
-
-        with pytest.raises(IntegrityError):
-            await get_or_create(
-                db,
-                Rating,
-                # value is NOT NULL, so omitting it makes the insert fail for a
-                # reason that has nothing to do with a race.
-                defaults={},
-                **self.KEY,
-            )
-
-        monkeypatch.setattr(db, "scalar", real_scalar)

@@ -37,7 +37,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.db.database import get_db
-from app.db.models import PLAY_DIRECT, MediaFile, User
+from app.db.models import PLAY_DIRECT, User
 from app.routes.auth import get_current_user
 from app.schemas.play import (
     AudioTrack,
@@ -57,7 +57,7 @@ from app.services.stream import (
     QUALITY_PRESETS,
     ByteRange,
     HlsService,
-    MediaFileService,
+    MediaFile,
     SignatureError,
     StreamError,
     StreamService,
@@ -122,7 +122,7 @@ UserQuery = Query(
 
 
 def _authorise(
-    user_id: int, file_id: int, resource: str, expires_at: int, signature: str
+    user_id: int, file_id: str, resource: str, expires_at: int, signature: str
 ) -> None:
     """Check a signed URL, or 403."""
     try:
@@ -138,11 +138,9 @@ def _authorise(
         )
 
 
-async def _file_or_404(
-    db: AsyncSession, service: StreamService, file_id: int
-) -> MediaFile:
+async def _file_or_404(service: StreamService, file_id: str) -> MediaFile:
     try:
-        return await service.file_by_id(db, file_id)
+        return await service.file(file_id)
     except StreamError as e:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
 
@@ -164,7 +162,7 @@ async def start_play(
     """
     Everything the player needs to open, in one call.
 
-    Locates the file, probes it the first time it is played, decides between
+    Locates the file, probes it, decides between
     direct play and HLS, mints the signed URLs, and reads back where this
     viewer got to last time.
 
@@ -174,7 +172,7 @@ async def start_play(
     """
     key = title_key(body.title_id)
     try:
-        media_file = await service.media_file(db, key, body.season, body.episode)
+        media_file = await service.play(key, body.season, body.episode)
     except StreamError as e:
         # 409 rather than 404: the title exists and the request is well formed;
         # the server just hasn't got the file. That is the difference the
@@ -223,23 +221,24 @@ async def _play_start(
     """Assemble the PlayStart payload. Split out to keep the route readable."""
     settings = get_settings()
     prefix = settings.API_PREFIX
-    probe = MediaFileService.as_probe_result(media_file)
+    probe = media_file.probe
+    file_id = str(media_file.id)
 
     resource = RESOURCE_FILE if mode == PLAY_DIRECT else RESOURCE_HLS
-    signature, expires_at = sign_for(user_id, media_file.id, resource)
+    signature, expires_at = sign_for(user_id, file_id, resource)
     auth = f"sig={signature}&exp={expires_at}&u={user_id}"
 
     if mode == PLAY_DIRECT:
-        url = f"{prefix}/stream/{media_file.id}?{auth}"
+        url = f"{prefix}/stream/{file_id}?{auth}"
     else:
-        url = f"{prefix}/hls/{media_file.id}/{quality}/index.m3u8?{auth}"
+        url = f"{prefix}/hls/{file_id}/{quality}/index.m3u8?{auth}"
         if audio_track is not None:
             url = f"{url}&audio={audio_track}"
 
     # One signature covers every subtitle track on this file: they expire
     # together with the stream, so switching language mid-film doesn't need a
     # round trip back here.
-    sub_signature, sub_expires = sign_for(user_id, media_file.id, RESOURCE_SUBTITLE)
+    sub_signature, sub_expires = sign_for(user_id, file_id, RESOURCE_SUBTITLE)
     sub_auth = f"sig={sub_signature}&exp={sub_expires}&u={user_id}"
 
     entry = (await library.snapshot()).entries.get(key)
@@ -254,7 +253,7 @@ async def _play_start(
     current = find_episode(snapshot.episodes, season, episode)
 
     return PlayStart(
-        file_id=media_file.id,
+        file_id=file_id,
         mode=mode,
         url=url,
         expires_at=expires_at,
@@ -264,24 +263,24 @@ async def _play_start(
         year=title.year,
         certification=title.certification,
         backdrop_path=title.backdrop_path,
-        duration_s=media_file.duration_s,
+        duration_s=probe.duration_s,
         quality=quality,
         qualities=[QualityOption(**option) for option in available_qualities(media_file)],
         source_quality=snapshot.quality,
         audio_tracks=_audio_tracks(probe),
-        subtitle_tracks=_subtitle_tracks(probe, media_file.id, prefix, sub_auth),
+        subtitle_tracks=_subtitle_tracks(probe, file_id, prefix, sub_auth),
         markers=Markers(
-            intro_start_s=media_file.intro_start_s,
-            intro_end_s=media_file.intro_end_s,
-            credits_start_s=media_file.credits_start_s,
+            intro_start_s=probe.intro_start_s,
+            intro_end_s=probe.intro_end_s,
+            credits_start_s=probe.credits_start_s,
         ),
-        resume_position_s=await progress.resume_position(db, user_id, media_file),
+        resume_position_s=await progress.resume_position(db, user_id, media_file.id),
         season=season,
         episode=episode,
         episode_name=current.name if current else None,
         still_path=current.still_path if current else None,
         next_episode=_next_episode(
-            next_episode(snapshot.episodes, media_file.season, media_file.episode)
+            next_episode(snapshot.episodes, media_file.id.season, media_file.id.episode)
         ),
         availability=availability_of(snapshot),
     )
@@ -304,7 +303,7 @@ def _audio_tracks(probe: ProbeResult) -> list[AudioTrack]:
 
 
 def _subtitle_tracks(
-    probe: ProbeResult, file_id: int, prefix: str, auth: str
+    probe: ProbeResult, file_id: str, prefix: str, auth: str
 ) -> list[SubtitleTrack]:
     """
     The file's subtitle tracks, each with its own signed WebVTT URL.
@@ -349,13 +348,12 @@ def _next_episode(upcoming: EpisodeAvailability | None) -> NextEpisode | None:
 
 @router.get("/stream/{file_id}")
 async def stream_file(
-    file_id: int,
+    file_id: str,
     request: Request,
     signature: str = SignatureQuery,
     expires_at: int = ExpiryQuery,
     user_id: int = UserQuery,
     range_header: str | None = Header(default=None, alias="Range"),
-    db: AsyncSession = Depends(get_db),
     service: StreamService = Depends(get_stream_service),
 ):
     """
@@ -373,9 +371,9 @@ async def stream_file(
             file has gone, 416 if the range can't be satisfied.
     """
     _authorise(user_id, file_id, RESOURCE_FILE, expires_at, signature)
-    media_file = await _file_or_404(db, service, file_id)
+    media_file = await _file_or_404(service, file_id)
 
-    # The size is read off disk rather than taken from the probed row: the row
+    # The size is read off disk rather than taken from the probe: the probe
     # can predate a replaced file, and answering ranges against a stale length
     # is how a player ends up stuck at 99%.
     size = os.path.getsize(media_file.path)
@@ -450,13 +448,12 @@ def _content_type(path: str) -> str:
 
 @router.get("/hls/{file_id}/{quality}/index.m3u8")
 async def hls_playlist(
-    file_id: int,
+    file_id: str,
     quality: str,
     signature: str = SignatureQuery,
     expires_at: int = ExpiryQuery,
     user_id: int = UserQuery,
     audio: int | None = Query(default=None, description="Audio stream index."),
-    db: AsyncSession = Depends(get_db),
     service: StreamService = Depends(get_stream_service),
     hls: HlsService = Depends(get_hls_service),
 ):
@@ -473,7 +470,7 @@ async def hls_playlist(
             if the file has no duration to segment.
     """
     _authorise(user_id, file_id, RESOURCE_HLS, expires_at, signature)
-    media_file = await _file_or_404(db, service, file_id)
+    media_file = await _file_or_404(service, file_id)
 
     if quality not in QUALITY_PRESETS:
         raise HTTPException(
@@ -505,14 +502,13 @@ async def hls_playlist(
 
 @router.get("/hls/{file_id}/{quality}/{index}.ts")
 async def hls_segment(
-    file_id: int,
+    file_id: str,
     quality: str,
     index: int,
     signature: str = SignatureQuery,
     expires_at: int = ExpiryQuery,
     user_id: int = UserQuery,
     audio: int | None = Query(default=None, description="Audio stream index."),
-    db: AsyncSession = Depends(get_db),
     service: StreamService = Depends(get_stream_service),
     hls: HlsService = Depends(get_hls_service),
 ):
@@ -528,7 +524,7 @@ async def hls_segment(
             gone, 503 if ffmpeg failed.
     """
     _authorise(user_id, file_id, RESOURCE_HLS, expires_at, signature)
-    media_file = await _file_or_404(db, service, file_id)
+    media_file = await _file_or_404(service, file_id)
 
     if quality not in QUALITY_PRESETS:
         raise HTTPException(
@@ -564,12 +560,11 @@ async def hls_segment(
 
 @router.get("/subtitles/{file_id}/{track_id}.vtt")
 async def subtitle_track(
-    file_id: int,
+    file_id: str,
     track_id: int,
     signature: str = SignatureQuery,
     expires_at: int = ExpiryQuery,
     user_id: int = UserQuery,
-    db: AsyncSession = Depends(get_db),
     service: StreamService = Depends(get_stream_service),
     subtitles: SubtitleService = Depends(get_subtitle_service),
 ):
@@ -586,7 +581,7 @@ async def subtitle_track(
             gone, 503 if the track couldn't be converted.
     """
     _authorise(user_id, file_id, RESOURCE_SUBTITLE, expires_at, signature)
-    media_file = await _file_or_404(db, service, file_id)
+    media_file = await _file_or_404(service, file_id)
 
     try:
         vtt = await subtitles.webvtt(media_file, track_id)

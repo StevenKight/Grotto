@@ -11,7 +11,7 @@ from app.db.database import AsyncSessionLocal, engine
 from app.routes import router
 from app.services.library import LibraryUnavailableError, TitleNotFoundError
 from app.services.requests import RequestService
-from app.services.stream import HlsService, MediaFileService
+from app.services.stream import HlsService
 from app.utils.logger import setup_logger
 
 settings = get_settings()
@@ -21,6 +21,9 @@ logger = setup_logger(__name__)
 # are sent inline when they are made, so this only ever picks up the ones that
 # failed - a minute is quick enough that a Sonarr restart costs nobody much.
 DISPATCH_INTERVAL_SECONDS = 60
+
+# How often cached HLS segments nobody is watching are cleared out.
+SWEEP_INTERVAL_SECONDS = 900
 
 
 async def _run_forever(name: str, interval_seconds: int, pass_fn) -> None:
@@ -54,22 +57,8 @@ async def dispatch_requests_pass() -> None:
         logger.info(f"Dispatched {sent} pending request(s)")
 
 
-async def probe_pass() -> None:
-    """
-    Read any media files nothing has looked inside yet.
-
-    A sweeper rather than the main path: everything the player touches is
-    probed inline on the first play, so this only picks up rows written by
-    something that listed a file without playing it. It also clears out HLS
-    segments nobody has asked for lately, since both are housekeeping over
-    the same cache.
-    """
-    settings = get_settings()
-    async with AsyncSessionLocal() as db:
-        probed = await MediaFileService().reprobe_unread(db, settings.PROBE_BATCH_LIMIT)
-    if probed:
-        logger.info(f"Probed {probed} media file(s)")
-
+async def sweep_segments_pass() -> None:
+    """Delete HLS segments nobody has asked for lately."""
     swept = await asyncio.to_thread(HlsService().sweep)
     if swept:
         logger.info(f"Swept {swept} idle HLS cache director{'y' if swept == 1 else 'ies'}")
@@ -93,8 +82,7 @@ async def lifespan(app: FastAPI):
         logger.info("OpenAPI schema written to openapi.yaml")
 
         # Not under test: the suite is hermetic and a loop waking up mid-test
-        # to talk to a faked Sonarr, or to shell out to ffprobe, would make it
-        # anything but.
+        # to talk to a faked Sonarr would make it anything but.
         if not IS_TESTING:
             jobs.append(
                 asyncio.create_task(
@@ -108,7 +96,7 @@ async def lifespan(app: FastAPI):
             jobs.append(
                 asyncio.create_task(
                     _run_forever(
-                        "File probe", settings.PROBE_INTERVAL_SECONDS, probe_pass
+                        "Segment sweep", SWEEP_INTERVAL_SECONDS, sweep_segments_pass
                     )
                 )
             )

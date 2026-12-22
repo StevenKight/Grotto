@@ -27,7 +27,7 @@ Security:
 
 from datetime import datetime
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.database import get_db
@@ -40,11 +40,11 @@ from app.schemas.me import (
     RatingRequest,
     RatingResponse,
 )
-from app.schemas.play import Preferences, ProgressRequest, ProgressResponse
+from app.schemas.play import FileIdText, Preferences, ProgressRequest, ProgressResponse
 from app.schemas.titles import TitleId, TitleKind, title_key
 from app.services.library import ServerLibrary
 from app.services.progress import PreferencesService, WatchProgressService
-from app.services.stream import StreamError, StreamService
+from app.services.stream import FileId
 from app.services.user_state import ListService, RatingService
 
 router = APIRouter(prefix="/me", tags=["me"])
@@ -63,10 +63,6 @@ def get_server_library() -> ServerLibrary:
 
 def get_progress_service() -> WatchProgressService:
     return WatchProgressService()
-
-
-def get_stream_service() -> StreamService:
-    return StreamService()
 
 
 # ---------------------------------------------------------------------------
@@ -196,7 +192,6 @@ async def save_progress(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
     service: WatchProgressService = Depends(get_progress_service),
-    streams: StreamService = Depends(get_stream_service),
 ):
     """
     Record how far through a file the viewer is.
@@ -208,19 +203,11 @@ async def save_progress(
     the response says so with `saved: false`. That is a successful call -
     opening something and closing it is not watching it, and there is nothing
     the player needs to do about it.
-
-    Raises:
-        HTTPException: 404 if there is no such file.
     """
-    try:
-        media_file = await streams.file_by_id(db, body.file_id)
-    except StreamError as e:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
-
     row = await service.save(
         db,
         current_user.id,
-        media_file,
+        FileId.parse(body.file_id),
         position_s=body.position_s,
         duration_s=body.duration_s,
     )
@@ -246,27 +233,18 @@ async def save_progress(
 
 @router.delete("/progress/{file_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def clear_progress(
-    file_id: int,
+    file_id: FileIdText,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
     service: WatchProgressService = Depends(get_progress_service),
-    streams: StreamService = Depends(get_stream_service),
 ):
     """
     Forget a file's progress. What "Start over" calls. Idempotent.
 
     The row is deleted rather than zeroed, so the title leaves Continue
     watching rather than sitting at the front of it at 0%.
-
-    Raises:
-        HTTPException: 404 if there is no such file.
     """
-    try:
-        media_file = await streams.file_by_id(db, file_id)
-    except StreamError as e:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
-
-    await service.restart(db, current_user.id, media_file)
+    await service.restart(db, current_user.id, FileId.parse(file_id))
     await db.commit()
 
 

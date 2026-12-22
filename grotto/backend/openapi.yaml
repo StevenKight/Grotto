@@ -532,13 +532,21 @@ paths:
       tags:
       - me
       summary: Save Progress
-      description: "Record how far through a file the viewer is.\n\nCalled every ten\
-        \ seconds while playing, and again on pause and on close,\nso this is the\
-        \ hottest write in the app: one upsert, no reads around it.\n\nA position\
-        \ under PROGRESS_MIN_SECONDS is dropped rather than stored, and\nthe response\
-        \ says so with `saved: false`. That is a successful call -\nopening something\
-        \ and closing it is not watching it, and there is nothing\nthe player needs\
-        \ to do about it.\n\nRaises:\n    HTTPException: 404 if there is no such file."
+      description: 'Record how far through a file the viewer is.
+
+
+        Called every ten seconds while playing, and again on pause and on close,
+
+        so this is the hottest write in the app: one upsert, no reads around it.
+
+
+        A position under PROGRESS_MIN_SECONDS is dropped rather than stored, and
+
+        the response says so with `saved: false`. That is a successful call -
+
+        opening something and closing it is not watching it, and there is nothing
+
+        the player needs to do about it.'
       operationId: save_progress_api_me_progress_put
       requestBody:
         content:
@@ -566,10 +574,12 @@ paths:
       tags:
       - me
       summary: Clear Progress
-      description: "Forget a file's progress. What \"Start over\" calls. Idempotent.\n\
-        \nThe row is deleted rather than zeroed, so the title leaves Continue\nwatching\
-        \ rather than sitting at the front of it at 0%.\n\nRaises:\n    HTTPException:\
-        \ 404 if there is no such file."
+      description: 'Forget a file''s progress. What "Start over" calls. Idempotent.
+
+
+        The row is deleted rather than zeroed, so the title leaves Continue
+
+        watching rather than sitting at the front of it at 0%.'
       operationId: clear_progress_api_me_progress__file_id__delete
       security:
       - OAuth2PasswordBearer: []
@@ -578,7 +588,8 @@ paths:
         in: path
         required: true
         schema:
-          type: integer
+          type: string
+          pattern: ^(movie-[1-9][0-9]{0,8}|tv(-[1-9][0-9]{0,8}){3})-[0-9]{1,9}$
           title: File Id
       responses:
         '204':
@@ -777,11 +788,10 @@ paths:
       - play
       summary: Start Play
       description: "Everything the player needs to open, in one call.\n\nLocates the\
-        \ file, probes it the first time it is played, decides between\ndirect play\
-        \ and HLS, mints the signed URLs, and reads back where this\nviewer got to\
-        \ last time.\n\nRaises:\n    HTTPException: 404 if there is no such title,\
-        \ 409 if there is nothing\n        playable on the server, 503 if streaming\
-        \ isn't configured."
+        \ file, probes it, decides between\ndirect play and HLS, mints the signed\
+        \ URLs, and reads back where this\nviewer got to last time.\n\nRaises:\n \
+        \   HTTPException: 404 if there is no such title, 409 if there is nothing\n\
+        \        playable on the server, 503 if streaming isn't configured."
       operationId: start_play_api_play_post
       requestBody:
         content:
@@ -822,7 +832,7 @@ paths:
         in: path
         required: true
         schema:
-          type: integer
+          type: string
           title: File Id
       - name: sig
         in: query
@@ -890,7 +900,7 @@ paths:
         in: path
         required: true
         schema:
-          type: integer
+          type: string
           title: File Id
       - name: quality
         in: path
@@ -965,7 +975,7 @@ paths:
         in: path
         required: true
         schema:
-          type: integer
+          type: string
           title: File Id
       - name: quality
         in: path
@@ -1047,7 +1057,7 @@ paths:
         in: path
         required: true
         schema:
-          type: integer
+          type: string
           title: File Id
       - name: track_id
         in: path
@@ -2414,7 +2424,8 @@ components:
     PlayStart:
       properties:
         file_id:
-          type: integer
+          type: string
+          pattern: ^(movie-[1-9][0-9]{0,8}|tv(-[1-9][0-9]{0,8}){3})-[0-9]{1,9}$
           title: File Id
         mode:
           type: string
@@ -2578,7 +2589,8 @@ components:
     ProgressRequest:
       properties:
         file_id:
-          type: integer
+          type: string
+          pattern: ^(movie-[1-9][0-9]{0,8}|tv(-[1-9][0-9]{0,8}){3})-[0-9]{1,9}$
           title: File Id
         position_s:
           type: number
@@ -2607,7 +2619,8 @@ components:
           type: boolean
           title: Saved
         file_id:
-          type: integer
+          type: string
+          pattern: ^(movie-[1-9][0-9]{0,8}|tv(-[1-9][0-9]{0,8}){3})-[0-9]{1,9}$
           title: File Id
         position_s:
           type: number

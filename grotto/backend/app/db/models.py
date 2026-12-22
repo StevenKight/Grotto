@@ -5,7 +5,7 @@ SQLAlchemy database models for user authentication and account management.
 
 Defines the User model with password hashing, email verification, and password
 reset functionality using bcrypt for secure password storage, the RefreshToken
-model backing rotating refresh tokens; the files behind playback: MediaFile;
+model backing rotating refresh tokens;
 the per-user state about a title: Request, ListItem, Rating, and WatchProgress;
 and UserPreferences. Titles are not stored: they come from Sonarr and Radarr.
 
@@ -32,7 +32,6 @@ from datetime import UTC, datetime, timedelta
 
 from passlib.context import CryptContext
 from sqlalchemy import (
-    BigInteger,
     Boolean,
     Column,
     DateTime,
@@ -323,74 +322,6 @@ class StoredTitleMixin(TitleKeyMixin):
     title = Column(String, nullable=False)
     year = Column(Integer, nullable=True)
     kind = Column(String, nullable=False)
-
-
-class MediaFile(TitleKeyMixin, Base):
-    """
-    One file on disk, as ffprobe describes it.
-
-    The bridge between Sonarr/Radarr - which know *where* the file is - and the
-    player, which needs to know what is inside it before it can decide between
-    direct play and a transcode. Probed once and then reused: the contents of a
-    file don't change, so ``probed_at`` is a "have we looked at this" marker
-    rather than a cache expiry.
-
-    ``path`` is the path as *this process* can read it, already translated
-    through MEDIA_PATH_MAP, because that is the only form anything here can
-    open. The natural key is the path: Sonarr re-numbers its episode files on
-    an upgrade, and keying on their id would orphan a row - along with the
-    watch progress hanging off it - every time a file was replaced.
-
-    Attributes:
-        id: Primary key. What a signed stream URL names.
-        namespace / external_id: The title this file belongs to.
-        season / episode: Which episode, for a series. Both 0 for a film.
-        path: Absolute path, as this process sees it.
-        size: Bytes, as of the probe. Range requests read the live size.
-        container: Format short name, e.g. "matroska,webm" or "mov,mp4".
-        video_codec: e.g. "h264", "hevc".
-        color_transfer: The transfer curve, e.g. "smpte2084" for HDR10. What
-            decides whether a transcode has to tone-map; stored so finding
-            out doesn't mean re-probing a 27 GB remux.
-        audio_tracks: ``[{index, codec, language, channels, title, default}]``
-            in the player's audio menu order.
-        subtitle_tracks: The same for text tracks, plus ``{source, forced,
-            sdh}``. External Bazarr files are in here too, with their path.
-        duration_s: Length in seconds. What the scrub bar is drawn against.
-        intro_start_s / intro_end_s: The intro's chapter bounds, when the file
-            has a chapter that reads like one. Drives Skip intro.
-        credits_start_s: Where the credits chapter begins, which is when the
-            up-next card is offered.
-        probe_error: Why the last probe failed, or None. A file that can't be
-            probed is still a row, so the next pass doesn't retry it forever
-            and the player can say something useful.
-        probed_at: When ffprobe last read it.
-    """
-
-    __tablename__ = "media_files"
-    __table_args__ = (UniqueConstraint("path", name="uq_media_files_path"),)
-
-    id = Column(Integer, primary_key=True, index=True)
-    season = Column(Integer, nullable=False, default=0)
-    episode = Column(Integer, nullable=False, default=0)
-    path = Column(String, nullable=False)
-    size = Column(BigInteger, nullable=True)
-    container = Column(String, nullable=True)
-    video_codec = Column(String, nullable=True)
-    color_transfer = Column(String, nullable=True)
-    audio_tracks = Column(JSON, nullable=False, default=list)
-    subtitle_tracks = Column(JSON, nullable=False, default=list)
-    duration_s = Column(Float, nullable=True)
-    intro_start_s = Column(Float, nullable=True)
-    intro_end_s = Column(Float, nullable=True)
-    credits_start_s = Column(Float, nullable=True)
-    probe_error = Column(Text, nullable=True)
-    probed_at = Column(DateTime, nullable=True)
-
-    @property
-    def is_probed(self) -> bool:
-        """True when ffprobe has read this file and got an answer."""
-        return self.probed_at is not None and self.probe_error is None
 
 
 class WatchProgress(TitleKeyMixin, Base):
