@@ -10,6 +10,7 @@ from app.config import IS_TESTING, get_settings
 from app.db.database import AsyncSessionLocal, engine
 from app.routes import router
 from app.services.library import LibraryUnavailableError, TitleNotFoundError
+from app.services.popular import REFRESH_INTERVAL_SECONDS, refresh_popular
 from app.services.requests import RequestService
 from app.services.stream import HlsService
 from app.utils.logger import setup_logger
@@ -26,7 +27,9 @@ DISPATCH_INTERVAL_SECONDS = 60
 SWEEP_INTERVAL_SECONDS = 900
 
 
-async def _run_forever(name: str, interval_seconds: int, pass_fn) -> None:
+async def _run_forever(
+    name: str, interval_seconds: int, pass_fn, at_start: bool = False
+) -> None:
     """
     Run one background pass on a timer, for as long as the process lives.
 
@@ -39,14 +42,16 @@ async def _run_forever(name: str, interval_seconds: int, pass_fn) -> None:
     the next pass happens on schedule, because a silently dead background loop
     is worse than a noisy one - it leaves work undone with nothing to say so.
     """
-    while True:
+    if not at_start:
         await asyncio.sleep(interval_seconds)
+    while True:
         try:
             await pass_fn()
         except asyncio.CancelledError:
             raise
         except Exception as e:
             logger.error(f"{name} pass failed: {e}")
+        await asyncio.sleep(interval_seconds)
 
 
 async def dispatch_requests_pass() -> None:
@@ -97,6 +102,17 @@ async def lifespan(app: FastAPI):
                 asyncio.create_task(
                     _run_forever(
                         "Segment sweep", SWEEP_INTERVAL_SECONDS, sweep_segments_pass
+                    )
+                )
+            )
+            # At once too, or the first page after a restart waits for it.
+            jobs.append(
+                asyncio.create_task(
+                    _run_forever(
+                        "Popular titles",
+                        REFRESH_INTERVAL_SECONDS,
+                        refresh_popular,
+                        at_start=True,
                     )
                 )
             )

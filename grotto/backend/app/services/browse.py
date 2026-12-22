@@ -43,35 +43,25 @@ from app.services.availability import AvailabilitySnapshot, AvailabilityStatus
 from app.services.library import (
     LibraryEntry,
     LibrarySnapshot,
-    LibraryUnavailableError,
     ServerLibrary,
     Title,
     TitleKey,
-    search_cache,
     with_request,
 )
+from app.services.popular import popular_titles
 from app.services.progress import WatchProgressService
-from app.services.prowlarr import PROWLARR_ERRORS, ReleaseName, ReleaseNames
 from app.services.requests import RequestService
 from app.services.titles import TitleService
 from app.services.user_state import UserTitleState
-from app.utils.logger import setup_logger
 
-logger = setup_logger(__name__)
-
-# How many of the indexers' current titles the pages are built from.
-POPULAR_LIMIT = 100
-# How long that list is reused, and how soon to ask again when it failed.
-POPULAR_TTL_SECONDS = 1800
-POPULAR_RETRY_SECONDS = 60
 # How many popular titles a hero shows after the server's own.
 POPULAR_SLIDES = 3
 
 # How many cards a rail holds. More than fits on screen, so there is always
 # something to scroll to, and few enough that a row isn't a page of its own.
-ROW_LIMIT = 12
+ROW_LIMIT = 20
 # Genre rails on a Featured view, by how much of that genre the server has.
-FEATURED_GENRE_ROWS = 3
+FEATURED_GENRE_ROWS = 6
 # Which statuses each availability chip covers.
 CHIP_STATUSES: dict[BrowseAvailability, tuple[AvailabilityStatus, ...]] = {
     BrowseAvailability.ON_SERVER: (
@@ -98,10 +88,6 @@ KIND_LABELS: dict[TitleKind, str] = {
     TitleKind.SHOW: "shows",
     TitleKind.ANIME: "anime",
 }
-
-
-# One list feeds every page, so pages loading together wait for one search.
-_popular_lock = asyncio.Lock()
 
 
 class BrowseService:
@@ -306,7 +292,7 @@ class BrowseService:
     ) -> RowsPage:
         """
         A category page's Featured view: a hero over what's popular on the
-        indexers, what's new here, what's on its way, and the three strongest
+        indexers, what's new here, what's on its way, and the strongest
         genres across all of it.
 
         Without ``indexers`` it is the server's own titles alone.
@@ -369,7 +355,7 @@ class BrowseService:
         self, kind: TitleKind, entries: list[LibraryEntry], state: UserTitleState
     ) -> list[TitleRow]:
         """
-        A rail for each of the three genres with the most titles, best first.
+        A rail for each of the genres with the most titles, best first.
         """
         counts: dict[str, int] = {}
         for entry in entries:
@@ -474,32 +460,23 @@ class BrowseService:
         self, db: AsyncSession, library: LibrarySnapshot, kind: TitleKind | None = None
     ) -> list[LibraryEntry]:
         """
-        What the indexers list as current, the most peers first.
+        What people are sharing on the indexers, the most peers first.
 
         Entries like the library's own, so everything here treats the two
-        alike. Empty when Prowlarr, or both Sonarr and Radarr, can't answer:
-        the pages still have the server's own titles.
+        alike.
         """
-        try:
-            named = await self.library.titles_for_releases(await _popular_releases())
-        except LibraryUnavailableError as e:
-            logger.warning(f"Popular titles couldn't be looked up: {e}")
-            return []
-
         requested = await RequestService.open_by_title(db)
-        found: dict[TitleKey, LibraryEntry] = {}
-        for title, _ in named:
+        found: list[LibraryEntry] = []
+        for title in await popular_titles(self.library):
             if kind is not None and title.kind != kind.value:
                 continue
             key = title.key
             entry = library.entries.get(key) or LibraryEntry(
                 title=title, added_at=None, snapshot=library.availability(key)
             )
-            found.setdefault(
-                key,
-                replace(entry, snapshot=with_request(entry.snapshot, requested.get(key))),
-            )
-        return list(found.values())
+            snapshot = with_request(entry.snapshot, requested.get(key))
+            found.append(replace(entry, snapshot=snapshot))
+        return found
 
     # ------------------------------------------------------------------
     # Library entries -> cards
@@ -519,24 +496,6 @@ class BrowseService:
                 if kind is None or entry.title.kind == kind.value
             ]
         )
-
-
-async def _popular_releases() -> list[ReleaseName]:
-    """The titles in the indexers' current lists, shared by every page."""
-    key = "popular", POPULAR_LIMIT
-    async with _popular_lock:
-        releases = search_cache.get(key)
-        if releases is None:
-            ttl_seconds = POPULAR_TTL_SECONDS
-            try:
-                releases = await ReleaseNames("", rank=lambda r: -r.popularity).first(
-                    POPULAR_LIMIT
-                )
-            except PROWLARR_ERRORS as e:
-                logger.warning(f"Prowlarr couldn't say what's popular: {e}")
-                releases, ttl_seconds = [], POPULAR_RETRY_SECONDS
-            search_cache.set(key, releases, ttl_seconds)
-    return releases
 
 
 # ---------------------------------------------------------------------------

@@ -61,10 +61,11 @@ class ProwlarrClient:
         self.headers = {"X-Api-Key": settings.PROWLARR_API_KEY}
         self.timeout = timeout
 
-    def search(self, term: str, limit: int, offset: int = 0) -> list[dict[str, Any]]:
+    def search(
+        self, term: str, categories: list[int], limit: int, offset: int = 0
+    ) -> list[dict[str, Any]]:
         """
-        Film and television releases matching a term, from every indexer. An
-        empty term is what each one lists as current.
+        Releases matching a term, from every indexer.
 
         ``limit`` and ``offset`` apply to each indexer separately. Many can't
         page: they ignore the limit, and answer any later offset with nothing.
@@ -74,7 +75,7 @@ class ProwlarrClient:
             params={
                 "query": term,
                 "type": "search",
-                "categories": [CATEGORY_MOVIES, CATEGORY_TV],
+                "categories": categories,
                 "limit": limit,
                 "offset": offset,
             },
@@ -182,8 +183,21 @@ class ReleaseNames:
     Kept between requests, so paging through a batch asks Prowlarr nothing.
     """
 
-    def __init__(self, term: str, rank: Callable[[ReleaseName], Any] | None = None):
+    def __init__(
+        self,
+        term: str,
+        rank: Callable[[ReleaseName], Any] | None = None,
+        categories: list[int] | None = None,
+        by_name: bool = True,
+    ) -> None:
+        """
+        Args:
+            categories: Films and television unless given.
+            by_name: Whether the term is a title, so only titles with it count.
+        """
         self.term = term
+        self._categories = categories or [CATEGORY_MOVIES, CATEGORY_TV]
+        self._by_name = by_name
         self._rank = rank
         self._names: dict[tuple[str, str, int | None], ReleaseName] = {}
         self._batches = 0
@@ -208,7 +222,10 @@ class ReleaseNames:
     async def _fetch(self) -> None:
         releases = await asyncio.to_thread(
             lambda: ProwlarrClient().search(
-                self.term, RELEASE_LIMIT, self._batches * RELEASE_LIMIT
+                self.term,
+                self._categories,
+                RELEASE_LIMIT,
+                self._batches * RELEASE_LIMIT,
             )
         )
         self._batches += 1
@@ -232,8 +249,9 @@ class ReleaseNames:
         )
         # Each title costs a lookup, so ones the term doesn't name are dropped,
         # unless that is all of them: "severance s02" names a season too.
-        named = {k: found for k, found in batch.items() if is_named(found, self.term)}
-        batch = named or batch
+        if self._by_name:
+            named = {k: r for k, r in batch.items() if is_named(r, self.term)}
+            batch = named or batch
 
         # Ranked within a batch only, so a later one never reorders the page.
         for key, found in sorted(

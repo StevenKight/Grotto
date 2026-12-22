@@ -19,6 +19,7 @@ import pytest
 
 from app.schemas.titles import TitleKind
 from app.services.browse import BrowseService
+from app.services.popular import _searches, refresh_popular
 from tests.conftest import (
     PROWLARR_URL,
     radarr_movie,
@@ -453,7 +454,7 @@ def _art(tmdb_id: int, title: str, **fields) -> dict:
 class TestPopular:
     @pytest.fixture
     async def indexers(self, fake_sonarr, fake_radarr, fake_prowlarr):
-        """The Matrix on the server, and four titles current on an indexer."""
+        """The Matrix on the server, and five titles on an indexer."""
         fake_radarr(
             library=[radarr_movie(1, 603, "The Matrix", year=1999)],
             search=[
@@ -508,22 +509,33 @@ class TestPopular:
         self, client, user_headers, indexers
     ):
         page = await self.get(client, user_headers, "browse/movie/featured")
-        # Action, Science Fiction, Drama and Horror tie, so the names decide.
+        # They tie, so the names decide.
         assert [r["genre"] for r in page["rows"] if r["genre"]] == [
             "Action",
             "Drama",
             "Horror",
+            "Science Fiction",
         ]
         grid = await self.get(client, user_headers, "browse/movie")
         assert titles_in(grid) == ["The Matrix", "Loud Film", "Quiet Film"]
         missing = await self.get(client, user_headers, "browse/movie", availability="not")
         assert titles_in(missing) == ["Loud Film", "Quiet Film"]
 
-    async def test_one_search_feeds_every_page(self, client, user_headers, indexers):
+    async def test_one_list_feeds_every_page(self, client, user_headers, indexers):
         for path in ("home", "browse/movie/featured", "browse/show/featured", "browse/anime"):
             await self.get(client, user_headers, path)
         calls = [c for c in indexers.calls if c.request.url.startswith(PROWLARR_URL)]
-        assert len(calls) == 1
+        assert len(calls) == len(_searches())
+        assert {c.request.params["categories"] for c in calls} == {"2000", "5000"}
+
+    async def test_a_failed_refresh_keeps_the_last_list(
+        self, client, user_headers, indexers
+    ):
+        await self.get(client, user_headers, "home")
+        indexers.replace("GET", f"{PROWLARR_URL}/search", status=500)
+        await refresh_popular()
+        home = await self.get(client, user_headers, "home")
+        assert titles_in(row(home, "popular-show")) == ["Some Show"]
 
     async def test_the_server_can_answer_first(self, client, user_headers, indexers):
         home = await self.get(client, user_headers, "home", indexers=False)
