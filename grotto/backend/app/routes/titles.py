@@ -7,6 +7,7 @@ server.
 Endpoints:
     GET  /titles/{title_id}                  - Everything the detail page shows
     GET  /titles/{title_id}/anime            - What AniDB adds for an anime
+    GET  /titles/{title_id}/recommended      - Similar titles that can be had
     GET  /titles/{title_id}/seasons/{number} - One season's episodes
     POST /titles/availability               - Current availability for a batch
 
@@ -16,7 +17,7 @@ Security:
     All endpoints require a valid JWT bearer token.
 """
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
@@ -28,6 +29,7 @@ from app.schemas.titles import (
     AvailabilityBody,
     AvailabilityPage,
     SeasonDetail,
+    TitleCard,
     TitleDetail,
     TitleId,
     title_key,
@@ -82,8 +84,8 @@ async def get_title(
     """
     Return everything the detail page shows for one title.
 
-    All of it comes from Sonarr or Radarr and is cached, so opening the same
-    title twice in quick succession doesn't read them twice.
+    It comes from Sonarr or Radarr, and the cast, crew, trailer and the seasons
+    of a show the server hasn't got from TMDB. All of it is cached.
 
     Raises:
         HTTPException: 404 if there is no such title.
@@ -107,6 +109,34 @@ async def get_title_anime(
         HTTPException: 404 if there is no such title.
     """
     return await service.get_anime(title_key(title_id))
+
+
+@router.get("/{title_id}/recommended", response_model=list[TitleCard])
+async def get_recommended_titles(
+    title_id: TitleId,
+    request: Request,
+    indexers: bool = True,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+    service: TitleService = Depends(get_title_service),
+):
+    """
+    Return what TMDB recommends to people who liked this title, leaving out
+    anything that neither the server nor an indexer has.
+
+    Slow the first time, because the indexers are searched for each one.
+    ``indexers=false`` answers at once with those already known to be had.
+
+    Raises:
+        HTTPException: 404 if there is no such title.
+    """
+    return await service.get_recommended(
+        db,
+        title_key(title_id),
+        current_user.id,
+        search=indexers,
+        abandoned=request.is_disconnected,
+    )
 
 
 @router.get("/{title_id}/seasons/{season_number}", response_model=SeasonDetail)

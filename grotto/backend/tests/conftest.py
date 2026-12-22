@@ -39,6 +39,7 @@ os.environ.update(
         "SHOKO_HOST": "shoko.test",
         "SHOKO_PORT": "8111",
         "SHOKO_API_KEY": "",
+        "TMDB_API_KEY": "",
         # Generous limits so ordinary tests aren't throttled. The rate limit
         # test tightens them itself.
         "LOGIN_RATE_LIMIT": "1000",
@@ -90,10 +91,12 @@ from app.services.library import (  # noqa: E402
 from app.services.probe import ProbeResult  # noqa: E402
 from app.services.rate_limit import ALL_LIMITERS  # noqa: E402
 from app.services.stream import encoder_probe, open_files, tonemap_probe  # noqa: E402
+from app.services.tmdb import tmdb_cache  # noqa: E402
 
 SONARR_URL = "http://sonarr.test:8989/api/v3"
 RADARR_URL = "http://radarr.test:7878/api/v3"
 PROWLARR_URL = "http://prowlarr.test:9696/api/v1"
+TMDB_URL = "https://api.themoviedb.org/3"
 SHOKO_URL = "http://shoko.test:8111/api/v3"
 
 # The test client's origin. It needs a dot in it: http.cookiejar refuses to
@@ -452,6 +455,7 @@ def clear_caches():
         release_cache,
         search_cache,
         anime_cache,
+        tmdb_cache,
         open_files,
     )
     for cache in caches:

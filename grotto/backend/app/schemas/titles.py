@@ -205,7 +205,6 @@ class TitleDetail(TitleCard):
     audio_languages: list[str]
     subtitle_languages: list[str]
     seasons: list[SeasonSummary]
-    similar: list[TitleCard]
 
 
 class AnimeDetail(BaseModel):

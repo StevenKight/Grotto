@@ -3,7 +3,8 @@ titles.py
 
 Builds the title detail payload and the card every other surface shows.
 
-Titles come from Sonarr and Radarr through app/services/library.py. What the
+Titles come from Sonarr and Radarr through app/services/library.py, and TMDB
+fills in what they lack on the detail page and nowhere else. What the
 database adds is about people: who asked for a title, saved it, rated it, or
 watched some of it.
 
@@ -17,38 +18,61 @@ Example:
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Awaitable, Callable
+from datetime import UTC, date, datetime
 from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.models import KIND_ANIME, WatchProgress
+from app.db.models import (
+    KIND_ANIME,
+    KIND_MOVIE,
+    KIND_SHOW,
+    NAMESPACE_MOVIE,
+    NAMESPACE_TV,
+    WatchProgress,
+)
 from app.schemas.titles import (
     AnimeDetail,
     Availability,
     AvailabilityEntry,
     CastMember,
+    CrewCredit,
     EpisodeDetail,
     SeasonDetail,
     SeasonSummary,
+    TitleCard,
     TitleDetail,
     TitleKind,
 )
 from app.services.availability import (
     AvailabilitySnapshot,
+    AvailabilityStatus,
     EpisodeAvailability,
     EpisodeStatus,
 )
 from app.services.library import (
+    LibraryUnavailableError,
     ServerLibrary,
     Title,
     TitleKey,
     TitleNotFoundError,
     anime_cache,
+    is_release_of,
     with_request,
 )
-from app.services.prowlarr import normal_name
+from app.services.popular import popular_so_far
+from app.services.prowlarr import PROWLARR_ERRORS, ReleaseName, normal_name
 from app.services.shoko import ShokoClient, ShokoError
+from app.services.tmdb import (
+    STILL_URL,
+    TTL_SECONDS,
+    TmdbClient,
+    TmdbError,
+    tmdb_cache,
+    trailer_key,
+)
 from app.services.user_state import (
     EMPTY_USER_STATE,
     UserTitleState,
@@ -64,6 +88,13 @@ ANIME_RETRY_SECONDS = 600
 
 # One at a time: AniDB bans clients that ask for much at once.
 _anime_lock = asyncio.Lock()
+
+CAST_LIMIT = 12
+# How many of TMDB's recommendations to search the indexers for. Prowlarr waits
+# two seconds between searches of one indexer.
+MAX_RECOMMENDED_SEARCHES = 10
+# One page's searches at a time, since they would only wait for each other.
+_recommended_lock = asyncio.Lock()
 
 
 class TitleService:
@@ -101,25 +132,27 @@ class TitleService:
         # time.
         from app.services.requests import RequestService
 
-        title, snapshot, age_seconds = await self._read(key)
+        (title, snapshot, age_seconds), tmdb = await asyncio.gather(
+            self._read(key), _tmdb_payload(key)
+        )
         await RequestService.reconcile(db, {key: snapshot}, age_seconds)
         requested = await RequestService.open_by_title(db)
         state = await self.user_state(db, user_id)
         await db.commit()
 
-        # shortcut: cast, crew, tagline, trailer, similar are empty (were TMDB), fill when TMDB returns for details
         return TitleDetail(
             **self.card_fields(title, with_request(snapshot, requested.get(key)), state),
             imdb_id=title.imdb_id,
-            overview=title.overview,
+            overview=title.overview or tmdb.get("overview") or None,
             certification=title.certification,
             runtime=title.runtime,
-            cast=[],
-            crew=[],
+            tagline=tmdb.get("tagline") or None,
+            cast=_cast(tmdb),
+            crew=_crew(tmdb),
+            trailer_key=trailer_key(tmdb),
             audio_languages=snapshot.audio_languages,
             subtitle_languages=snapshot.subtitle_languages,
-            seasons=_seasons(snapshot.episodes),
-            similar=[],
+            seasons=_seasons(snapshot.episodes) or _tmdb_seasons(tmdb),
         )
 
     async def get_anime(self, key: TitleKey) -> AnimeDetail | None:
@@ -149,6 +182,84 @@ class TitleService:
                     cached, ttl_seconds = (None,), ANIME_RETRY_SECONDS
                 anime_cache.set(key, cached, ttl_seconds)
         return cached[0]
+
+    async def get_recommended(
+        self,
+        db: AsyncSession,
+        key: TitleKey,
+        user_id: int | None,
+        *,
+        search: bool,
+        abandoned: Callable[[], Awaitable[bool]],
+    ) -> list[TitleCard]:
+        """
+        What TMDB recommends that is on the server or on an indexer.
+
+        Args:
+            search: Whether to search the indexers for what isn't already
+                known to be on one.
+            abandoned: Says if nobody is waiting for the answer any more, which
+                ends the searches.
+
+        Raises:
+            TitleNotFoundError: There is no such title.
+        """
+        from app.services.requests import RequestService
+
+        entries = (await _tmdb_payload(key)).get("recommendations") or {}
+        recommended = [_recommendation(key[0], e) for e in entries.get("results") or []]
+        library = await self.library.snapshot()
+        known = [
+            entry.title
+            for entry in library.entries.values()
+            if entry.snapshot.status is not AvailabilityStatus.MISSING
+        ] + popular_so_far()
+
+        found: list[Title | None] = [_same_title(r, known) for r in recommended]
+        if search:
+            async with _recommended_lock:
+                missing = [i for i, title in enumerate(found) if title is None]
+                for i in missing[:MAX_RECOMMENDED_SEARCHES]:
+                    if await abandoned():
+                        break
+                    try:
+                        if await self.library.on_indexers(recommended[i]):
+                            found[i] = await self._from_tmdb(recommended[i])
+                    except PROWLARR_ERRORS as e:
+                        logger.warning(f"Prowlarr couldn't be asked for recommendations: {e}")
+                        break
+
+        titles = {t.key: t for t in found if t is not None and t.key != key}
+        requested = await RequestService.open_by_title(db)
+        state = await self.user_state(db, user_id)
+        return [
+            TitleCard(
+                **self.card_fields(
+                    title, with_request(library.availability(k), requested.get(k)), state
+                )
+            )
+            for k, title in titles.items()
+        ]
+
+    async def _from_tmdb(self, recommended: Title) -> Title | None:
+        """Sonarr's or Radarr's record of a title TMDB recommends, kept for a day."""
+        cached = tmdb_cache.get(recommended.key)
+        if cached is not None:
+            return cached
+        external_id: int | None = recommended.external_id
+        try:
+            if recommended.is_series:
+                external_id = await asyncio.to_thread(
+                    TmdbClient().tvdb_id, recommended.external_id
+                )
+            if external_id is None:
+                return None
+            title = await self.library.title((recommended.namespace, external_id))
+        except (TmdbError, TitleNotFoundError, LibraryUnavailableError) as e:
+            logger.warning(f"'{recommended.title}' couldn't be looked up: {e}")
+            return None
+        tmdb_cache.set(recommended.key, title, TTL_SECONDS)
+        return title
 
     async def _read(self, key: TitleKey) -> tuple[Title, AvailabilitySnapshot, float]:
         """A title, where it stands with its episodes read, and how old that is."""
@@ -197,7 +308,8 @@ class TitleService:
         user_id: int | None = None,
     ) -> SeasonDetail:
         """
-        One season's episodes, as Sonarr reports them.
+        One season's episodes, as Sonarr reports them, or TMDB for a show that
+        isn't in Sonarr.
 
         Args:
             user_id: Whose watch progress to mark the rows with. Omitted, the
@@ -223,6 +335,8 @@ class TitleService:
             for e in snapshot.episodes
             if e.season == season_number
         ]
+        if not snapshot.episodes and key[0] == NAMESPACE_TV:
+            episodes = await _tmdb_episodes(key[1], season_number)
         if not episodes:
             raise TitleNotFoundError(f"There is no season {season_number} here")
 
@@ -389,3 +503,113 @@ def _read_anime(title: Title) -> AnimeDetail | None:
             for role in (shoko.cast(anime["ShokoID"]) if anime.get("ShokoID") else [])
         ],
     )
+
+
+# ---------------------------------------------------------------------------
+# TMDB
+# ---------------------------------------------------------------------------
+
+
+async def _tmdb_payload(key: TitleKey) -> dict[str, Any]:
+    """TMDB's record of a title, or an empty one: the page works without it."""
+    tmdb = TmdbClient()
+    if not tmdb.api_key:
+        return {}
+    read = tmdb.movie if key[0] == NAMESPACE_MOVIE else tmdb.show
+    try:
+        return await asyncio.to_thread(read, key[1])
+    except TmdbError as e:
+        logger.warning(f"{key[0]}-{key[1]} has no TMDB details: {e}")
+        return {}
+
+
+def _cast(tmdb: dict[str, Any]) -> list[CastMember]:
+    return [
+        CastMember(name=person["name"], character=person.get("character") or None)
+        for person in ((tmdb.get("credits") or {}).get("cast") or [])[:CAST_LIMIT]
+    ]
+
+
+def _crew(tmdb: dict[str, Any]) -> list[CrewCredit]:
+    """The one line the page has for crew: a show's creators or a film's directors."""
+    if tmdb.get("created_by"):
+        return [CrewCredit(name=p["name"], job="Creator") for p in tmdb["created_by"]]
+    return [
+        CrewCredit(name=person["name"], job="Director")
+        for person in (tmdb.get("credits") or {}).get("crew") or []
+        if person.get("job") == "Director"
+    ]
+
+
+def _tmdb_seasons(tmdb: dict[str, Any]) -> list[SeasonSummary]:
+    return [
+        SeasonSummary(
+            season_number=season["season_number"],
+            name=f"Season {season['season_number']}",
+            episode_count=season.get("episode_count") or 0,
+            air_date=season.get("air_date") or None,
+        )
+        for season in tmdb.get("seasons") or []
+        if season["season_number"] != 0 and season.get("episode_count")
+    ]
+
+
+async def _tmdb_episodes(tvdb_id: int, season_number: int) -> list[EpisodeDetail]:
+    try:
+        season = await asyncio.to_thread(TmdbClient().season, tvdb_id, season_number)
+    except TmdbError as e:
+        logger.warning(f"Season {season_number} of tv-{tvdb_id} isn't on TMDB: {e}")
+        return []
+    today = datetime.now(UTC).date()
+    episodes = []
+    for episode in season.get("episodes") or []:
+        aired = date.fromisoformat(episode["air_date"]) if episode.get("air_date") else None
+        still = episode.get("still_path")
+        episodes.append(
+            EpisodeDetail(
+                season=season_number,
+                number=episode["episode_number"],
+                name=episode.get("name") or None,
+                overview=episode.get("overview") or None,
+                air_date=aired,
+                runtime=episode.get("runtime"),
+                still_path=STILL_URL + still if still else None,
+                status=EpisodeStatus.MISSING
+                if aired and aired <= today
+                else EpisodeStatus.UPCOMING,
+            )
+        )
+    return episodes
+
+
+def _recommendation(namespace: str, entry: dict[str, Any]) -> Title:
+    """
+    A recommendation as far as TMDB describes it, to match releases against.
+    Its id is TMDB's, even for a show.
+    """
+    names = [
+        entry.get(field) or ""
+        for field in ("title", "name", "original_title", "original_name")
+    ]
+    names = [name for name in names if name]
+    aired = entry.get("release_date") or entry.get("first_air_date") or ""
+    return Title(
+        namespace=namespace,
+        external_id=entry["id"],
+        kind=KIND_MOVIE if namespace == NAMESPACE_MOVIE else KIND_SHOW,
+        title=names[0] if names else "",
+        aliases=names[1:],
+        year=int(aired[:4]) if aired else None,
+    )
+
+
+def _same_title(recommended: Title, known: list[Title]) -> Title | None:
+    """The one of these a recommendation is. Shows have no id in common."""
+    wanted = ReleaseName(recommended.namespace, recommended.title, recommended.year)
+    for title in known:
+        if recommended.is_series:
+            if is_release_of(title, wanted):
+                return title
+        elif title.key == recommended.key:
+            return title
+    return None

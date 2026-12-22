@@ -19,10 +19,13 @@ import pytest
 from app.config import get_settings
 from app.services.library import episode_cache, snapshot_cache
 from tests.conftest import (
+    PROWLARR_URL,
     SHOKO_URL,
     SONARR_LIBRARY,
+    TMDB_URL,
     UNKNOWN_ID,
     radarr_movie,
+    release,
     sonarr_episode,
     sonarr_queue_entry,
 )
@@ -141,6 +144,97 @@ class TestAnimeDetail:
 
 
 # ---------------------------------------------------------------------------
+# TMDB
+# ---------------------------------------------------------------------------
+
+
+class TestTmdb:
+    @pytest.fixture
+    def tmdb(self, mock_requests, monkeypatch):
+        monkeypatch.setattr(get_settings(), "TMDB_API_KEY", "secret-key")
+        return mock_requests
+
+    async def get(self, client, headers, path, status=200, **params):
+        response = await client.get(f"/api/titles/{path}", params=params, headers=headers)
+        assert response.status_code == status, response.text
+        return response.json()
+
+    async def test_a_show_nobody_has_gets_its_episodes(
+        self, client, user_headers, fake_sonarr, tmdb
+    ):
+        fake_sonarr(library=[])
+        tmdb.add("GET", f"{TMDB_URL}/find/1399", json={"tv_results": [{"id": 50}]})
+        show = {
+            "id": 50,
+            "created_by": [{"name": "A Creator"}],
+            "credits": {"cast": [{"name": "An Actor", "character": "Somebody"}]},
+            "videos": {
+                "results": [
+                    {"site": "YouTube", "key": "teaser", "type": "Teaser", "official": True},
+                    {"site": "YouTube", "key": "trailer", "type": "Trailer"},
+                ]
+            },
+            "seasons": [
+                {"season_number": 0, "episode_count": 3},
+                {"season_number": 1, "episode_count": 2, "air_date": "2011-04-17"},
+            ],
+        }
+        tmdb.add("GET", f"{TMDB_URL}/tv/50", json=show)
+        episodes = [
+            {"episode_number": 1, "name": "Pilot", "air_date": "2011-04-17", "still_path": "/a.jpg"},
+            {"episode_number": 2, "name": "", "air_date": None},
+        ]
+        tmdb.add("GET", f"{TMDB_URL}/tv/50/season/1", json={"episodes": episodes})
+
+        detail = await self.get(client, user_headers, "tv-1399")
+        assert [s["season_number"] for s in detail["seasons"]] == [1]
+        assert detail["crew"] == [{"name": "A Creator", "job": "Creator"}]
+        assert detail["cast"][0]["name"] == "An Actor"
+        assert detail["trailer_key"] == "trailer"
+
+        season = await self.get(client, user_headers, "tv-1399/seasons/1")
+        assert [(e["name"], e["status"]) for e in season["episodes"]] == [
+            ("Pilot", "missing"),
+            (None, "upcoming"),
+        ]
+        assert season["episodes"][0]["still_path"] == "https://image.tmdb.org/t/p/w300/a.jpg"
+
+    async def test_without_tmdb_the_page_still_works(
+        self, client, user_headers, fake_radarr, tmdb, caplog
+    ):
+        fake_radarr()
+        tmdb.add("GET", f"{TMDB_URL}/movie/603", status=500)
+        for _ in range(2):
+            detail = await self.get(client, user_headers, "movie-603")
+            assert detail["title"] == "The Matrix"
+        # Left alone for a while, and its key kept out of the log.
+        assert backend_calls(tmdb, "/3/movie/603") == 1
+        assert "secret-key" not in caplog.text
+
+    async def test_recommendations_must_be_on_the_server_or_an_indexer(
+        self, client, user_headers, fake_radarr, fake_prowlarr, tmdb
+    ):
+        fake_radarr(library=[radarr_movie(1, 603, "The Matrix"), radarr_movie(2, 11, "Owned")])
+        fake_prowlarr([release("Findable.Film.2020.1080p")])
+        results = [
+            {"id": 12, "title": "Lost Film", "release_date": "2020-01-01"},
+            {"id": 13, "title": "Findable: Film", "release_date": "2020-01-01"},
+            {"id": 11, "title": "Owned", "release_date": "1999-01-01"},
+        ]
+        tmdb.add(
+            "GET", f"{TMDB_URL}/movie/603", json={"recommendations": {"results": results}}
+        )
+        path = "movie-603/recommended"
+        at_once = await self.get(client, user_headers, path, indexers=False)
+        assert [c["title_id"] for c in at_once] == ["movie-11"]
+        for _ in range(2):
+            cards = await self.get(client, user_headers, path)
+            assert [c["title_id"] for c in cards] == ["movie-13", "movie-11"]
+        searches = [c for c in tmdb.calls if c.request.url.startswith(PROWLARR_URL)]
+        assert len(searches) == 2
+
+
+# ---------------------------------------------------------------------------
 # Movies
 # ---------------------------------------------------------------------------
 
@@ -169,7 +263,7 @@ class TestMovieDetail:
         assert body["certification"] == "R"
         assert body["poster_path"] == "https://img.test/matrix.jpg"
         # Nothing supplies these at the moment.
-        assert body["cast"] == body["crew"] == body["similar"] == []
+        assert body["cast"] == body["crew"] == []
         assert body["trailer_key"] is None
 
     async def test_availability_comes_from_radarr(self, client, user_headers):

@@ -84,6 +84,9 @@ class Settings(BaseSettings):
     PROWLARR_PORT: int = 9696
     PROWLARR_API_KEY: str = ""
 
+    # TMDB Settings. Only a title's detail page uses it.
+    TMDB_API_KEY: str = ""
+
     # Shoko Settings. Without a key, fansub releases go unrecognized.
     SHOKO_HOST: str = "localhost"
     SHOKO_PORT: int = 8111

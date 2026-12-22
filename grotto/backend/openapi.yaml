@@ -1320,10 +1320,10 @@ paths:
       tags:
       - titles
       summary: Get Title
-      description: "Return everything the detail page shows for one title.\n\nAll\
-        \ of it comes from Sonarr or Radarr and is cached, so opening the same\ntitle\
-        \ twice in quick succession doesn't read them twice.\n\nRaises:\n    HTTPException:\
-        \ 404 if there is no such title."
+      description: "Return everything the detail page shows for one title.\n\nIt comes\
+        \ from Sonarr or Radarr, and the cast, crew, trailer and the seasons\nof a\
+        \ show the server hasn't got from TMDB. All of it is cached.\n\nRaises:\n\
+        \    HTTPException: 404 if there is no such title."
       operationId: get_title_api_titles__title_id__get
       security:
       - OAuth2PasswordBearer: []
@@ -1378,6 +1378,51 @@ paths:
                 - $ref: '#/components/schemas/AnimeDetail'
                 - type: 'null'
                 title: Response Get Title Anime Api Titles  Title Id  Anime Get
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/titles/{title_id}/recommended:
+    get:
+      tags:
+      - titles
+      summary: Get Recommended Titles
+      description: "Return what TMDB recommends to people who liked this title, leaving\
+        \ out\nanything that neither the server nor an indexer has.\n\nSlow the first\
+        \ time, because the indexers are searched for each one.\n``indexers=false``\
+        \ answers at once with those already known to be had.\n\nRaises:\n    HTTPException:\
+        \ 404 if there is no such title."
+      operationId: get_recommended_titles_api_titles__title_id__recommended_get
+      security:
+      - OAuth2PasswordBearer: []
+      parameters:
+      - name: title_id
+        in: path
+        required: true
+        schema:
+          type: string
+          pattern: ^(movie|tv)-[1-9][0-9]{0,8}$
+          title: Title Id
+      - name: indexers
+        in: query
+        required: false
+        schema:
+          type: boolean
+          default: true
+          title: Indexers
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: '#/components/schemas/TitleCard'
+                title: Response Get Recommended Titles Api Titles  Title Id  Recommended
+                  Get
         '422':
           description: Validation Error
           content:
@@ -3437,11 +3482,6 @@ components:
             $ref: '#/components/schemas/SeasonSummary'
           type: array
           title: Seasons
-        similar:
-          items:
-            $ref: '#/components/schemas/TitleCard'
-          type: array
-          title: Similar
       type: object
       required:
       - title_id
@@ -3454,7 +3494,6 @@ components:
       - audio_languages
       - subtitle_languages
       - seasons
-      - similar
       title: TitleDetail
       description: 'Everything the detail page shows.
 

@@ -87,6 +87,11 @@ async def popular_titles(library: ServerLibrary) -> list[Title]:
     return titles
 
 
+def popular_so_far() -> list[Title]:
+    """The list if there is one, without waiting for it to be built."""
+    return search_cache.get(_KEY) or []
+
+
 async def refresh_popular() -> None:
     """Rebuild the list, while pages go on using the old one."""
     async with _lock:

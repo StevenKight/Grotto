@@ -1763,10 +1763,6 @@ export type TitleDetail = {
      * Seasons
      */
     seasons: Array<SeasonSummary>;
-    /**
-     * Similar
-     */
-    similar: Array<TitleCard>;
 };
 
 /**
@@ -3098,6 +3094,43 @@ export type GetTitleAnimeApiTitlesTitleIdAnimeGetResponses = {
 };
 
 export type GetTitleAnimeApiTitlesTitleIdAnimeGetResponse = GetTitleAnimeApiTitlesTitleIdAnimeGetResponses[keyof GetTitleAnimeApiTitlesTitleIdAnimeGetResponses];
+
+export type GetRecommendedTitlesApiTitlesTitleIdRecommendedGetData = {
+    body?: never;
+    path: {
+        /**
+         * Title Id
+         */
+        title_id: string;
+    };
+    query?: {
+        /**
+         * Indexers
+         */
+        indexers?: boolean;
+    };
+    url: '/api/titles/{title_id}/recommended';
+};
+
+export type GetRecommendedTitlesApiTitlesTitleIdRecommendedGetErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type GetRecommendedTitlesApiTitlesTitleIdRecommendedGetError = GetRecommendedTitlesApiTitlesTitleIdRecommendedGetErrors[keyof GetRecommendedTitlesApiTitlesTitleIdRecommendedGetErrors];
+
+export type GetRecommendedTitlesApiTitlesTitleIdRecommendedGetResponses = {
+    /**
+     * Response Get Recommended Titles Api Titles  Title Id  Recommended Get
+     *
+     * Successful Response
+     */
+    200: Array<TitleCard>;
+};
+
+export type GetRecommendedTitlesApiTitlesTitleIdRecommendedGetResponse = GetRecommendedTitlesApiTitlesTitleIdRecommendedGetResponses[keyof GetRecommendedTitlesApiTitlesTitleIdRecommendedGetResponses];
 
 export type GetTitleSeasonApiTitlesTitleIdSeasonsSeasonNumberGetData = {
     body?: never;

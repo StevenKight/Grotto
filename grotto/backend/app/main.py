@@ -87,6 +87,8 @@ async def lifespan(app: FastAPI):
         logger.info("OpenAPI schema written to openapi.yaml")
         if not settings.SHOKO_API_KEY:
             logger.warning("No SHOKO_API_KEY, so fansub releases won't be recognized")
+        if not settings.TMDB_API_KEY:
+            logger.warning("No TMDB_API_KEY, so title pages will have less on them")
 
         # Not under test: the suite is hermetic and a loop waking up mid-test
         # to talk to a faked Sonarr would make it anything but.
