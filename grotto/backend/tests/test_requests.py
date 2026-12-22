@@ -103,8 +103,8 @@ class TestAccess:
     @pytest.mark.parametrize(
         "asked",
         [
-            {"scope": "season", "seasons": [1] * 20_001},
-            {"scope": "episodes", "episodes": [[1, 1]] * 20_001},
+            {"scope": "season", "seasons": [1] * 2_001},
+            {"scope": "episodes", "episodes": [[1, 1]] * 2_001},
             {"scope": "episodes", "episodes": [[1, 10**4000]]},
         ],
     )
@@ -453,7 +453,7 @@ async def test_part_of_a_show_arrives_when_that_part_is_here(
     assert (await db.scalar(select(Request))).status == status
 
 
-def test_the_largest_request_is_checked_quickly():
+def test_a_long_request_is_checked_quickly():
     request = Request(scope="episodes", episodes=[[2, n] for n in range(20_000)])
     snapshot = AvailabilitySnapshot(
         AvailabilityStatus.PARTIAL,

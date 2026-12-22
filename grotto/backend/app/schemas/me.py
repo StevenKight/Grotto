@@ -141,8 +141,9 @@ class ListItemResponse(BaseModel):
     added_at: datetime | None = None
 
 
-# More than the longest daily soap has, and small enough to check at once.
-MAX_PARTS = 20_000
+# More than any season has, which is the most the app asks for at once. Kept
+# small because an open request is checked each time its title is opened.
+MAX_PARTS = 2_000
 PartNumber = Annotated[int, Field(ge=0, lt=1_000_000)]
 
 
