@@ -22,7 +22,7 @@ from fastapi import HTTPException
 
 from app.config import get_settings
 from app.db.models import PLAY_DIRECT, PLAY_HLS, SUBTITLE_EMBEDDED, SUBTITLE_EXTERNAL
-from app.routes.play import _in_turn
+from app.routes.turns import in_turn
 from app.services.availability import resolve_series
 from app.services.probe import (
     ProbeResult,
@@ -621,7 +621,7 @@ class TestTurns:
         most = {1: 0, 2: 0}
 
         async def convert(user_id):
-            async with _in_turn(self.Player(), user_id):
+            async with in_turn(self.Player(), "convert", user_id):
                 now[user_id] += 1
                 most[user_id] = max(most[user_id], now[user_id])
                 await asyncio.sleep(0.01)
@@ -635,7 +635,7 @@ class TestTurns:
 
     async def test_nothing_is_made_for_a_player_that_left(self):
         with pytest.raises(HTTPException):
-            async with _in_turn(self.Player(left=True), 1):
+            async with in_turn(self.Player(left=True), "convert", 1):
                 pytest.fail("made anyway")
 
     async def test_files_are_opened_a_few_at_a_time(self, monkeypatch):

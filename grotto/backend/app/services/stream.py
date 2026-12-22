@@ -45,7 +45,6 @@ import time
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
-from weakref import WeakValueDictionary
 
 from app.config import get_settings
 from app.db.models import (
@@ -468,12 +467,6 @@ open_files: dict[str, MediaFile] = {}
 converting = asyncio.Semaphore(8)
 # How many files are looked up and probed at once.
 _opening = asyncio.Semaphore(8)
-_turns: WeakValueDictionary[int, asyncio.Semaphore] = WeakValueDictionary()
-
-
-def turns_of(user_id: int) -> asyncio.Semaphore:
-    """What one viewer may have converted at once, so others get a turn."""
-    return _turns.setdefault(user_id, asyncio.Semaphore(3))
 
 
 # ---------------------------------------------------------------------------

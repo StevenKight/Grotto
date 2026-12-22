@@ -11,6 +11,7 @@ import time
 import pytest
 
 from app.config import get_settings
+from app.services.library import LibraryUnavailableError
 from app.services.popular import refresh_popular
 from app.services.prowlarr import (
     ProwlarrClient,
@@ -24,6 +25,7 @@ from app.services.search import (
     TIER_EXACT,
     TIER_STARTS,
     TIER_WORD,
+    SearchService,
     relevance_tier,
 )
 from tests.conftest import (
@@ -41,6 +43,27 @@ async def search(client, headers, **query) -> dict:
     response = await client.get("/api/search", params=query, headers=headers)
     assert response.status_code == 200, response.text
     return response.json()
+
+
+async def test_one_user_leaves_a_slot_for_others(client, user_headers, monkeypatch):
+    now = most = 0
+
+    async def slow(*_, indexers, **__):
+        nonlocal now, most
+        now += indexers
+        most = max(most, now)
+        await asyncio.sleep(0.05)
+        now -= indexers
+        raise LibraryUnavailableError("done")
+
+    monkeypatch.setattr(SearchService, "search", slow)
+    ask = [
+        client.get("/api/search", params={"q": f"{i}", "indexers": n}, headers=user_headers)
+        for i in range(8)
+        for n in (True, False)
+    ]
+    assert {r.status_code for r in await asyncio.gather(*ask)} == {503}
+    assert most == 3 < _searching._value
 
 
 class TestRelevanceTier:

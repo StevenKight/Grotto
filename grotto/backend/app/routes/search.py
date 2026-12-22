@@ -13,12 +13,15 @@ Security:
     All endpoints require a valid JWT bearer token.
 """
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from contextlib import nullcontext
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.database import get_db
 from app.db.models import User
 from app.routes.auth import get_current_user
+from app.routes.turns import in_turn
 from app.schemas.search import SearchResults, SearchSuggestions
 from app.schemas.titles import TitleKind
 from app.services.library import LibraryUnavailableError
@@ -33,6 +36,7 @@ def get_search_service() -> SearchService:
 
 @router.get("/search", response_model=SearchResults)
 async def search(
+    request: Request,
     q: str = Query(min_length=1, max_length=100, description="What the user typed."),
     kind: TitleKind | None = Query(
         default=None, description="Narrow the titles to one kind. Omit for all."
@@ -61,16 +65,18 @@ async def search(
     Raises:
         HTTPException: 503 if Sonarr and Radarr couldn't name what was found.
     """
+    user_id = current_user.id
     try:
-        return await service.search(
-            db,
-            q,
-            kind=kind,
-            on_server=on_server,
-            indexers=indexers,
-            pages=pages,
-            user_id=current_user.id,
-        )
+        async with in_turn(request, "search", user_id) if indexers else nullcontext():
+            return await service.search(
+                db,
+                q,
+                kind=kind,
+                on_server=on_server,
+                indexers=indexers,
+                pages=pages,
+                user_id=user_id,
+            )
     except LibraryUnavailableError as e:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(e)
