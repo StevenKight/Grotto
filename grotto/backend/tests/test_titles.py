@@ -23,12 +23,14 @@ from app.services.library import episode_cache, lookup_cache, snapshot_cache
 from tests.conftest import (
     PROWLARR_URL,
     SHOKO_URL,
+    SONARR_URL,
     SONARR_LIBRARY,
     TMDB_URL,
     UNKNOWN_ID,
     radarr_movie,
     release,
     sonarr_episode,
+    sonarr_series,
     sonarr_queue_entry,
 )
 
@@ -200,6 +202,20 @@ class TestTmdb:
             (None, "upcoming"),
         ]
         assert season["episodes"][0]["still_path"] == "https://image.tmdb.org/t/p/w300/a.jpg"
+
+    async def test_episodes_sonarr_cannot_list_are_not_called_missing(
+        self, client, user_headers, fake_sonarr, tmdb
+    ):
+        fake_sonarr(library=[sonarr_series(12, 1399, "Owned Show")])
+        tmdb.replace("GET", f"{SONARR_URL}/episode", status=500)
+        tmdb.add("GET", f"{TMDB_URL}/find/1399", json={"tv_results": [{"id": 50}]})
+        show = {"id": 50, "seasons": [{"season_number": 1, "episode_count": 1}]}
+        tmdb.add("GET", f"{TMDB_URL}/tv/50", json=show)
+
+        detail = await self.get(client, user_headers, "tv-1399")
+        assert detail["availability"]["status"] == "ready"
+        assert detail["seasons"] == []
+        await self.get(client, user_headers, "tv-1399/seasons/1", status=503)
 
     async def test_without_tmdb_the_page_still_works(
         self, client, user_headers, fake_radarr, tmdb, caplog

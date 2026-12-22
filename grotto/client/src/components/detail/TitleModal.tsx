@@ -121,11 +121,8 @@ function Panel({ titleId }: { titleId: string }) {
   }, [close])
 
   const backdrop = artUrl(title?.backdrop_path, 'w1280')
-  // Kind alone can't answer this: an anime film and an anime series share a
-  // kind. Having seasons, or episode counts from Sonarr, can.
-  const isSeries = Boolean(
-    title && (title.seasons.length > 0 || title.availability.episodes_total !== null),
-  )
+  // Kind can't answer this: an anime film and an anime series share one.
+  const isSeries = titleId.startsWith('tv-')
 
   return (
     <div

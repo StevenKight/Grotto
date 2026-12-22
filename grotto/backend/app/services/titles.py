@@ -152,7 +152,8 @@ class TitleService:
             trailer_key=trailer_key(tmdb),
             audio_languages=snapshot.audio_languages,
             subtitle_languages=snapshot.subtitle_languages,
-            seasons=_seasons(snapshot.episodes) or _tmdb_seasons(tmdb),
+            seasons=_seasons(snapshot.episodes)
+            or (_tmdb_seasons(tmdb) if await self._not_in_sonarr(key) else []),
         )
 
     async def get_anime(self, key: TitleKey) -> AnimeDetail | None:
@@ -271,6 +272,14 @@ class TitleService:
             snapshot = await self.library.with_episodes(entry)
         return title, snapshot, library.age_seconds
 
+    async def _not_in_sonarr(self, key: TitleKey) -> bool:
+        """
+        Whether Sonarr is known not to have a show. TMDB can't tell which
+        episodes are here, so it only describes shows that have none.
+        """
+        library = await self.library.snapshot()
+        return library.was_read(key[0]) and key not in library.entries
+
     async def availability_for(
         self, db: AsyncSession, keys: list[TitleKey]
     ) -> list[AvailabilityEntry]:
@@ -336,6 +345,10 @@ class TitleService:
             if e.season == season_number
         ]
         if not snapshot.episodes and key[0] == NAMESPACE_TV:
+            if not await self._not_in_sonarr(key):
+                raise LibraryUnavailableError(
+                    "Sonarr couldn't list these episodes. Try again shortly."
+                )
             episodes = await _tmdb_episodes(key[1], season_number)
         if not episodes:
             raise TitleNotFoundError(f"There is no season {season_number} here")
