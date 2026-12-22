@@ -89,6 +89,9 @@ export default function Search() {
 
   useEffect(() => {
     let active = true
+    // Leaving a search tells the server to drop it, or it would hold up the next.
+    const controller = new AbortController()
+    const { signal } = controller
     const key = requestKey
     const failed: Result = { key, pages, error: "Search couldn't be loaded right now." }
 
@@ -97,7 +100,7 @@ export default function Search() {
     let early: Result | undefined
     let done = false
     if (q && !onServer && pages === 1) {
-      runSearch({ query: { q, kind, indexers: false } })
+      runSearch({ query: { q, kind, indexers: false }, signal })
         .then(({ data }) => {
           if (!data || done || !active) return
           early = { key, pages, results: data, partial: true }
@@ -108,7 +111,10 @@ export default function Search() {
 
     async function load(): Promise<Result> {
       if (q) {
-        const { data } = await runSearch({ query: { q, kind, on_server: onServer, pages } })
+        const { data } = await runSearch({
+          query: { q, kind, on_server: onServer, pages },
+          signal,
+        })
         return data ? { key, pages, results: data } : failed
       }
       const { data } = await getSuggestions()
@@ -137,6 +143,7 @@ export default function Search() {
 
     return () => {
       active = false
+      controller.abort()
     }
     // The query parameters are rebuilt from the URL every render; requestKey
     // is what actually changed.
