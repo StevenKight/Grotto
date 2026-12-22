@@ -1449,6 +1449,10 @@ export type SearchSuggestions = {
      * Genre tiles, strongest on this server first.
      */
     genres: Array<SearchGenre>;
+    /**
+     * What is popular on the indexers. Empty until that is known.
+     */
+    popular: TitleRow;
 };
 
 /**

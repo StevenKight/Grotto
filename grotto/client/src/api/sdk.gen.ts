@@ -616,7 +616,7 @@ export const searchApiSearchGet = <ThrowOnError extends boolean = false>(options
 /**
  * Search Suggestions
  *
- * Return the genre tiles for the search start screen.
+ * Return the popular titles and genre tiles for the search start screen.
  */
 export const searchSuggestionsApiSearchSuggestionsGet = <ThrowOnError extends boolean = false>(options?: Options<SearchSuggestionsApiSearchSuggestionsGetData, ThrowOnError>) => (options?.client ?? client).get<SearchSuggestionsApiSearchSuggestionsGetResponses, unknown, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],

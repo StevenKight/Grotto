@@ -29,7 +29,7 @@ from app.schemas.titles import TitleCard, TitleKind
 # The same four availability buckets Browse all and My list use. Imported
 # rather than restated: a search group that disagreed with a browse chip about
 # what "on the way" means would be a bug nobody would think to look for.
-from app.services.browse import CHIP_STATUSES
+from app.services.browse import CHIP_STATUSES, ROW_LIMIT
 from app.services.library import (
     LibrarySnapshot,
     ServerLibrary,
@@ -38,6 +38,7 @@ from app.services.library import (
     search_cache,
     with_request,
 )
+from app.services.popular import popular_so_far
 from app.services.prowlarr import PROWLARR_ERRORS, ReleaseNames
 from app.services.requests import RequestService
 from app.services.titles import TitleService
@@ -270,11 +271,29 @@ class SearchService:
     # Start screen
     # ------------------------------------------------------------------
 
-    async def suggestions(self) -> SearchSuggestions:
-        """The start screen's genre tiles."""
-        # shortcut: no popular list (was TMDB trending), add when Prowlarr popularity is wired up
+    async def suggestions(self, db: AsyncSession, user_id: int) -> SearchSuggestions:
+        """The start screen's popular titles and genre tiles."""
+        library = await self.library.snapshot()
+        requested = await RequestService.open_by_title(db)
+        state = await TitleService(self.library).user_state(db, user_id)
         return SearchSuggestions(
-            genres=_genres(await self.library.snapshot())[:GENRE_TILE_LIMIT]
+            genres=_genres(library)[:GENRE_TILE_LIMIT],
+            popular=TitleRow(
+                id="popular",
+                title="Popular right now",
+                items=[
+                    TitleCard(
+                        **TitleService.card_fields(
+                            title,
+                            with_request(
+                                library.availability(title.key), requested.get(title.key)
+                            ),
+                            state,
+                        )
+                    )
+                    for title in popular_so_far()[:ROW_LIMIT]
+                ],
+            ),
         )
 
 

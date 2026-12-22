@@ -1,13 +1,15 @@
 import { Link } from 'react-router'
 import { Clock, X } from 'lucide-react'
 import type { SearchSuggestions } from '@/api'
+import TitleRow from '@/components/TitleRow'
 import { browseAllPath } from '@/lib/categoryPath'
 import { KIND_PAGE_LABEL } from '@/lib/kindLabel'
 
 /**
  * What the search page shows before anything is typed.
  *
- * Two ways in: what you searched for before, and a genre to browse.
+ * Three ways in: what you searched for before, what's popular on the indexers,
+ * and a genre to browse.
  */
 export default function SearchStart({
   suggestions,
@@ -67,7 +69,8 @@ export default function SearchStart({
         </section>
       )}
 
-      {/* shortcut: no popular list (it was TMDB trending), add it back when Prowlarr popularity is wired up */}
+      {suggestions.popular.items.length > 0 && <TitleRow row={suggestions.popular} />}
+
       {suggestions.genres.length > 0 && (
         <section aria-labelledby="genres-heading" className="gutter-x pb-6.5 pt-2.5">
           <div className="mb-3.5 flex items-baseline gap-3">

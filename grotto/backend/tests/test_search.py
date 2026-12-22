@@ -2,12 +2,13 @@
 test_search.py
 
 The relevance tiers, reading release names, the results and their paging, and
-the start screen's genre tiles.
+the start screen.
 """
 
 import pytest
 
 from app.config import get_settings
+from app.services.popular import refresh_popular
 from app.services.prowlarr import normal_name, release_name
 from app.services.search import (
     TIER_CONTAINS,
@@ -347,3 +348,20 @@ class TestSuggestions:
 
         response = await client.get("/api/search/suggestions", headers=user_headers)
         assert response.json()["genres"] == [{"kind": "movie", "genre": "Drama"}]
+
+    async def test_popular_titles_show_once_they_are_known(
+        self, client, user_headers, fake_sonarr, fake_radarr, fake_prowlarr
+    ):
+        fake_sonarr(library=[])
+        fake_radarr(library=[radarr_movie(1, 603, "Heat", year=1995)])
+        mock = fake_prowlarr([release("Heat.1995.1080p")])
+
+        async def popular() -> list[str]:
+            response = await client.get("/api/search/suggestions", headers=user_headers)
+            return [card["title_id"] for card in response.json()["popular"]["items"]]
+
+        # Opening the page must not wait for the indexers.
+        assert await popular() == []
+        assert prowlarr_calls(mock) == 0
+        await refresh_popular()
+        assert await popular() == ["movie-603"]

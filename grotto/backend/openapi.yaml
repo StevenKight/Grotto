@@ -1269,7 +1269,8 @@ paths:
       tags:
       - search
       summary: Search Suggestions
-      description: Return the genre tiles for the search start screen.
+      description: Return the popular titles and genre tiles for the search start
+        screen.
       operationId: search_suggestions_api_search_suggestions_get
       responses:
         '200':
@@ -3118,9 +3119,13 @@ components:
           type: array
           title: Genres
           description: Genre tiles, strongest on this server first.
+        popular:
+          $ref: '#/components/schemas/TitleRow'
+          description: What is popular on the indexers. Empty until that is known.
       type: object
       required:
       - genres
+      - popular
       title: SearchSuggestions
       description: 'The search start screen: somewhere to go before anything is typed.'
     SearchTopResult:

@@ -48,6 +48,9 @@ class SearchSuggestions(BaseModel):
     genres: list[SearchGenre] = Field(
         description="Genre tiles, strongest on this server first."
     )
+    popular: TitleRow = Field(
+        description="What is popular on the indexers. Empty until that is known."
+    )
 
 
 class SearchTopResult(TitleCard):
