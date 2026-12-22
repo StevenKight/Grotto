@@ -115,8 +115,9 @@ class ReleaseName:
 
 
 _LEADING_TAG = re.compile(r"^\s*(?:\[[^\]]*\]|www\.\S+\s+-)\s*", re.I)
+# "DD5.1x264" is sound and a codec, not an episode.
 _SEASON = re.compile(
-    r"^(.+?)[\s._\-(\[]+(?:S\d{1,3}(?:[\s._-]?E\d+)*|Seasons?[\s._]*\d+|\d{1,2}x\d{2,3})(?![a-z0-9])",
+    r"^(.+?)[\s._\-(\[]+(?:S\d{1,3}(?:[\s._-]?E\d+)*|Seasons?[\s._]*\d+|\d{1,2}x(?!26[45])\d{2,3})(?![a-z0-9])",
     re.I,
 )
 # "[Group] Frieren - 12 (1080p)", the way anime releases are named.

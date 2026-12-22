@@ -108,6 +108,8 @@ class TestReleaseName:
             ("2001.A.Space.Odyssey.1968.2160p", ("movie", "2001 A Space Odyssey", 1968)),
             ("Blade.Runner.2049.2017.1080p", ("movie", "Blade Runner 2049", 2017)),
             ("Heat.1995.1920x1080.x264", ("movie", "Heat", 1995)),
+            ("The.Matrix.1999.1080p.BluRay.DD5.1x264-GRP", ("movie", "The Matrix", 1999)),
+            ("Severance.1x05.1080p", ("tv", "Severance", None)),
             ("Severance.S02E03.1080p.WEB", ("tv", "Severance", None)),
             ("Severance.S01E01E02.1080p", ("tv", "Severance", None)),
             ("Shogun.2024.S01.2160p", ("tv", "Shogun", 2024)),
