@@ -1,10 +1,13 @@
 """
 test_search.py
 
-The relevance tiers, the search page's shape while it has no source, and the
-start screen's genre tiles.
+The relevance tiers, reading release names, the results and their paging, and
+the start screen's genre tiles.
 """
 
+import pytest
+
+from app.services.prowlarr import normal_name, release_name
 from app.services.search import (
     TIER_CONTAINS,
     TIER_EXACT,
@@ -12,7 +15,7 @@ from app.services.search import (
     TIER_WORD,
     relevance_tier,
 )
-from tests.conftest import radarr_movie
+from tests.conftest import PROWLARR_URL, radarr_movie, release, sonarr_series
 
 
 async def search(client, headers, **query) -> dict:
@@ -45,18 +48,208 @@ class TestRelevanceTier:
 
 
 # ---------------------------------------------------------------------------
-# The start screen
+# Reading release names
 # ---------------------------------------------------------------------------
 
 
+class TestReleaseName:
+    @pytest.mark.parametrize(
+        "title,expected",
+        [
+            ("The.Matrix.1999.1080p.BluRay.x264-GRP", ("movie", "The Matrix", 1999)),
+            ("Heat (1995) [1080p] [BluRay]", ("movie", "Heat", 1995)),
+            ("2001.A.Space.Odyssey.1968.2160p", ("movie", "2001 A Space Odyssey", 1968)),
+            ("Blade.Runner.2049.2017.1080p", ("movie", "Blade Runner 2049", 2017)),
+            ("Heat.1995.1920x1080.x264", ("movie", "Heat", 1995)),
+            ("Severance.S02E03.1080p.WEB", ("tv", "Severance", None)),
+            ("Severance.S01E01E02.1080p", ("tv", "Severance", None)),
+            ("Shogun.2024.S01.2160p", ("tv", "Shogun", 2024)),
+            ("Breaking Bad Season 3 Complete", ("tv", "Breaking Bad", None)),
+            ("www.site.org - Severance S01E01", ("tv", "Severance", None)),
+        ],
+    )
+    def test_films_and_shows(self, title, expected):
+        found = release_name(release(title))
+        assert (found.namespace, found.name, found.year) == expected
+
+    def test_an_anime_episode_number_only_counts_for_anime(self):
+        title = "[SubsPlease] Frieren - 12 (1080p) [ABCD].mkv"
+        assert release_name(release(title, category=5070)).name == "Frieren"
+        assert release_name(release(title)) is None
+
+    def test_a_name_with_neither_year_nor_season_is_skipped(self):
+        assert release_name(release("matrix wallpapers")) is None
+
+    def test_spellings_of_one_name_agree(self):
+        assert normal_name("Shōgun (2024)") == normal_name("Shogun")
+        assert normal_name("Ocean's Eleven") == normal_name("Oceans Eleven")
+        assert normal_name("Fast & Furious") == normal_name("Fast and Furious")
+
+
+# ---------------------------------------------------------------------------
+# Results
+# ---------------------------------------------------------------------------
+
+THE_MATRIX = {"tmdbId": 603, "title": "The Matrix", "year": 1999, "overview": "Neo."}
+
+
+def films(count: int) -> tuple[list[dict], list[dict]]:
+    """Releases of that many different films, and Radarr's entry for each."""
+    years = [(f"Matrix {chr(65 + n // 26)}{chr(65 + n % 26)}", n + 1) for n in range(count)]
+    return (
+        [release(f"{name}.2010.1080p") for name, _ in years],
+        [{"tmdbId": n, "title": name, "year": 2010} for name, n in years],
+    )
+
+
+def prowlarr_calls(mock) -> int:
+    return sum(1 for call in mock.calls if call.request.url.startswith(PROWLARR_URL))
+
+
+def shown(payload: dict) -> list[str]:
+    """Every title on the page, the top result first."""
+    top = [payload["top_result"]] if payload["top_result"] else []
+    return [c["title"] for c in top + [c for g in payload["groups"] for c in g["items"]]]
+
+
 class TestResults:
-    async def test_a_query_answers_with_an_empty_page(self, client, user_headers):
-        """Nothing is searched yet, but the shape the client reads is whole."""
+    async def test_releases_of_one_film_are_one_result(
+        self, client, user_headers, fake_sonarr, fake_radarr, fake_prowlarr
+    ):
+        fake_sonarr(library=[])
+        fake_radarr(library=[], search=[THE_MATRIX])
+        fake_prowlarr(
+            [
+                release("The.Matrix.1999.1080p.BluRay"),
+                release("The Matrix (1999) 2160p"),
+                release("Some.Camcorder.Thing.2020"),
+            ]
+        )
         payload = await search(client, user_headers, q=" matrix ")
         assert payload["query"] == "matrix"
-        assert payload["top_result"] is None
-        assert [row["items"] for row in payload["groups"]] == [[], [], []]
-        assert payload["counts"]["all"] == 0
+        assert payload["top_result"]["title_id"] == "movie-603"
+        assert payload["top_result"]["overview"] == "Neo."
+        assert payload["top_result"]["availability"]["status"] == "missing"
+        assert shown(payload) == ["The Matrix"]
+        assert payload["counts"] == {"all": 1, "movie": 1, "show": 0, "anime": 0}
+        assert payload["indexers_searched"] is True
+        assert payload["has_more"] is False
+
+    async def test_an_id_from_the_indexer_is_used(
+        self, client, user_headers, fake_sonarr, fake_radarr, fake_prowlarr
+    ):
+        fake_sonarr(library=[], lookup={"title": "Dept Q", "genres": []})
+        fake_radarr(library=[])
+        fake_prowlarr([release("Dept.Q.S01.1080p", category=5000, tvdbId=42)])
+        payload = await search(client, user_headers, q="dept q")
+        assert payload["top_result"]["title_id"] == "tv-42"
+
+    async def test_a_film_of_another_year_is_not_a_match(
+        self, client, user_headers, fake_sonarr, fake_radarr, fake_prowlarr
+    ):
+        fake_sonarr(library=[])
+        fake_radarr(library=[], search=[THE_MATRIX])
+        fake_prowlarr([release("The.Matrix.2015.1080p")])
+        assert shown(await search(client, user_headers, q="matrix")) == []
+
+    async def test_the_server_is_searched_too(
+        self, client, user_headers, fake_sonarr, fake_radarr, fake_prowlarr
+    ):
+        """And a film on both is one card, under the server's group."""
+        fake_sonarr(library=[sonarr_series(2, 5, "Matrix Makers")])
+        fake_radarr(library=[radarr_movie(1, 603, "The Matrix", year=1999)])
+        fake_prowlarr([release("The.Matrix.1999.1080p")])
+        payload = await search(client, user_headers, q="matrix")
+        assert sorted(shown(payload)) == ["Matrix Makers", "The Matrix"]
+        assert payload["top_result"]["availability"]["status"] == "ready"
+
+    async def test_filters_and_counts(
+        self, client, user_headers, fake_sonarr, fake_radarr, fake_prowlarr
+    ):
+        fake_sonarr(library=[sonarr_series(2, 5, "Matrix Makers")])
+        fake_radarr(library=[], search=[THE_MATRIX])
+        mock = fake_prowlarr([release("The.Matrix.1999.1080p")])
+
+        here = await search(client, user_headers, q="matrix", on_server=True)
+        assert shown(here) == ["Matrix Makers"]
+        assert prowlarr_calls(mock) == 0
+
+        movies = await search(client, user_headers, q="matrix", kind="movie")
+        assert shown(movies) == ["The Matrix"]
+        assert movies["counts"] == {"all": 2, "movie": 1, "show": 1, "anime": 0}
+
+    async def test_a_popular_film_beats_an_obscure_exact_name(
+        self, client, user_headers, fake_sonarr, fake_radarr, fake_prowlarr
+    ):
+        fake_sonarr(library=[])
+        fake_radarr(
+            library=[],
+            search=[{"tmdbId": 1, "title": "Matrix", "year": 2003}, THE_MATRIX],
+        )
+        fake_prowlarr(
+            [
+                release("Matrix.2003.DVDRip", seeders=1),
+                release("The.Matrix.1999.1080p", seeders=900),
+            ]
+        )
+        payload = await search(client, user_headers, q="matrix")
+        assert shown(payload) == ["The Matrix", "Matrix"]
+
+    async def test_without_prowlarr_the_server_still_answers(
+        self, client, user_headers, fake_sonarr, fake_radarr, mock_requests
+    ):
+        fake_sonarr(library=[])
+        fake_radarr(library=[radarr_movie(1, 603, "The Matrix")])
+        mock_requests.add("GET", f"{PROWLARR_URL}/search", status=500)
+        payload = await search(client, user_headers, q="matrix")
+        assert shown(payload) == ["The Matrix"]
+        assert payload["indexers_searched"] is False
+
+    async def test_a_genre_links_to_browse(
+        self, client, user_headers, fake_sonarr, fake_radarr, fake_prowlarr
+    ):
+        fake_sonarr(library=[])
+        fake_radarr(library=[radarr_movie(1, 603, "Heat", genres=("Drama",))])
+        fake_prowlarr([])
+        payload = await search(client, user_headers, q="dram")
+        assert payload["genres"] == [{"kind": "movie", "genre": "Drama"}]
+
+
+class TestPaging:
+    async def test_pages_come_from_one_search(
+        self, client, user_headers, fake_sonarr, fake_radarr, fake_prowlarr
+    ):
+        """Most indexers can't page, so the first answer has to be paged here."""
+        releases, known = films(30)
+        fake_sonarr(library=[])
+        fake_radarr(library=[], search=known)
+        mock = fake_prowlarr(releases)
+
+        first = await search(client, user_headers, q="matrix")
+        assert (len(shown(first)), first["has_more"]) == (24, True)
+        both = await search(client, user_headers, q="matrix", pages=2)
+        assert (len(shown(both)), both["has_more"]) == (30, False)
+        assert prowlarr_calls(mock) == 1
+
+    async def test_a_full_batch_is_followed_by_the_next_offset(
+        self, client, user_headers, fake_sonarr, fake_radarr, fake_prowlarr
+    ):
+        releases, known = films(110)
+        fake_sonarr(library=[])
+        fake_radarr(library=[], search=known)
+        mock = fake_prowlarr(releases, paged=True)
+
+        first = await search(client, user_headers, q="matrix")
+        assert first["has_more"] is True
+        assert prowlarr_calls(mock) == 1
+        everything = await search(client, user_headers, q="matrix", pages=5)
+        assert (len(shown(everything)), everything["has_more"]) == (110, False)
+        assert prowlarr_calls(mock) == 2
+
+
+# ---------------------------------------------------------------------------
+# The start screen
+# ---------------------------------------------------------------------------
 
 
 class TestSuggestions:

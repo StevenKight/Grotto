@@ -1,4 +1,5 @@
 import type { TitleCard } from '@/api'
+import LoadMore from '@/components/LoadMore'
 import PosterCard from '@/components/PosterCard'
 
 /**
@@ -50,18 +51,7 @@ export default function BrowseGrid({
         ))}
       </div>
 
-      {hasMore && (
-        <div className="pb-16 text-center">
-          <button
-            type="button"
-            onClick={onLoadMore}
-            disabled={loadingMore}
-            className="inline-flex h-11.5 items-center rounded-card bg-white/15 px-6 font-semibold text-fg transition-colors hover:bg-white/22 disabled:text-muted"
-          >
-            {loadingMore ? 'Loading…' : 'Load more'}
-          </button>
-        </div>
-      )}
+      {hasMore && <LoadMore loading={loadingMore} onClick={onLoadMore} />}
     </>
   )
 }

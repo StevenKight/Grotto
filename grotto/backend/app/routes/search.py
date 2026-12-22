@@ -13,12 +13,15 @@ Security:
     All endpoints require a valid JWT bearer token.
 """
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.db.database import get_db
 from app.db.models import User
 from app.routes.auth import get_current_user
 from app.schemas.search import SearchResults, SearchSuggestions
 from app.schemas.titles import TitleKind
+from app.services.library import LibraryUnavailableError
 from app.services.search import SearchService
 
 router = APIRouter(tags=["search"])
@@ -38,14 +41,30 @@ async def search(
         default=False,
         description='The "On my server only" switch.',
     ),
+    pages: int = Query(
+        default=1,
+        ge=1,
+        le=20,
+        description="How many pages of results to return, from the first.",
+    ),
     current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
     service: SearchService = Depends(get_search_service),
 ):
     """
-    Search titles and genres. Always empty for now: there is no search source,
-    so the filters are accepted and unused.
+    Search the server and Prowlarr's indexers for titles, and the genres here.
+
+    Raises:
+        HTTPException: 503 if Sonarr and Radarr couldn't name what was found.
     """
-    return await service.search(q)
+    try:
+        return await service.search(
+            db, q, kind=kind, on_server=on_server, pages=pages, user_id=current_user.id
+        )
+    except LibraryUnavailableError as e:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(e)
+        ) from e
 
 
 @router.get("/search/suggestions", response_model=SearchSuggestions)

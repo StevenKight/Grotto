@@ -46,6 +46,7 @@ from app.services.availability import (
     resolve_movie,
     resolve_series,
 )
+from app.services.prowlarr import ReleaseName, normal_name
 from app.services.radarr import (
     MovieResult,
     MovieSearchResult,
@@ -70,6 +71,9 @@ BACKEND_ERRORS = (SonarrError, RadarrError, RequestException, ValueError)
 # How long a snapshot missing one library is kept. Short, so titles come back
 # soon after Sonarr or Radarr does.
 PARTIAL_TTL_SECONDS = 30
+
+# How long a release name stays matched to its title, or to nothing.
+RELEASE_MATCH_TTL_SECONDS = 86400
 
 # A title's identity: its namespace and its id there (TMDB for films, TVDB for
 # series).
@@ -102,6 +106,8 @@ class Title:
     runtime: int | None = None
     overview: str | None = None
     season_count: int | None = None
+    # Its other names, which is what a release may be called.
+    aliases: list[str] = field(default_factory=list)
 
     @property
     def key(self) -> TitleKey:
@@ -156,6 +162,14 @@ def _shared_fields(
         "certification": record.raw.get("certification"),
         "runtime": record.runtime or None,
         "overview": record.overview,
+        "aliases": [
+            name
+            for name in (
+                record.raw.get("originalTitle"),
+                *(a.get("title") for a in record.raw.get("alternateTitles") or []),
+            )
+            if name
+        ],
     }
 
 
@@ -292,16 +306,16 @@ class _SnapshotCache:
 
 
 class _KeyedCache:
-    """Values by title, each with its own expiry."""
+    """Values by key, each with its own expiry."""
 
     def __init__(self) -> None:
-        self._values: dict[TitleKey, tuple[float, Any]] = {}
+        self._values: dict[Any, tuple[float, Any]] = {}
 
-    def get(self, key: TitleKey) -> Any | None:
+    def get(self, key: Any) -> Any | None:
         expires_at, value = self._values.get(key, (0.0, None))
         return value if expires_at > time.monotonic() else None
 
-    def set(self, key: TitleKey, value: Any, ttl_seconds: float) -> None:
+    def set(self, key: Any, value: Any, ttl_seconds: float) -> None:
         now = time.monotonic()
         self._values = {k: v for k, v in self._values.items() if v[0] > now}
         self._values[key] = (now + ttl_seconds, value)
@@ -314,6 +328,8 @@ class _KeyedCache:
 snapshot_cache = _SnapshotCache()
 episode_cache = _KeyedCache()
 lookup_cache = _KeyedCache()
+release_cache = _KeyedCache()
+search_cache = _KeyedCache()
 
 
 class ServerLibrary:
@@ -449,6 +465,43 @@ class ServerLibrary:
         series = self.sonarr.lookup_by_tvdb_id(external_id)
         return title_from_series(series) if series else None
 
+    async def title_for_release(self, release: ReleaseName) -> Title | None:
+        """
+        The title a release is of, or None if nothing matches it exactly.
+
+        Raises one of BACKEND_ERRORS if Sonarr/Radarr couldn't be asked.
+        """
+        for entry in (await self.snapshot()).entries.values():
+            if _is_release_of(entry.title, release):
+                return entry.title
+
+        key = (release.namespace, normal_name(release.name), release.year)
+        cached = release_cache.get(key)
+        if cached is None:
+            # In a tuple, because "nothing matches" is worth remembering too.
+            cached = (await asyncio.to_thread(self._match_release, release),)
+            release_cache.set(key, cached, RELEASE_MATCH_TTL_SECONDS)
+        title = cached[0]
+        if title is not None:
+            # Opening the title next shouldn't look it up again.
+            lookup_cache.set(title.key, title, self.ttl_seconds)
+        return title
+
+    def _match_release(self, release: ReleaseName) -> Title | None:
+        if release.external_id is not None:
+            title = self._look_up((release.namespace, release.external_id))
+            if title is not None:
+                return title
+
+        if release.namespace == NAMESPACE_MOVIE:
+            found = self.radarr.search_movies(f"{release.name} {release.year}")
+            titles = [title_from_movie(movie) for movie in found]
+        else:
+            titles = [title_from_series(s) for s in self.sonarr.search_series(release.name)]
+        return next(
+            (t for t in titles if t.external_id and _is_release_of(t, release)), None
+        )
+
     async def with_episodes(self, entry: LibraryEntry) -> AvailabilitySnapshot:
         """
         An entry's availability with its episodes read, which is also what
@@ -478,3 +531,13 @@ class ServerLibrary:
             self.sonarr.get_episodes(series.id),
             self.sonarr.download_status_by_episode_id(series_ids=[series.id]),
         )
+
+
+def _is_release_of(title: Title, release: ReleaseName) -> bool:
+    """Whether a title has a release's name, and its year give or take one."""
+    if title.namespace != release.namespace:
+        return False
+    if release.year and title.year and abs(release.year - title.year) > 1:
+        return False
+    wanted = normal_name(release.name)
+    return any(normal_name(name) == wanted for name in (title.title, *title.aliases))

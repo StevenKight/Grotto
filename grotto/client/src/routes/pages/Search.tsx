@@ -12,6 +12,7 @@ import type {
   TitleKind,
   TitleRow,
 } from '@/api'
+import LoadMore from '@/components/LoadMore'
 import PosterCard from '@/components/PosterCard'
 import SearchStart from '@/components/search/SearchStart'
 import TopResult from '@/components/search/TopResult'
@@ -51,12 +52,12 @@ const TYPE_LABELS: Record<SearchType, string> = {
   anime: 'Anime',
 }
 
-// Long enough that a typed word is one request, short enough that the results
-// feel like they are following along.
-const DEBOUNCE_MS = 150
+// Every request searches the indexers, so wait for a pause in typing.
+const DEBOUNCE_MS = 500
 
 interface Result {
   key: string
+  pages: number
   results?: SearchResults
   suggestions?: SearchSuggestions
   error?: string
@@ -79,19 +80,22 @@ export default function Search() {
   const [result, setResult] = useState<Result | null>(null)
 
   const requestKey = q ? `q:${q}:${kind ?? 'all'}:${onServer}` : 'idle'
+  // How far Load more has gone, which a different search starts over.
+  const [paged, setPaged] = useState({ key: requestKey, pages: 1 })
+  const pages = paged.key === requestKey ? paged.pages : 1
 
   useEffect(() => {
     let active = true
     const key = requestKey
-    const failed: Result = { key, error: "Search couldn't be loaded right now." }
+    const failed: Result = { key, pages, error: "Search couldn't be loaded right now." }
 
     async function load(): Promise<Result> {
       if (q) {
-        const { data } = await runSearch({ query: { q, kind, on_server: onServer } })
-        return data ? { key, results: data } : failed
+        const { data } = await runSearch({ query: { q, kind, on_server: onServer, pages } })
+        return data ? { key, pages, results: data } : failed
       }
       const { data } = await getSuggestions()
-      return data ? { key, suggestions: data } : failed
+      return data ? { key, pages, suggestions: data } : failed
     }
 
     load()
@@ -104,7 +108,7 @@ export default function Search() {
     // The query parameters are rebuilt from the URL every render; requestKey
     // is what actually changed.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [requestKey])
+  }, [requestKey, pages])
 
   // The URL wins over the box: clicking a recent search or pressing Back
   // puts its query in the field.
@@ -311,6 +315,8 @@ export default function Search() {
           onServer={onServer}
           onAct={onAct}
           onShowEverything={() => setFilter({ on: null })}
+          loadingMore={result?.pages !== pages}
+          onLoadMore={() => setPaged({ key: requestKey, pages: pages + 1 })}
         />
       ) : result?.suggestions ? (
         <SearchStart
@@ -331,18 +337,22 @@ function ResultsView({
   onServer,
   onAct,
   onShowEverything,
+  loadingMore,
+  onLoadMore,
 }: {
   results: SearchResults
   onServer: boolean
   onAct: () => void
   onShowEverything: () => void
+  loadingMore: boolean
+  onLoadMore: () => void
 }) {
   const { top_result: top, groups, genres } = results
 
   const nothing =
     !top && !genres.length && !groups.some((g) => g.items.length)
 
-  if (nothing) {
+  if (nothing && !results.has_more) {
     return (
       <div className="px-[var(--gutter)] py-18 text-center text-muted">
         <h3 className="mb-1.5 font-display text-xl font-semibold text-fg">
@@ -351,7 +361,9 @@ function ResultsView({
         <p className="mb-4.5">
           {onServer
             ? 'Nothing on your server matches. Turn off “On my server only” to see what you could request.'
-            : 'Check the spelling, or try a title or a genre.'}
+            : results.indexers_searched
+              ? 'Check the spelling, or try a title or a genre.'
+              : 'Your indexers couldn’t be searched, so this only checked your server.'}
         </p>
         {onServer && (
           <button
@@ -371,6 +383,12 @@ function ResultsView({
       {genres.length > 0 && <GenreLinks genres={genres} />}
       {top && <TopResult item={top} onAct={onAct} />}
       <Groups groups={groups} onOpen={onAct} />
+      {!results.indexers_searched && (
+        <Notice>
+          Your indexers couldn&rsquo;t be searched, so this only shows your server.
+        </Notice>
+      )}
+      {results.has_more && <LoadMore loading={loadingMore} onClick={onLoadMore} />}
     </>
   )
 }

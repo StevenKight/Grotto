@@ -274,6 +274,9 @@ services:
       - RADARR_PORT=7878
       - RADARR_API_KEY=${RADARR_API_KEY}
       - RADARR_ROOT_FOLDER=/media/movies
+      - PROWLARR_HOST=prowlarr
+      - PROWLARR_PORT=9696
+      - PROWLARR_API_KEY=${PROWLARR_API_KEY}
       - MEDIA_ROOT=/media
       - HLS_CACHE_DIR=/hls
       - REQUEST_DAILY_LIMIT=${GROTTO_REQUEST_DAILY_LIMIT}

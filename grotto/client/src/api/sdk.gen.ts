@@ -604,8 +604,10 @@ export const createRequestsApiRequestsBatchPost = <ThrowOnError extends boolean 
 /**
  * Search
  *
- * Search titles and genres. Always empty for now: there is no search source,
- * so the filters are accepted and unused.
+ * Search the server and Prowlarr's indexers for titles, and the genres here.
+ *
+ * Raises:
+ * HTTPException: 503 if Sonarr and Radarr couldn't name what was found.
  */
 export const searchApiSearchGet = <ThrowOnError extends boolean = false>(options: Options<SearchApiSearchGetData, ThrowOnError>) => (options.client ?? client).get<SearchApiSearchGetResponses, SearchApiSearchGetErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],

@@ -1375,6 +1375,18 @@ export type SearchResults = {
      */
     groups: Array<TitleRow>;
     counts: SearchCounts;
+    /**
+     * Has More
+     *
+     * Whether asking for another page would add any.
+     */
+    has_more: boolean;
+    /**
+     * Indexers Searched
+     *
+     * False when Prowlarr couldn't be asked, so only the server was.
+     */
+    indexers_searched: boolean;
 };
 
 /**
@@ -2879,6 +2891,12 @@ export type SearchApiSearchGetData = {
          * The "On my server only" switch.
          */
         on_server?: boolean;
+        /**
+         * Pages
+         *
+         * How many pages of results to return, from the first.
+         */
+        pages?: number;
     };
     url: '/api/search';
 };

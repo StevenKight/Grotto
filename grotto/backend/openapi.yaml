@@ -1175,10 +1175,9 @@ paths:
       tags:
       - search
       summary: Search
-      description: 'Search titles and genres. Always empty for now: there is no search
-        source,
-
-        so the filters are accepted and unused.'
+      description: "Search the server and Prowlarr's indexers for titles, and the\
+        \ genres here.\n\nRaises:\n    HTTPException: 503 if Sonarr and Radarr couldn't\
+        \ name what was found."
       operationId: search_api_search_get
       security:
       - OAuth2PasswordBearer: []
@@ -1211,6 +1210,17 @@ paths:
           default: false
           title: On Server
         description: The "On my server only" switch.
+      - name: pages
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 20
+          minimum: 1
+          description: How many pages of results to return, from the first.
+          default: 1
+          title: Pages
+        description: How many pages of results to return, from the first.
       responses:
         '200':
           description: Successful Response
@@ -2917,12 +2927,22 @@ components:
           description: On your server, on the way, and not on your server yet.
         counts:
           $ref: '#/components/schemas/SearchCounts'
+        has_more:
+          type: boolean
+          title: Has More
+          description: Whether asking for another page would add any.
+        indexers_searched:
+          type: boolean
+          title: Indexers Searched
+          description: False when Prowlarr couldn't be asked, so only the server was.
       type: object
       required:
       - query
       - genres
       - groups
       - counts
+      - has_more
+      - indexers_searched
       title: SearchResults
       description: 'One search: the best answer, the genres, and everything else grouped
         by

@@ -32,6 +32,9 @@ os.environ.update(
         "RADARR_HOST": "radarr.test",
         "RADARR_PORT": "7878",
         "RADARR_API_KEY": "test-radarr-key",
+        "PROWLARR_HOST": "prowlarr.test",
+        "PROWLARR_PORT": "9696",
+        "PROWLARR_API_KEY": "test-prowlarr-key",
         # Generous limits so ordinary tests aren't throttled. The rate limit
         # test tightens them itself.
         "LOGIN_RATE_LIMIT": "1000",
@@ -75,6 +78,8 @@ from app.main import app  # noqa: E402
 from app.services.library import (  # noqa: E402
     episode_cache,
     lookup_cache,
+    release_cache,
+    search_cache,
     snapshot_cache,
 )
 from app.services.probe import ProbeResult  # noqa: E402
@@ -83,6 +88,7 @@ from app.services.stream import encoder_probe, open_files, tonemap_probe  # noqa
 
 SONARR_URL = "http://sonarr.test:8989/api/v3"
 RADARR_URL = "http://radarr.test:7878/api/v3"
+PROWLARR_URL = "http://prowlarr.test:9696/api/v1"
 
 # The test client's origin. It needs a dot in it: http.cookiejar refuses to
 # send a cookie whose domain was set by hand for a dotless host, which would
@@ -257,6 +263,7 @@ def fake_sonarr(mock_requests):
         lookup: dict | None = None,
         add_status: int = 201,
         added: dict | None = None,
+        search: list[dict] | None = None,
     ):
         library = SONARR_LIBRARY if library is None else library
         queue = [] if queue is None else queue
@@ -288,6 +295,8 @@ def fake_sonarr(mock_requests):
         # specific episodes. `/series/lookup` is registered after `/series`
         # above because `responses` matches on the full path, not a prefix.
         def look_up(request):
+            if not request.params["term"].startswith("tvdb:"):
+                return 200, {}, json.dumps(search or [])
             tvdb_id = int(request.params["term"].removeprefix("tvdb:"))
             known = {**(lookup or SONARR_LOOKUP), "tvdbId": tvdb_id}
             return 200, {}, json.dumps([] if tvdb_id == UNKNOWN_ID else [known])
@@ -339,6 +348,7 @@ def fake_radarr(mock_requests):
         lookup: dict | None = None,
         add_status: int = 201,
         added: dict | None = None,
+        search: list[dict] | None = None,
     ):
         library = RADARR_LIBRARY if library is None else library
         queue = [] if queue is None else queue
@@ -370,6 +380,9 @@ def fake_radarr(mock_requests):
             responses_lib.GET, f"{RADARR_URL}/movie/lookup/tmdb", callback=look_up
         )
         mock_requests.add(
+            responses_lib.GET, f"{RADARR_URL}/movie/lookup", json=search or []
+        )
+        mock_requests.add(
             responses_lib.POST,
             f"{RADARR_URL}/movie",
             json=added if added is not None else {**RADARR_LOOKUP, "id": 99},
@@ -392,6 +405,32 @@ def fake_radarr(mock_requests):
     return _fake_radarr
 
 
+@pytest.fixture
+def fake_prowlarr(mock_requests):
+    """
+    Register Prowlarr's search with canned releases.
+
+    Pages like an indexer that supports it when ``paged``, and like most
+    torrent indexers, which answer any later offset with nothing, when not.
+    """
+
+    def _fake_prowlarr(releases: list[dict], paged: bool = False):
+        def search(request):
+            limit, offset = int(request.params["limit"]), int(request.params["offset"])
+            if paged:
+                found = releases[offset : offset + limit]
+            else:
+                found = [] if offset else releases
+            return 200, {}, json.dumps(found)
+
+        mock_requests.add_callback(
+            responses_lib.GET, f"{PROWLARR_URL}/search", callback=search
+        )
+        return mock_requests
+
+    return _fake_prowlarr
+
+
 @pytest.fixture(autouse=True)
 def clear_caches():
     """
@@ -400,12 +439,20 @@ def clear_caches():
     The library snapshot outlives a test by design, so without this a test
     that registers a different Sonarr library would never be asked for it.
     """
-    for cache in (snapshot_cache, episode_cache, lookup_cache, open_files):
+    caches = (
+        snapshot_cache,
+        episode_cache,
+        lookup_cache,
+        release_cache,
+        search_cache,
+        open_files,
+    )
+    for cache in caches:
         cache.clear()
     encoder_probe.reset()
     tonemap_probe.reset()
     yield
-    for cache in (snapshot_cache, episode_cache, lookup_cache):
+    for cache in caches:
         cache.clear()
     encoder_probe.reset()
     tonemap_probe.reset()
@@ -717,6 +764,18 @@ def sonarr_episode(
             or f"/media/tvshows/Show/Season {season}/S{season:02d}E{number:02d}.mkv",
         }
     return record
+
+
+def release(title: str, *, seeders: int = 10, category: int = 2000, **fields) -> dict:
+    """One Prowlarr release, trimmed to what the search reads."""
+    return {
+        "title": title,
+        "indexerId": 1,
+        "seeders": seeders,
+        "leechers": 0,
+        "categories": [{"id": category}],
+        **fields,
+    }
 
 
 def sonarr_queue_entry(episode_id: int, size: float = 1000.0, left: float = 400.0) -> dict:

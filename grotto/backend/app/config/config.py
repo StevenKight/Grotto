@@ -79,6 +79,11 @@ class Settings(BaseSettings):
     RADARR_QUALITY_PROFILE_ID: int | None = None
     RADARR_ROOT_FOLDER: str = "/media/movies"
 
+    # Prowlarr Settings
+    PROWLARR_HOST: str = "localhost"
+    PROWLARR_PORT: int = 9696
+    PROWLARR_API_KEY: str = ""
+
     # Availability cache
     # What was read about one title, its episodes included, is read again from
     # Sonarr/Radarr once it is older than this and someone opens the title.
