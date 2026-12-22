@@ -388,32 +388,24 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
-  /api/me/list/{tmdb_id}:
+  /api/me/list/{title_id}:
     put:
       tags:
       - me
       summary: Add To My List
       description: "Save a title. Idempotent.\n\nRaises:\n    HTTPException: 404 if\
-        \ Grotto has no such title."
-      operationId: add_to_my_list_api_me_list__tmdb_id__put
+        \ there is no such title."
+      operationId: add_to_my_list_api_me_list__title_id__put
       security:
       - OAuth2PasswordBearer: []
       parameters:
-      - name: tmdb_id
+      - name: title_id
         in: path
         required: true
         schema:
-          type: integer
-          title: Tmdb Id
-      - name: kind
-        in: query
-        required: true
-        schema:
-          $ref: '#/components/schemas/TitleKind'
-          description: 'Which TMDB namespace the id belongs to. Required: TMDB numbers
-            movies and TV separately, so an id alone is ambiguous.'
-        description: 'Which TMDB namespace the id belongs to. Required: TMDB numbers
-          movies and TV separately, so an id alone is ambiguous.'
+          type: string
+          pattern: ^(movie|tv)-[1-9][0-9]{0,8}$
+          title: Title Id
       - name: added_at
         in: query
         required: false
@@ -444,27 +436,18 @@ paths:
       tags:
       - me
       summary: Remove From My List
-      description: "Remove a title from the list. Idempotent.\n\nRaises:\n    HTTPException:\
-        \ 404 if Grotto has no such title."
-      operationId: remove_from_my_list_api_me_list__tmdb_id__delete
+      description: Remove a title from the list. Idempotent.
+      operationId: remove_from_my_list_api_me_list__title_id__delete
       security:
       - OAuth2PasswordBearer: []
       parameters:
-      - name: tmdb_id
+      - name: title_id
         in: path
         required: true
         schema:
-          type: integer
-          title: Tmdb Id
-      - name: kind
-        in: query
-        required: true
-        schema:
-          $ref: '#/components/schemas/TitleKind'
-          description: 'Which TMDB namespace the id belongs to. Required: TMDB numbers
-            movies and TV separately, so an id alone is ambiguous.'
-        description: 'Which TMDB namespace the id belongs to. Required: TMDB numbers
-          movies and TV separately, so an id alone is ambiguous.'
+          type: string
+          pattern: ^(movie|tv)-[1-9][0-9]{0,8}$
+          title: Title Id
       responses:
         '200':
           description: Successful Response
@@ -478,33 +461,24 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
-  /api/me/ratings/{tmdb_id}:
+  /api/me/ratings/{title_id}:
     put:
       tags:
       - me
       summary: Rate Title
       description: "Rate a title: Hate -2, Dislike -1, Like 1, Love 2.\n\nRaises:\n\
-        \    HTTPException: 404 if Grotto has no such title, 422 if the value isn't\n\
-        \        one of the four levels."
-      operationId: rate_title_api_me_ratings__tmdb_id__put
+        \    HTTPException: 422 if the value isn't\n        one of the four levels."
+      operationId: rate_title_api_me_ratings__title_id__put
       security:
       - OAuth2PasswordBearer: []
       parameters:
-      - name: tmdb_id
+      - name: title_id
         in: path
         required: true
         schema:
-          type: integer
-          title: Tmdb Id
-      - name: kind
-        in: query
-        required: true
-        schema:
-          $ref: '#/components/schemas/TitleKind'
-          description: 'Which TMDB namespace the id belongs to. Required: TMDB numbers
-            movies and TV separately, so an id alone is ambiguous.'
-        description: 'Which TMDB namespace the id belongs to. Required: TMDB numbers
-          movies and TV separately, so an id alone is ambiguous.'
+          type: string
+          pattern: ^(movie|tv)-[1-9][0-9]{0,8}$
+          title: Title Id
       requestBody:
         required: true
         content:
@@ -528,27 +502,18 @@ paths:
       tags:
       - me
       summary: Clear Rating
-      description: "Clear a rating. Idempotent.\n\nRaises:\n    HTTPException: 404\
-        \ if Grotto has no such title."
-      operationId: clear_rating_api_me_ratings__tmdb_id__delete
+      description: Clear a rating. Idempotent.
+      operationId: clear_rating_api_me_ratings__title_id__delete
       security:
       - OAuth2PasswordBearer: []
       parameters:
-      - name: tmdb_id
+      - name: title_id
         in: path
         required: true
         schema:
-          type: integer
-          title: Tmdb Id
-      - name: kind
-        in: query
-        required: true
-        schema:
-          $ref: '#/components/schemas/TitleKind'
-          description: 'Which TMDB namespace the id belongs to. Required: TMDB numbers
-            movies and TV separately, so an id alone is ambiguous.'
-        description: 'Which TMDB namespace the id belongs to. Required: TMDB numbers
-          movies and TV separately, so an id alone is ambiguous.'
+          type: string
+          pattern: ^(movie|tv)-[1-9][0-9]{0,8}$
+          title: Title Id
       responses:
         '200':
           description: Successful Response
@@ -814,7 +779,7 @@ paths:
       description: "Everything the player needs to open, in one call.\n\nLocates the\
         \ file, probes it the first time it is played, decides between\ndirect play\
         \ and HLS, mints the signed URLs, and reads back where this\nviewer got to\
-        \ last time.\n\nRaises:\n    HTTPException: 404 if Grotto has no such title,\
+        \ last time.\n\nRaises:\n    HTTPException: 404 if there is no such title,\
         \ 409 if there is nothing\n        playable on the server, 503 if streaming\
         \ isn't configured."
       operationId: start_play_api_play_post
@@ -1138,9 +1103,8 @@ paths:
       description: "Ask the server for a title, a season, or a set of episodes.\n\n\
         Returns the request and the title's new availability, so the card that was\n\
         clicked can redraw its badge without refetching the title.\n\nRaises:\n  \
-        \  HTTPException: 404 if Grotto has no such title, 409 if the title can't\n\
-        \        be requested at all (a show with no TVDB id), 429 if the user is\n\
-        \        out of requests for today."
+        \  HTTPException: 404 if there is no such title, 429 if the user is out of\n\
+        \        requests for today."
       operationId: create_request_api_requests_post
       requestBody:
         content:
@@ -1272,14 +1236,13 @@ paths:
       - titles
       summary: Get Availability
       description: "Return where each of the named titles stands on the server, right\
-        \ now.\n\nA POST because the batch is a list of (id, kind) pairs rather than\
-        \ one id,\nand it is still a read: nothing is created, and calling it twice\
-        \ says the\nsame thing. What it writes is the availability cache, which is\
-        \ a cache.\n\nThis is the one endpoint that re-reads Sonarr and Radarr rather\
-        \ than\nanswering from the library snapshot, because it exists to drive a\
-        \ progress\nbar. The client only asks about titles that are both on screen\
-        \ and\nmid-flight, so there is nothing to poll once everything has arrived.\n\
-        \nRaises:\n    HTTPException: 413 if the batch is over AVAILABILITY_BATCH_LIMIT."
+        \ now.\n\nA POST because the batch is a list, and it is still a read: nothing\
+        \ is\ncreated, and calling it twice says the same thing.\n\nThis is the one\
+        \ endpoint that re-reads Sonarr and Radarr rather than\nanswering from the\
+        \ library snapshot, because it exists to drive a progress\nbar. The client\
+        \ only asks about titles that are both on screen and\nmid-flight, so there\
+        \ is nothing to poll once everything has arrived.\n\nRaises:\n    HTTPException:\
+        \ 413 if the batch is over AVAILABILITY_BATCH_LIMIT."
       operationId: get_availability_api_titles_availability_post
       requestBody:
         content:
@@ -1302,34 +1265,26 @@ paths:
                 $ref: '#/components/schemas/HTTPValidationError'
       security:
       - OAuth2PasswordBearer: []
-  /api/titles/{tmdb_id}:
+  /api/titles/{title_id}:
     get:
       tags:
       - titles
       summary: Get Title
-      description: "Return everything the detail page shows for one title.\n\nMetadata\
-        \ comes from the stored title; availability comes from Sonarr or\nRadarr and\
-        \ is cached, so opening the same title twice in quick succession doesn't read\n\
-        them twice.\n\nRaises:\n    HTTPException: 404 if Grotto has no such title."
-      operationId: get_title_api_titles__tmdb_id__get
+      description: "Return everything the detail page shows for one title.\n\nAll\
+        \ of it comes from Sonarr or Radarr and is cached, so opening the same\ntitle\
+        \ twice in quick succession doesn't read them twice.\n\nRaises:\n    HTTPException:\
+        \ 404 if there is no such title."
+      operationId: get_title_api_titles__title_id__get
       security:
       - OAuth2PasswordBearer: []
       parameters:
-      - name: tmdb_id
+      - name: title_id
         in: path
         required: true
         schema:
-          type: integer
-          title: Tmdb Id
-      - name: kind
-        in: query
-        required: true
-        schema:
-          $ref: '#/components/schemas/TitleKind'
-          description: 'Which TMDB namespace the id belongs to. Required: TMDB numbers
-            movies and TV separately, so an id alone is ambiguous.'
-        description: 'Which TMDB namespace the id belongs to. Required: TMDB numbers
-          movies and TV separately, so an id alone is ambiguous.'
+          type: string
+          pattern: ^(movie|tv)-[1-9][0-9]{0,8}$
+          title: Title Id
       responses:
         '200':
           description: Successful Response
@@ -1343,39 +1298,31 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/HTTPValidationError'
-  /api/titles/{tmdb_id}/seasons/{season_number}:
+  /api/titles/{title_id}/seasons/{season_number}:
     get:
       tags:
       - titles
       summary: Get Title Season
       description: "Return one season's episodes, with each episode's state on this\
-        \ server.\n\nRaises:\n    HTTPException: 404 if Grotto has no such title or\
+        \ server.\n\nRaises:\n    HTTPException: 404 if there is no such title or\
         \ season, or the title\n        is a movie."
-      operationId: get_title_season_api_titles__tmdb_id__seasons__season_number__get
+      operationId: get_title_season_api_titles__title_id__seasons__season_number__get
       security:
       - OAuth2PasswordBearer: []
       parameters:
-      - name: tmdb_id
+      - name: title_id
         in: path
         required: true
         schema:
-          type: integer
-          title: Tmdb Id
+          type: string
+          pattern: ^(movie|tv)-[1-9][0-9]{0,8}$
+          title: Title Id
       - name: season_number
         in: path
         required: true
         schema:
           type: integer
           title: Season Number
-      - name: kind
-        in: query
-        required: true
-        schema:
-          $ref: '#/components/schemas/TitleKind'
-          description: 'Which TMDB namespace the id belongs to. Required: TMDB numbers
-            movies and TV separately, so an id alone is ambiguous.'
-        description: 'Which TMDB namespace the id belongs to. Required: TMDB numbers
-          movies and TV separately, so an id alone is ambiguous.'
       responses:
         '200':
           description: Successful Response
@@ -1504,17 +1451,15 @@ components:
         numbers describe what pressing each chip would show you.'
     AvailabilityEntry:
       properties:
-        tmdb_id:
-          type: integer
-          title: Tmdb Id
-        kind:
-          $ref: '#/components/schemas/TitleKind'
+        title_id:
+          type: string
+          pattern: ^(movie|tv)-[1-9][0-9]{0,8}$
+          title: Title Id
         availability:
           $ref: '#/components/schemas/Availability'
       type: object
       required:
-      - tmdb_id
-      - kind
+      - title_id
       - availability
       title: AvailabilityEntry
       description: One title's availability, as the poll endpoint reports it.
@@ -1532,12 +1477,7 @@ components:
       description: 'Availability for a batch of titles, read fresh.
 
 
-        Titles Grotto has no row for are simply absent rather than reported as
-
-        errors: the caller is redrawing badges, and one id it can''t place is not
-        a
-
-        reason to leave the rest stale.'
+        A title neither Sonarr nor Radarr has is reported as missing.'
     AvailabilityStatus:
       type: string
       enum:
@@ -1685,7 +1625,7 @@ components:
       required:
       - name
       title: CastMember
-      description: One performer, in TMDB's billing order.
+      description: One performer, in billing order.
     CrewCredit:
       properties:
         name:
@@ -1876,9 +1816,10 @@ components:
         is worth a look - and the icon has to agree with the words.'
     HeroSlide:
       properties:
-        tmdb_id:
-          type: integer
-          title: Tmdb Id
+        title_id:
+          type: string
+          pattern: ^(movie|tv)-[1-9][0-9]{0,8}$
+          title: Title Id
         kind:
           $ref: '#/components/schemas/TitleKind'
         title:
@@ -1909,7 +1850,7 @@ components:
           - type: number
           - type: 'null'
           title: Rating
-          description: TMDB vote average, 0-10.
+          description: 0-10.
         availability:
           $ref: '#/components/schemas/Availability'
         in_my_list:
@@ -1954,7 +1895,7 @@ components:
           description: How many seasons, when known.
       type: object
       required:
-      - tmdb_id
+      - title_id
       - kind
       - title
       - genres
@@ -1988,11 +1929,10 @@ components:
       description: How many saved titles of each kind, for the type select's labels.
     ListItemResponse:
       properties:
-        tmdb_id:
-          type: integer
-          title: Tmdb Id
-        kind:
-          $ref: '#/components/schemas/TitleKind'
+        title_id:
+          type: string
+          pattern: ^(movie|tv)-[1-9][0-9]{0,8}$
+          title: Title Id
         in_my_list:
           type: boolean
           title: In My List
@@ -2004,8 +1944,7 @@ components:
           title: Added At
       type: object
       required:
-      - tmdb_id
-      - kind
+      - title_id
       - in_my_list
       title: ListItemResponse
       description: The saved title as it now stands, so the card can redraw from it.
@@ -2232,9 +2171,10 @@ components:
       title: MessageResponse
     MyListEntry:
       properties:
-        tmdb_id:
-          type: integer
-          title: Tmdb Id
+        title_id:
+          type: string
+          pattern: ^(movie|tv)-[1-9][0-9]{0,8}$
+          title: Title Id
         kind:
           $ref: '#/components/schemas/TitleKind'
         title:
@@ -2265,7 +2205,7 @@ components:
           - type: number
           - type: 'null'
           title: Rating
-          description: TMDB vote average, 0-10.
+          description: 0-10.
         availability:
           $ref: '#/components/schemas/Availability'
         in_my_list:
@@ -2294,7 +2234,7 @@ components:
           description: When the title arrived, if that happened after it was saved.
       type: object
       required:
-      - tmdb_id
+      - title_id
       - kind
       - title
       - genres
@@ -2432,11 +2372,10 @@ components:
       description: Request a reset token for an email address.
     PlayRequest:
       properties:
-        tmdb_id:
-          type: integer
-          title: Tmdb Id
-        kind:
-          $ref: '#/components/schemas/TitleKind'
+        title_id:
+          type: string
+          pattern: ^(movie|tv)-[1-9][0-9]{0,8}$
+          title: Title Id
         season:
           anyOf:
           - type: integer
@@ -2462,8 +2401,7 @@ components:
             the browser the whole file and it chooses.
       type: object
       required:
-      - tmdb_id
-      - kind
+      - title_id
       title: PlayRequest
       description: 'What to play.
 
@@ -2496,9 +2434,10 @@ components:
           title: Title
         kind:
           $ref: '#/components/schemas/TitleKind'
-        tmdb_id:
-          type: integer
-          title: Tmdb Id
+        title_id:
+          type: string
+          pattern: ^(movie|tv)-[1-9][0-9]{0,8}$
+          title: Title Id
         year:
           anyOf:
           - type: integer
@@ -2584,7 +2523,7 @@ components:
       - expires_at
       - title
       - kind
-      - tmdb_id
+      - title_id
       - quality
       - qualities
       - audio_tracks
@@ -2739,11 +2678,10 @@ components:
         rather than one that has to exclude a neutral value.'
     RatingResponse:
       properties:
-        tmdb_id:
-          type: integer
-          title: Tmdb Id
-        kind:
-          $ref: '#/components/schemas/TitleKind'
+        title_id:
+          type: string
+          pattern: ^(movie|tv)-[1-9][0-9]{0,8}$
+          title: Title Id
         value:
           anyOf:
           - type: integer
@@ -2751,8 +2689,7 @@ components:
           title: Value
       type: object
       required:
-      - tmdb_id
-      - kind
+      - title_id
       - value
       title: RatingResponse
       description: The rating as it now stands, or null once cleared.
@@ -2781,11 +2718,10 @@ components:
         id:
           type: integer
           title: Id
-        tmdb_id:
-          type: integer
-          title: Tmdb Id
-        kind:
-          $ref: '#/components/schemas/TitleKind'
+        title_id:
+          type: string
+          pattern: ^(movie|tv)-[1-9][0-9]{0,8}$
+          title: Title Id
         scope:
           type: string
           title: Scope
@@ -2801,8 +2737,7 @@ components:
       type: object
       required:
       - id
-      - tmdb_id
-      - kind
+      - title_id
       - scope
       - status
       - availability
@@ -2816,11 +2751,10 @@ components:
         the badge from the response rather than guessing or refetching the title.'
     RequestScope:
       properties:
-        tmdb_id:
-          type: integer
-          title: Tmdb Id
-        kind:
-          $ref: '#/components/schemas/TitleKind'
+        title_id:
+          type: string
+          pattern: ^(movie|tv)-[1-9][0-9]{0,8}$
+          title: Title Id
         scope:
           type: string
           title: Scope
@@ -2844,8 +2778,7 @@ components:
           description: (season, episode number) pairs.
       type: object
       required:
-      - tmdb_id
-      - kind
+      - title_id
       title: RequestScope
       description: 'What a request asks for.
 
@@ -2857,11 +2790,10 @@ components:
         the detail page''s "Request missing" button.'
     RequestableTitle:
       properties:
-        tmdb_id:
-          type: integer
-          title: Tmdb Id
-        kind:
-          $ref: '#/components/schemas/TitleKind'
+        title_id:
+          type: string
+          pattern: ^(movie|tv)-[1-9][0-9]{0,8}$
+          title: Title Id
         title:
           type: string
           title: Title
@@ -2872,8 +2804,7 @@ components:
           title: Poster Path
       type: object
       required:
-      - tmdb_id
-      - kind
+      - title_id
       - title
       title: RequestableTitle
       description: 'One saved title the server hasn''t got, for the request-all banner.
@@ -2999,9 +2930,10 @@ components:
       description: 'The search start screen: somewhere to go before anything is typed.'
     SearchTopResult:
       properties:
-        tmdb_id:
-          type: integer
-          title: Tmdb Id
+        title_id:
+          type: string
+          pattern: ^(movie|tv)-[1-9][0-9]{0,8}$
+          title: Title Id
         kind:
           $ref: '#/components/schemas/TitleKind'
         title:
@@ -3032,7 +2964,7 @@ components:
           - type: number
           - type: 'null'
           title: Rating
-          description: TMDB vote average, 0-10.
+          description: 0-10.
         availability:
           $ref: '#/components/schemas/Availability'
         in_my_list:
@@ -3055,7 +2987,7 @@ components:
           title: Overview
       type: object
       required:
-      - tmdb_id
+      - title_id
       - kind
       - title
       - genres
@@ -3179,9 +3111,10 @@ components:
         one list of both kinds. It is what the WebVTT URL names.'
     TitleCard:
       properties:
-        tmdb_id:
-          type: integer
-          title: Tmdb Id
+        title_id:
+          type: string
+          pattern: ^(movie|tv)-[1-9][0-9]{0,8}$
+          title: Title Id
         kind:
           $ref: '#/components/schemas/TitleKind'
         title:
@@ -3212,7 +3145,7 @@ components:
           - type: number
           - type: 'null'
           title: Rating
-          description: TMDB vote average, 0-10.
+          description: 0-10.
         availability:
           $ref: '#/components/schemas/Availability'
         in_my_list:
@@ -3230,7 +3163,7 @@ components:
           - type: 'null'
       type: object
       required:
-      - tmdb_id
+      - title_id
       - kind
       - title
       - genres
@@ -3248,9 +3181,10 @@ components:
         is the right answer for the few places that have no user to ask about.'
     TitleDetail:
       properties:
-        tmdb_id:
-          type: integer
-          title: Tmdb Id
+        title_id:
+          type: string
+          pattern: ^(movie|tv)-[1-9][0-9]{0,8}$
+          title: Title Id
         kind:
           $ref: '#/components/schemas/TitleKind'
         title:
@@ -3281,7 +3215,7 @@ components:
           - type: number
           - type: 'null'
           title: Rating
-          description: TMDB vote average, 0-10.
+          description: 0-10.
         availability:
           $ref: '#/components/schemas/Availability'
         in_my_list:
@@ -3297,11 +3231,6 @@ components:
           anyOf:
           - $ref: '#/components/schemas/TitleProgress'
           - type: 'null'
-        tvdb_id:
-          anyOf:
-          - type: integer
-          - type: 'null'
-          title: Tvdb Id
         imdb_id:
           anyOf:
           - type: string
@@ -3365,7 +3294,7 @@ components:
           title: Similar
       type: object
       required:
-      - tmdb_id
+      - title_id
       - kind
       - title
       - genres
@@ -3400,10 +3329,6 @@ components:
         filter.'
     TitleProgress:
       properties:
-        media_file_id:
-          type: integer
-          title: Media File Id
-          description: The file this progress is against.
         position_s:
           type: number
           title: Position S
@@ -3446,7 +3371,7 @@ components:
           - type: string
           - type: 'null'
           title: Still Path
-          description: TMDB still path for the episode, for still cards.
+          description: Artwork URL for the episode, for still cards.
         time_left_label:
           anyOf:
           - type: string
@@ -3462,7 +3387,6 @@ components:
           default: false
       type: object
       required:
-      - media_file_id
       - position_s
       - percent
       - completed
@@ -3486,21 +3410,15 @@ components:
         disagree.'
     TitleRef:
       properties:
-        tmdb_id:
-          type: integer
-          title: Tmdb Id
-        kind:
-          $ref: '#/components/schemas/TitleKind'
+        title_id:
+          type: string
+          pattern: ^(movie|tv)-[1-9][0-9]{0,8}$
+          title: Title Id
       type: object
       required:
-      - tmdb_id
-      - kind
+      - title_id
       title: TitleRef
-      description: 'The smallest way to name a title: an id plus which namespace it''s
-        in.
-
-
-        A TMDB id alone is ambiguous, so everything that names a title takes both.'
+      description: The smallest way to name a title.
     TitleRow:
       properties:
         id:

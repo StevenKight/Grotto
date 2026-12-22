@@ -10,8 +10,8 @@ Endpoints:
     GET /browse/{kind}            - One page of the Browse all grid
 
 `kind` is a path segment here rather than a query parameter, because unlike
-the title endpoints these aren't about one ambiguous TMDB id - they are the
-three category pages, and each has its own URL in the client.
+the title endpoints these aren't about one title - they are the three
+category pages, and each has its own URL in the client.
 
 Security:
     All endpoints require a valid JWT bearer token.

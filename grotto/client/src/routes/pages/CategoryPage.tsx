@@ -235,12 +235,12 @@ function BrowseView({
       setResult((current) => {
         // The grid may have been refiltered while this was in flight.
         if (!current || current.key !== filterKey) return current
-        const seen = new Set(current.items.map((item) => cardKey(item)))
+        const seen = new Set(current.items.map((item) => item.title_id))
         return {
           ...current,
           items: [
             ...current.items,
-            ...data.items.filter((item) => !seen.has(cardKey(item))),
+            ...data.items.filter((item) => !seen.has(item.title_id)),
           ],
           hasMore: data.has_more,
           page: next,
@@ -274,14 +274,6 @@ function BrowseView({
       )}
     </div>
   )
-}
-
-/**
- * A card's identity. The same TMDB id can be both a film and a series, so the
- * kind is part of it.
- */
-function cardKey(item: TitleCard): string {
-  return `${item.kind}-${item.tmdb_id}`
 }
 
 async function load(kind: TitleKind, filters: BrowseFilterState, page: number) {

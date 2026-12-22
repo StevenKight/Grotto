@@ -1,139 +1,197 @@
 """
 library.py
 
-One read of the whole Sonarr and Radarr library, shared by everything that
-needs more than one title's availability at a time.
+What Sonarr and Radarr hold: every title, its details, and where it stands.
 
-The detail page can afford to resolve a title exactly: one lookup by TMDB id
-into Radarr, or by TVDB id into Sonarr. A browse grid can't - fifty cards
-would mean fifty lookups - so the browse surfaces read both libraries once and
-answer every card from that snapshot. The snapshot is also where "what is on
-this server" comes from: the New on Grotto rows, the Coming soon row, the top
-genres, and the availability chips are all views over these entries.
+This is Grotto's only source of titles, and it is kept in memory rather than
+in the database. Both libraries are read in one go and every card, page and
+badge is answered from that snapshot, because a grid of fifty cards can't cost
+fifty lookups. A title in neither library is looked up by id through
+whichever of the two would hold it.
 
-Nothing here reads metadata from Sonarr or Radarr. TMDB is the only metadata
-source, so an entry carries ids, availability, and the date the server got it,
-and the title/year only as a way to recognise the same title in TMDB.
-
-The snapshot is cached in-process for LIBRARY_TTL_SECONDS. It is deliberately
-process-local and deliberately not a background job: nothing is read unless
-somebody is looking at a page.
+Nothing is read unless somebody is looking at a page. If Sonarr or Radarr
+stops answering, the last good copy of its half keeps being served.
 
 Example:
     from app.services.library import ServerLibrary
 
     library = ServerLibrary()
     snapshot = await library.snapshot()
-    print(len(snapshot.entries), "titles on the server")
+    print(len(snapshot.entries), "titles in Sonarr and Radarr")
 """
 
 from __future__ import annotations
 
 import asyncio
 import time
-from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from dataclasses import dataclass, field, replace
+from datetime import datetime
 from typing import Any
 
 from requests import RequestException
 
 from app.config import get_settings
-from app.db.models import NAMESPACE_MOVIE, NAMESPACE_TV
+from app.db.models import (
+    KIND_ANIME,
+    KIND_MOVIE,
+    KIND_SHOW,
+    NAMESPACE_MOVIE,
+    NAMESPACE_TV,
+    REQUEST_PENDING,
+)
 from app.services.availability import (
     AvailabilitySnapshot,
     AvailabilityStatus,
+    parse_timestamp,
     resolve_movie,
     resolve_series,
 )
-from app.services.radarr import MovieResult, RadarrClient, RadarrError
-from app.services.sonarr import SeriesResult, SonarrClient, SonarrError
+from app.services.radarr import (
+    MovieResult,
+    MovieSearchResult,
+    RadarrClient,
+    RadarrError,
+)
+from app.services.sonarr import (
+    SeriesResult,
+    SeriesSearchResult,
+    SonarrClient,
+    SonarrError,
+)
+from app.utils.logger import setup_logger
+
+logger = setup_logger(__name__)
 
 # Everything that can go wrong reaching Sonarr or Radarr: their own errors, a
 # connection that never opened, and a client that was never configured with a
-# key. None of them should take a page down - the metadata is still worth
-# showing, and the titles just read as not on the server.
+# key.
 BACKEND_ERRORS = (SonarrError, RadarrError, RequestException, ValueError)
+
+# How long a snapshot missing one library is kept. Short, so titles come back
+# soon after Sonarr or Radarr does.
+PARTIAL_TTL_SECONDS = 30
+
+# A title's identity: its namespace and its id there (TMDB for films, TVDB for
+# series).
+TitleKey = tuple[str, int]
+
+
+class TitleNotFoundError(Exception):
+    """Raised when neither Sonarr nor Radarr knows a title."""
+
+
+class LibraryUnavailableError(Exception):
+    """Raised when a title can't be looked up because the app that would know is down."""
+
+
+@dataclass
+class Title:
+    """One film or series, as Radarr or Sonarr describes it."""
+
+    namespace: str
+    external_id: int
+    kind: str
+    title: str
+    year: int | None = None
+    imdb_id: str | None = None
+    poster_path: str | None = None
+    backdrop_path: str | None = None
+    genres: list[str] = field(default_factory=list)
+    rating: float | None = None
+    certification: str | None = None
+    runtime: int | None = None
+    overview: str | None = None
+    season_count: int | None = None
+
+    @property
+    def key(self) -> TitleKey:
+        return self.namespace, self.external_id
+
+    @property
+    def title_id(self) -> str:
+        """The id the API uses, e.g. "movie-603" or "tv-81189"."""
+        return f"{self.namespace}-{self.external_id}"
+
+    @property
+    def is_series(self) -> bool:
+        """True when this title lives in Sonarr rather than Radarr."""
+        return self.namespace == NAMESPACE_TV
+
+
+def title_from_movie(movie: MovieResult | MovieSearchResult) -> Title:
+    """Radarr has no anime flag, so a Japanese animated film counts as one."""
+    language = (movie.raw.get("originalLanguage") or {}).get("name")
+    is_anime = language == "Japanese" and "Animation" in movie.genres
+    return Title(
+        namespace=NAMESPACE_MOVIE,
+        external_id=movie.tmdb_id,
+        kind=KIND_ANIME if is_anime else KIND_MOVIE,
+        **_shared_fields(movie),
+    )
+
+
+def title_from_series(series: SeriesResult | SeriesSearchResult) -> Title:
+    """The genre covers shows not in Sonarr yet, which are always "standard"."""
+    is_anime = series.raw.get("seriesType") == "anime" or "Anime" in series.genres
+    return Title(
+        namespace=NAMESPACE_TV,
+        external_id=series.tvdb_id,
+        kind=KIND_ANIME if is_anime else KIND_SHOW,
+        season_count=(series.raw.get("statistics") or {}).get("seasonCount"),
+        **_shared_fields(series),
+    )
+
+
+def _shared_fields(
+    record: MovieResult | MovieSearchResult | SeriesResult | SeriesSearchResult,
+) -> dict[str, Any]:
+    return {
+        "title": record.title,
+        "year": record.year or None,
+        "imdb_id": record.raw.get("imdbId"),
+        "poster_path": record.poster_url,
+        "backdrop_path": record.fanart_url,
+        "genres": record.genres,
+        "rating": record.rating,
+        "certification": record.raw.get("certification"),
+        "runtime": record.runtime or None,
+        "overview": record.overview,
+    }
 
 
 @dataclass
 class LibraryEntry:
     """
-    One title the server actually has, or is trying to get.
+    One title the server has, or is trying to get.
 
     Attributes:
-        namespace: "movie" or "tv" - which TMDB endpoint the id belongs to.
-        tmdb_id: TMDB's id, or None. Radarr always stores one; Sonarr only
-            does on recent versions, and an entry without one can't be matched
-            to TMDB metadata at all, so the browse surfaces skip it.
-        tvdb_id: TheTVDB id, for series.
-        title: Sonarr/Radarr's title. Used to recognise the title and never
-            shown - everything on screen is the stored title's.
-        year: Likewise.
-        added_at: When Sonarr/Radarr took the title on. This is what
-            "New on Grotto" and the Recently added sort order by.
-        series_type: Sonarr's own series type ("anime", "standard", "daily").
-            Overrides the TMDB anime rule, because somebody set it by hand.
-        snapshot: Availability, resolved from the library record alone.
+        title: Its details.
+        added_at: When Sonarr/Radarr took the title on. What "New on Grotto"
+            and the Recently added sort order by.
+        snapshot: Availability, from the library record alone. For a series
+            that leaves out what only its episodes say: see
+            ServerLibrary.with_episodes.
+        series: The Sonarr record, for a series.
     """
 
-    namespace: str
-    tmdb_id: int | None
-    tvdb_id: int | None
-    title: str
-    year: int | None
+    title: Title
     added_at: datetime | None
-    series_type: str | None
     snapshot: AvailabilitySnapshot
-
-    @property
-    def is_on_server(self) -> bool:
-        """True when at least one file exists."""
-        return self.snapshot.is_on_server
-
-    @property
-    def is_coming_soon(self) -> bool:
-        """True when the server is actively trying to get this."""
-        return self.snapshot.status in (
-            AvailabilityStatus.DOWNLOADING,
-            AvailabilityStatus.REQUESTED,
-            AvailabilityStatus.SEARCHING,
-        )
+    series: SeriesResult | None = None
 
 
 @dataclass
 class LibrarySnapshot:
-    """
-    The Sonarr and Radarr libraries at one moment, indexed for lookups.
+    """The Sonarr and Radarr libraries at one moment."""
 
-    ``entries`` is the list the browse surfaces walk. The dicts answer "where
-    does this one TMDB title stand", which is what the detail page's
-    recommendations need.
-
-    Movies index cleanly: Radarr stores the TMDB id. Sonarr is keyed by TVDB
-    id, and only newer versions carry a tmdbId as well, so shows fall back to
-    matching on title and year. That fallback can miss a remake sharing a
-    title and year with its original, which is the right trade for a row of
-    suggestions: a wrong badge on a recommendation is recoverable, and opening
-    the title resolves it exactly.
-    """
-
-    entries: list[LibraryEntry] = field(default_factory=list)
-    movies_by_tmdb: dict[int, MovieResult] = field(default_factory=dict)
-    series_by_tmdb: dict[int, SeriesResult] = field(default_factory=dict)
-    series_by_title_year: dict[tuple[str, int | None], SeriesResult] = field(
-        default_factory=dict
-    )
-    # Whether each library answered. A backend that didn't leaves its half of
-    # the snapshot empty, which looks exactly like a library with nothing in
-    # it, and the two have to be told apart by anything concluding a title is
-    # gone rather than just drawing a badge. See AvailabilitySnapshot.reachable.
+    entries: dict[TitleKey, LibraryEntry] = field(default_factory=dict)
+    # Whether each library answered. Anything concluding that a title is
+    # *gone* has to tell "not there" from "couldn't ask".
+    # See AvailabilitySnapshot.reachable.
     radarr_read: bool = False
     sonarr_read: bool = False
-    # When the libraries were actually read. A snapshot is reused for
-    # LIBRARY_TTL_SECONDS, so "this title isn't here" can be minutes old - old
-    # enough to predate the add that put it there. Anything acting on an
-    # absence has to know how stale the absence is; see
-    # RequestService.reconcile.
+    # When the libraries were read. An absence older than the add that would
+    # have ended it means nothing; see RequestService.reconcile.
     built_at: float = field(default_factory=time.monotonic)
 
     @property
@@ -141,129 +199,44 @@ class LibrarySnapshot:
         """How long ago the libraries were read."""
         return max(0.0, time.monotonic() - self.built_at)
 
-    def entries_for_namespace(self, namespace: str) -> list[LibraryEntry]:
-        """Entries in one TMDB namespace that can be matched to TMDB at all."""
-        return [
-            e for e in self.entries if e.namespace == namespace and e.tmdb_id is not None
-        ]
+    def was_read(self, namespace: str) -> bool:
+        return self.radarr_read if namespace == NAMESPACE_MOVIE else self.sonarr_read
 
-    def snapshot_for(
-        self,
-        namespace: str,
-        tmdb_id: int,
-        title: str,
-        year: int | None,
-        *,
-        has_pending_request: bool = False,
-    ) -> AvailabilitySnapshot:
-        """
-        Best-effort availability for a title we only know from TMDB.
-
-        Args:
-            has_pending_request: Whether Grotto holds a request for this title
-                that it hasn't dispatched yet. Rule 3 of the status order, and
-                the difference between a just-pressed Request reading as
-                "Requested" and flickering back to "Not on server" until
-                Sonarr/Radarr catches up.
-        """
-        if namespace == NAMESPACE_MOVIE:
-            snapshot = resolve_movie(
-                self.movies_by_tmdb.get(tmdb_id),
-                has_pending_request=has_pending_request,
-            )
-            snapshot.reachable = self.radarr_read
-            return snapshot
-
-        series = self.series_by_tmdb.get(tmdb_id) or self.series_by_title_year.get(
-            (title.casefold(), year)
+    def availability(self, key: TitleKey) -> AvailabilitySnapshot:
+        """Where one title stands, whether or not either library has it."""
+        entry = self.entries.get(key)
+        snapshot = (
+            entry.snapshot
+            if entry
+            else AvailabilitySnapshot(status=AvailabilityStatus.MISSING)
         )
-        if series is None:
-            # Without a TVDB id we can't tell "not added yet" from "can't be
-            # added", and claiming the second would hide a Request button
-            # that works. Missing is the safe answer.
-            return AvailabilitySnapshot(
-                status=AvailabilityStatus.REQUESTED
-                if has_pending_request
-                else AvailabilityStatus.MISSING,
-                reachable=self.sonarr_read,
-            )
-        snapshot = resolve_series(
-            series, tvdb_id=series.tvdb_id, has_pending_request=has_pending_request
-        )
-        snapshot.reachable = self.sonarr_read
+        return replace(snapshot, reachable=self.was_read(key[0]))
+
+    def keep_unread_half(self, previous: LibrarySnapshot) -> None:
+        """Carry over the last good copy of whichever library didn't answer."""
+        for key, entry in previous.entries.items():
+            if not self.was_read(key[0]):
+                self.entries[key] = entry
+
+
+def with_request(
+    snapshot: AvailabilitySnapshot, request_status: str | None
+) -> AvailabilitySnapshot:
+    """
+    Lay an open request over a title the server doesn't have.
+
+    This is what makes a badge change the moment Request is pressed, rather
+    than once the library copy catches up. A title that is downloading or
+    already partly here says so instead.
+    """
+    if request_status is None or snapshot.status is not AvailabilityStatus.MISSING:
         return snapshot
-
-
-def build_snapshot(sonarr: SonarrClient, radarr: RadarrClient) -> LibrarySnapshot:
-    """
-    Read both libraries and index them. Synchronous: the clients are.
-
-    A library that can't be reached shouldn't take the page down with it. The
-    titles it would have matched fall through to "not on server", which offers
-    a Request button rather than a wrong badge.
-    """
-    snapshot = LibrarySnapshot()
-
-    try:
-        for movie in radarr.get_library_movies():
-            snapshot.movies_by_tmdb[movie.tmdb_id] = movie
-            snapshot.entries.append(
-                LibraryEntry(
-                    namespace=NAMESPACE_MOVIE,
-                    tmdb_id=movie.tmdb_id,
-                    tvdb_id=None,
-                    title=movie.title,
-                    year=movie.year,
-                    added_at=_parse_added(movie.raw.get("added")),
-                    series_type=None,
-                    snapshot=resolve_movie(movie),
-                )
-            )
-        snapshot.radarr_read = True
-    except BACKEND_ERRORS:
-        pass
-
-    try:
-        for series in sonarr.get_library_series():
-            tmdb_id = series.raw.get("tmdbId") or None
-            if tmdb_id:
-                snapshot.series_by_tmdb[tmdb_id] = series
-            snapshot.series_by_title_year[(series.title.casefold(), series.year)] = series
-            snapshot.entries.append(
-                LibraryEntry(
-                    namespace=NAMESPACE_TV,
-                    tmdb_id=tmdb_id,
-                    tvdb_id=series.tvdb_id,
-                    title=series.title,
-                    year=series.year,
-                    added_at=_parse_added(series.raw.get("added")),
-                    series_type=series.raw.get("seriesType"),
-                    snapshot=resolve_series(series, tvdb_id=series.tvdb_id),
-                )
-            )
-        snapshot.sonarr_read = True
-    except BACKEND_ERRORS:
-        pass
-
-    return snapshot
-
-
-def _parse_added(raw: Any) -> datetime | None:
-    """
-    Sonarr and Radarr report `added` as an ISO timestamp, usually with a Z.
-
-    Returned naive in UTC, like every other datetime Grotto stores, so
-    comparisons don't mix aware and naive values.
-    """
-    if not isinstance(raw, str) or not raw:
-        return None
-    try:
-        parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
-    except ValueError:
-        return None
-    if parsed.tzinfo is None:
-        return parsed
-    return parsed.astimezone(UTC).replace(tzinfo=None)
+    return replace(
+        snapshot,
+        status=AvailabilityStatus.REQUESTED
+        if request_status == REQUEST_PENDING
+        else AvailabilityStatus.SEARCHING,
+    )
 
 
 class _SnapshotCache:
@@ -276,60 +249,75 @@ class _SnapshotCache:
     """
 
     def __init__(self) -> None:
-        self._built_at = 0.0
         self._expires_at = 0.0
         self._value: LibrarySnapshot | None = None
         self._lock = asyncio.Lock()
 
-    async def get(self, build, ttl_seconds: int) -> LibrarySnapshot:
-        async with self._lock:
-            if self._value is not None and self._expires_at > time.monotonic():
-                return self._value
-            return await self._build(build, ttl_seconds)
-
-    async def refresh(
-        self, build, ttl_seconds: int, min_age_seconds: float
+    async def get(
+        self, build, ttl_seconds: float, max_age_seconds: float | None = None
     ) -> LibrarySnapshot:
         """
-        Read the libraries again now, rather than waiting for the TTL.
+        The cached snapshot, or a new one if it has expired.
 
-        What the availability poll needs: somebody is watching a download, and
-        a five-minute-old snapshot is the thing they're complaining about. The
-        new snapshot replaces the cached one, so the work also makes every
-        other surface current.
-
-        ``min_age_seconds`` is a floor, not a TTL: it stops several open tabs -
-        or one page polling a few titles at once - from each triggering their
-        own library read seconds apart.
+        ``max_age_seconds`` is for a caller that needs something newer than
+        the TTL allows. It is never zero, so several open tabs can't each
+        trigger their own library read seconds apart.
         """
         async with self._lock:
             if (
                 self._value is not None
-                and time.monotonic() - self._built_at < min_age_seconds
+                and self._expires_at > time.monotonic()
+                and (
+                    max_age_seconds is None or self._value.age_seconds < max_age_seconds
+                )
             ):
                 return self._value
-            return await self._build(build, ttl_seconds)
 
-    async def _build(self, build, ttl_seconds: int) -> LibrarySnapshot:
-        value = await build()
-        now = time.monotonic()
-        self._value = value
-        self._built_at = now
-        self._expires_at = now + ttl_seconds
-        return value
+            value = await build()
+            if self._value is not None:
+                value.keep_unread_half(self._value)
+            if not (value.radarr_read and value.sonarr_read):
+                ttl_seconds = min(ttl_seconds, PARTIAL_TTL_SECONDS)
+            self._value = value
+            self._expires_at = time.monotonic() + ttl_seconds
+            return value
+
+    def expire(self) -> None:
+        """Read again next time, keeping the copy in case that read fails."""
+        self._expires_at = 0.0
 
     def clear(self) -> None:
         self._value = None
-        self._built_at = 0.0
         self._expires_at = 0.0
+
+
+class _KeyedCache:
+    """Values by title, each with its own expiry."""
+
+    def __init__(self) -> None:
+        self._values: dict[TitleKey, tuple[float, Any]] = {}
+
+    def get(self, key: TitleKey) -> Any | None:
+        expires_at, value = self._values.get(key, (0.0, None))
+        return value if expires_at > time.monotonic() else None
+
+    def set(self, key: TitleKey, value: Any, ttl_seconds: float) -> None:
+        now = time.monotonic()
+        self._values = {k: v for k, v in self._values.items() if v[0] > now}
+        self._values[key] = (now + ttl_seconds, value)
+
+    def clear(self) -> None:
+        self._values = {}
 
 
 # Shared across requests, and cleared between tests.
 snapshot_cache = _SnapshotCache()
+episode_cache = _KeyedCache()
+lookup_cache = _KeyedCache()
 
 
 class ServerLibrary:
-    """Reads the Sonarr and Radarr libraries, once per TTL."""
+    """Reads Sonarr and Radarr, caching what they say."""
 
     def __init__(
         self,
@@ -341,6 +329,7 @@ class ServerLibrary:
         settings = get_settings()
         self.ttl_seconds = settings.LIBRARY_TTL_SECONDS
         self.poll_min_seconds = settings.LIBRARY_POLL_MIN_SECONDS
+        self.title_ttl_seconds = settings.AVAILABILITY_TTL_SECONDS
 
     @property
     def sonarr(self) -> SonarrClient:
@@ -354,33 +343,138 @@ class ServerLibrary:
             self._radarr = RadarrClient()
         return self._radarr
 
+    # ------------------------------------------------------------------
+    # The whole library
+    # ------------------------------------------------------------------
+
     async def snapshot(self) -> LibrarySnapshot:
-        """The current snapshot, reading the libraries only if it has aged out."""
+        """The library, up to LIBRARY_TTL_SECONDS old. For grids and rows."""
         return await snapshot_cache.get(self._build, self.ttl_seconds)
 
-    async def fresh_snapshot(self) -> LibrarySnapshot:
-        """
-        A snapshot read now, for callers that can't accept a stale one.
+    async def recent_snapshot(self) -> LibrarySnapshot:
+        """Up to AVAILABILITY_TTL_SECONDS old. For somebody looking at one title."""
+        return await snapshot_cache.get(
+            self._build, self.ttl_seconds, self.title_ttl_seconds
+        )
 
-        The availability poll is the only one: a progress bar that is up to
-        LIBRARY_TTL_SECONDS behind is exactly the lag it exists to remove.
-        """
-        return await snapshot_cache.refresh(
+    async def fresh_snapshot(self) -> LibrarySnapshot:
+        """Read now, near enough. For the availability poll behind a progress bar."""
+        return await snapshot_cache.get(
             self._build, self.ttl_seconds, self.poll_min_seconds
         )
 
+    @staticmethod
+    def invalidate() -> None:
+        """Forget what was read, after changing something in Sonarr or Radarr."""
+        snapshot_cache.expire()
+        episode_cache.clear()
+
     async def _build(self) -> LibrarySnapshot:
-        """
-        Read both libraries off the event loop.
+        # The clients are synchronous, so the reads go to a worker thread.
+        return await asyncio.to_thread(self._read)
 
-        Both clients are synchronous, so this hands them to a worker thread
-        rather than blocking everything else the server is serving.
+    def _read(self) -> LibrarySnapshot:
         """
-
-        def _read() -> LibrarySnapshot:
-            return build_snapshot(self.sonarr, self.radarr)
+        Read both libraries. One that can't be reached doesn't take the other
+        down with it.
+        """
+        snapshot = LibrarySnapshot()
+        entries: list[LibraryEntry] = []
 
         try:
-            return await asyncio.to_thread(_read)
-        except BACKEND_ERRORS:
-            return LibrarySnapshot()
+            for movie in self.radarr.get_library_movies():
+                entries.append(
+                    LibraryEntry(
+                        title=title_from_movie(movie),
+                        added_at=parse_timestamp(movie.raw.get("added")),
+                        snapshot=resolve_movie(movie),
+                    )
+                )
+            snapshot.radarr_read = True
+        except BACKEND_ERRORS as e:
+            logger.warning(f"Radarr's library couldn't be read: {e}")
+
+        try:
+            for series in self.sonarr.get_library_series():
+                entries.append(
+                    LibraryEntry(
+                        title=title_from_series(series),
+                        added_at=parse_timestamp(series.raw.get("added")),
+                        snapshot=resolve_series(series),
+                        series=series,
+                    )
+                )
+            snapshot.sonarr_read = True
+        except BACKEND_ERRORS as e:
+            logger.warning(f"Sonarr's library couldn't be read: {e}")
+
+        snapshot.entries = {e.title.key: e for e in entries if e.title.external_id}
+        return snapshot
+
+    # ------------------------------------------------------------------
+    # One title
+    # ------------------------------------------------------------------
+
+    async def title(self, key: TitleKey) -> Title:
+        """
+        One title's details, from the library or else looked up by id.
+
+        Raises:
+            TitleNotFoundError: Sonarr/Radarr doesn't recognise the id.
+            LibraryUnavailableError: It couldn't be asked.
+        """
+        entry = (await self.snapshot()).entries.get(key)
+        if entry is not None:
+            return entry.title
+
+        title = lookup_cache.get(key)
+        if title is None:
+            try:
+                title = await asyncio.to_thread(self._look_up, key)
+            except BACKEND_ERRORS as e:
+                source = "Radarr" if key[0] == NAMESPACE_MOVIE else "Sonarr"
+                raise LibraryUnavailableError(
+                    f"{source} couldn't look this title up. Try again shortly."
+                ) from e
+            if title is None or title.key != key:
+                raise TitleNotFoundError(f"There is no {key[0]} title with id {key[1]}")
+            lookup_cache.set(key, title, self.ttl_seconds)
+        return title
+
+    def _look_up(self, key: TitleKey) -> Title | None:
+        namespace, external_id = key
+        if namespace == NAMESPACE_MOVIE:
+            movie = self.radarr.lookup_by_tmdb_id(external_id)
+            return title_from_movie(movie) if movie else None
+        series = self.sonarr.lookup_by_tvdb_id(external_id)
+        return title_from_series(series) if series else None
+
+    async def with_episodes(self, entry: LibraryEntry) -> AvailabilitySnapshot:
+        """
+        An entry's availability with its episodes read, which is also what
+        gives a series its quality, languages and arrival date.
+
+        One Sonarr read per series, kept for AVAILABILITY_TTL_SECONDS. Falls
+        back to the library record alone if Sonarr doesn't answer. A film is
+        returned as it is.
+        """
+        if entry.series is None:
+            return entry.snapshot
+
+        key = entry.title.key
+        snapshot = episode_cache.get(key)
+        if snapshot is None:
+            try:
+                snapshot = await asyncio.to_thread(self._read_episodes, entry.series)
+            except BACKEND_ERRORS as e:
+                logger.warning(f"Episodes of '{entry.title.title}' couldn't be read: {e}")
+                return entry.snapshot
+            episode_cache.set(key, snapshot, self.title_ttl_seconds)
+        return snapshot
+
+    def _read_episodes(self, series: SeriesResult) -> AvailabilitySnapshot:
+        return resolve_series(
+            series,
+            self.sonarr.get_episodes(series.id),
+            self.sonarr.download_status_by_episode_id(series_ids=[series.id]),
+        )

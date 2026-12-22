@@ -185,8 +185,7 @@ function RequestNext({ payload }: { payload: PlayStart }) {
   if (!next) return null
 
   const state = resolve({
-    tmdb_id: payload.tmdb_id,
-    kind: payload.kind,
+    title_id: payload.title_id,
     availability: payload.availability,
   })
 
@@ -210,8 +209,7 @@ function RequestNext({ payload }: { payload: PlayStart }) {
         setRequested(true)
         requestEpisodes(
           {
-            tmdb_id: payload.tmdb_id,
-            kind: payload.kind,
+            title_id: payload.title_id,
             title: payload.title,
             status: state.status,
           },
@@ -245,8 +243,7 @@ function RateCard({
   const { showToast } = useToast()
 
   const state = resolve({
-    tmdb_id: payload.tmdb_id,
-    kind: payload.kind,
+    title_id: payload.title_id,
     availability: payload.availability,
   })
 
@@ -268,8 +265,7 @@ function RateCard({
             onClick={() =>
               rate(
                 {
-                  tmdb_id: payload.tmdb_id,
-                  kind: payload.kind,
+                  title_id: payload.title_id,
                   title: payload.title,
                   my_rating: state.my_rating,
                 },

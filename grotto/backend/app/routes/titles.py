@@ -1,24 +1,21 @@
 """
 titles.py
 
-Routes for reading a title: its stored metadata joined with where it stands on
-this server.
+Routes for reading a title: its details joined with where it stands on this
+server.
 
 Endpoints:
-    GET  /titles/{tmdb_id}                  - Everything the detail page shows
-    GET  /titles/{tmdb_id}/seasons/{number} - One season's episodes
+    GET  /titles/{title_id}                  - Everything the detail page shows
+    GET  /titles/{title_id}/seasons/{number} - One season's episodes
     POST /titles/availability               - Current availability for a batch
 
-The two GETs take a required `kind`. A TMDB id on its own doesn't identify a
-title: TMDB numbers movies and TV separately, so 603 is The Matrix as a movie
-and something else entirely as a series. Every caller already knows which it
-has, because the card it came from said so.
+Titles are named by the id on their card, e.g. "movie-603" or "tv-81189".
 
 Security:
     All endpoints require a valid JWT bearer token.
 """
 
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
@@ -30,19 +27,12 @@ from app.schemas.titles import (
     AvailabilityPage,
     SeasonDetail,
     TitleDetail,
-    TitleKind,
+    TitleId,
+    title_key,
 )
-from app.services.titles import TitleNotFoundError, TitleService
+from app.services.titles import TitleService
 
 router = APIRouter(prefix="/titles", tags=["titles"])
-
-KindQuery = Query(
-    description=(
-        "Which TMDB namespace the id belongs to. Required: TMDB numbers "
-        "movies and TV separately, so an id alone is ambiguous."
-    )
-)
-
 
 def get_title_service() -> TitleService:
     return TitleService()
@@ -58,9 +48,8 @@ async def get_availability(
     """
     Return where each of the named titles stands on the server, right now.
 
-    A POST because the batch is a list of (id, kind) pairs rather than one id,
-    and it is still a read: nothing is created, and calling it twice says the
-    same thing. What it writes is the availability cache, which is a cache.
+    A POST because the batch is a list, and it is still a read: nothing is
+    created, and calling it twice says the same thing.
 
     This is the one endpoint that re-reads Sonarr and Radarr rather than
     answering from the library snapshot, because it exists to drive a progress
@@ -77,13 +66,13 @@ async def get_availability(
             detail=f"Ask about at most {limit} titles at a time",
         )
 
-    return AvailabilityPage(items=await service.availability_for(db, body.titles))
+    keys = [title_key(ref.title_id) for ref in body.titles]
+    return AvailabilityPage(items=await service.availability_for(db, keys))
 
 
-@router.get("/{tmdb_id}", response_model=TitleDetail)
+@router.get("/{title_id}", response_model=TitleDetail)
 async def get_title(
-    tmdb_id: int,
-    kind: TitleKind = KindQuery,
+    title_id: TitleId,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
     service: TitleService = Depends(get_title_service),
@@ -91,24 +80,19 @@ async def get_title(
     """
     Return everything the detail page shows for one title.
 
-    Metadata comes from the stored title; availability comes from Sonarr or
-    Radarr and is cached, so opening the same title twice in quick succession doesn't read
-    them twice.
+    All of it comes from Sonarr or Radarr and is cached, so opening the same
+    title twice in quick succession doesn't read them twice.
 
     Raises:
-        HTTPException: 404 if Grotto has no such title.
+        HTTPException: 404 if there is no such title.
     """
-    try:
-        return await service.get_detail(db, tmdb_id, kind, current_user.id)
-    except TitleNotFoundError as e:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
+    return await service.get_detail(db, title_key(title_id), current_user.id)
 
 
-@router.get("/{tmdb_id}/seasons/{season_number}", response_model=SeasonDetail)
+@router.get("/{title_id}/seasons/{season_number}", response_model=SeasonDetail)
 async def get_title_season(
-    tmdb_id: int,
+    title_id: TitleId,
     season_number: int,
-    kind: TitleKind = KindQuery,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
     service: TitleService = Depends(get_title_service),
@@ -117,12 +101,9 @@ async def get_title_season(
     Return one season's episodes, with each episode's state on this server.
 
     Raises:
-        HTTPException: 404 if Grotto has no such title or season, or the title
+        HTTPException: 404 if there is no such title or season, or the title
             is a movie.
     """
-    try:
-        return await service.get_season(
-            db, tmdb_id, kind, season_number, current_user.id
-        )
-    except TitleNotFoundError as e:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
+    return await service.get_season(
+        db, title_key(title_id), season_number, current_user.id
+    )

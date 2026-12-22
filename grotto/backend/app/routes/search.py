@@ -14,9 +14,7 @@ Security:
 """
 
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.db.database import get_db
 from app.db.models import User
 from app.routes.auth import get_current_user
 from app.schemas.search import SearchResults, SearchSuggestions
@@ -53,10 +51,9 @@ async def search(
 @router.get("/search/suggestions", response_model=SearchSuggestions)
 async def search_suggestions(
     current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db),
     service: SearchService = Depends(get_search_service),
 ):
     """Return the genre tiles for the search start screen."""
-    return await service.suggestions(db)
+    return await service.suggestions()
 
 

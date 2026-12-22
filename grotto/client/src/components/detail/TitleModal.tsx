@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { ArrowLeft, X } from 'lucide-react'
-import { getTitleApiTitlesTmdbIdGet as getTitle } from '@/api'
-import type { TitleDetail as TitleDetailPayload, TitleKind } from '@/api'
+import { getTitleApiTitlesTitleIdGet as getTitle } from '@/api'
+import type { TitleDetail as TitleDetailPayload } from '@/api'
 import AvailabilityLine from '@/components/detail/AvailabilityLine'
 import DetailActions from '@/components/detail/DetailActions'
 import DetailFacts from '@/components/detail/DetailFacts'
@@ -28,20 +28,19 @@ export default function TitleModal() {
   // another's layout, and it opens scrolled to the top.
   return (
     <Panel
-      key={`${target.depth}-${target.kind}-${target.tmdbId}`}
-      tmdbId={target.tmdbId}
-      kind={target.kind}
+      key={`${target.depth}-${target.titleId}`}
+      titleId={target.titleId}
     />
   )
 }
 
-function Panel({ tmdbId, kind }: { tmdbId: number; kind: TitleKind }) {
+function Panel({ titleId }: { titleId: string }) {
   const { close, back, canGoBack } = useTitleModal()
 
   // The fetch result carries the request it answers, so "is this loading?"
   // is derived rather than toggled. Changing title mid-flight can't leave
   // the old one on screen, and nothing has to reset state on the way in.
-  const requestKey = `${tmdbId}:${kind}`
+  const requestKey = titleId
   const [result, setResult] = useState<{
     key: string
     title?: TitleDetailPayload
@@ -56,9 +55,9 @@ function Panel({ tmdbId, kind }: { tmdbId: number; kind: TitleKind }) {
 
   useEffect(() => {
     let active = true
-    const key = `${tmdbId}:${kind}`
+    const key = titleId
 
-    getTitle({ path: { tmdb_id: tmdbId }, query: { kind } })
+    getTitle({ path: { title_id: titleId } })
       .then(({ data, response }) => {
         if (!active) return
         setResult(
@@ -82,7 +81,7 @@ function Panel({ tmdbId, kind }: { tmdbId: number; kind: TitleKind }) {
     return () => {
       active = false
     }
-  }, [tmdbId, kind])
+  }, [titleId])
 
   // Escape closes the modal, and the body behind it doesn't scroll while
   // it's open.
@@ -98,7 +97,7 @@ function Panel({ tmdbId, kind }: { tmdbId: number; kind: TitleKind }) {
     }
   }, [close])
 
-  const backdrop = artUrl(title?.backdrop_path)
+  const backdrop = artUrl(title?.backdrop_path, 'w1280')
   // Kind alone can't answer this: an anime film and an anime series share a
   // kind. Having seasons, or episode counts from Sonarr, can.
   const isSeries = Boolean(
@@ -264,7 +263,7 @@ function Body({
           </h3>
           <div className="grid grid-cols-[repeat(auto-fill,minmax(128px,1fr))] gap-3.5">
             {title.similar.map((item) => (
-              <PosterCard key={`${item.kind}-${item.tmdb_id}`} item={item} size="compact" />
+              <PosterCard key={item.title_id} item={item} size="compact" />
             ))}
           </div>
         </section>
@@ -302,7 +301,7 @@ function MetaLine({
     parts.push(
       <span key="score">
         <span className="font-semibold text-accent">{score}</span>{' '}
-        <span className="text-faint">TMDB</span>
+        <span className="text-faint">/ 10</span>
       </span>,
     )
   }

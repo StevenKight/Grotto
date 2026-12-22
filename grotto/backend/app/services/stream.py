@@ -27,8 +27,8 @@ Example:
     from app.services.stream import StreamService
 
     service = StreamService()
-    payload = await service.start(db, user_id=1, tmdb_id=603, kind=TitleKind.MOVIE)
-    print(payload.mode, payload.url)
+    row = await service.media_file(db, ("movie", 603), None, None)
+    print(row.path)
 """
 
 from __future__ import annotations
@@ -49,21 +49,18 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.db.models import (
+    NAMESPACE_MOVIE,
     NAMESPACE_TV,
     PLAY_DIRECT,
     PLAY_HLS,
-    Episode,
     MediaFile,
-    Title,
     utcnow,
 )
-from app.schemas.titles import TitleKind
-from app.services.availability import EpisodeStatus
-from app.services.library import BACKEND_ERRORS
+from app.services.library import BACKEND_ERRORS, TitleKey
 from app.services.probe import ProbeError, ProbeResult, probe_file
 from app.services.radarr import RadarrClient
 from app.services.sonarr import SonarrClient
-from app.services.titles import TitleService, get_or_create
+from app.services.titles import get_or_create
 from app.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
@@ -370,7 +367,7 @@ class MediaLocator:
         )
 
     async def episode_file(
-        self, tvdb_id: int | None, season: int, number: int
+        self, tvdb_id: int, season: int, number: int
     ) -> LocatedFile:
         """
         Where Sonarr keeps one episode.
@@ -382,11 +379,8 @@ class MediaLocator:
         return await asyncio.to_thread(self._episode_file, tvdb_id, season, number)
 
     def _episode_file(
-        self, tvdb_id: int | None, season: int, number: int
+        self, tvdb_id: int, season: int, number: int
     ) -> LocatedFile:
-        if not tvdb_id:
-            raise StreamError("This show has no TVDB id, so Sonarr can't be asked")
-
         try:
             series = self.sonarr.find_in_library_by_tvdb_id(tvdb_id)
             if series is None:
@@ -418,35 +412,6 @@ class MediaLocator:
 
         raise StreamError(f"Sonarr doesn't know about S{season}E{number}")
 
-    async def episode_numbers_with_files(self, tvdb_id: int | None) -> set[tuple[int, int]]:
-        """
-        Every (season, episode) Sonarr has a file for.
-
-        What the next-episode card needs: whether the episode after this one
-        is playable is a question about files, and asking for each one in turn
-        would be a call per episode.
-        """
-        if not tvdb_id:
-            return set()
-        return await asyncio.to_thread(self._episode_numbers_with_files, tvdb_id)
-
-    def _episode_numbers_with_files(self, tvdb_id: int) -> set[tuple[int, int]]:
-        try:
-            series = self.sonarr.find_in_library_by_tvdb_id(tvdb_id)
-            if series is None:
-                return set()
-            records = self.sonarr.get_episodes(series.id)
-        except BACKEND_ERRORS:
-            return set()
-
-        return {
-            (record["seasonNumber"], record["episodeNumber"])
-            for record in records
-            if record.get("hasFile")
-            and record.get("seasonNumber") is not None
-            and record.get("episodeNumber") is not None
-        }
-
 
 # ---------------------------------------------------------------------------
 # The media file cache
@@ -471,63 +436,23 @@ class MediaFileService:
             self._locator = MediaLocator()
         return self._locator
 
-    async def for_movie(self, db: AsyncSession, title: Title) -> MediaFile:
+    async def for_movie(self, db: AsyncSession, tmdb_id: int) -> MediaFile:
         """The `media_files` row for a film, locating and probing if need be."""
-        located = await self.locator.movie_file(title.tmdb_id)
-        return await self.ensure(db, title, located, episode=None)
+        located = await self.locator.movie_file(tmdb_id)
+        return await self.ensure(db, (NAMESPACE_MOVIE, tmdb_id), located)
 
     async def for_episode(
-        self, db: AsyncSession, title: Title, season: int, number: int
+        self, db: AsyncSession, tvdb_id: int, season: int, number: int
     ) -> MediaFile:
-        """
-        The `media_files` row for one episode.
-
-        The `episodes` row is created if it isn't there yet. It often isn't:
-        the rows are normally written when a season is opened in the UI or
-        when the title's availability is read, and neither has necessarily
-        happened - playing straight from a Continue watching card reaches
-        here having touched neither.
-
-        Creating it matters because everything that makes an episode *an
-        episode* hangs off that row: the progress is keyed to it, which is
-        what gives the still card its "S1 · E2", lets the next-episode card
-        find what follows, and puts "Watched" on the episode list. Without
-        it the progress would be stored against a file and attributable to
-        nothing.
-        """
-        located = await self.locator.episode_file(title.tvdb_id, season, number)
-        episode = await self.ensure_episode_row(db, title.id, season, number)
-        return await self.ensure(db, title, located, episode=episode)
-
-    @staticmethod
-    async def ensure_episode_row(
-        db: AsyncSession, title_id: int, season: int, number: int
-    ) -> Episode:
-        """
-        The `episodes` row for one episode, created if it is missing.
-
-        A row created here carries only what is known for certain: Sonarr
-        reported a file, so the status is ready and `has_file` is true. The
-        name, synopsis, still, and air date are TMDB's and arrive when the
-        season is actually opened - they are all optional on screen, so an
-        episode with none of them still plays and still shows its number.
-        """
-        row, _ = await get_or_create(
-            db,
-            Episode,
-            defaults={"status": EpisodeStatus.READY.value, "has_file": True},
-            title_id=title_id,
-            season=season,
-            number=number,
-        )
-        return row
+        """The `media_files` row for one episode, likewise."""
+        located = await self.locator.episode_file(tvdb_id, season, number)
+        return await self.ensure(db, (NAMESPACE_TV, tvdb_id), located)
 
     async def ensure(
         self,
         db: AsyncSession,
-        title: Title,
+        key: TitleKey,
         located: LocatedFile,
-        episode: Episode | None,
     ) -> MediaFile:
         """
         The row for a located file, probing it if it hasn't been read yet.
@@ -537,14 +462,17 @@ class MediaFileService:
         """
         path = resolve_media_path(located.path)
 
-        row, _ = await get_or_create(
-            db, MediaFile, defaults={"title_id": title.id}, path=path
-        )
+        about = {
+            "namespace": key[0],
+            "external_id": key[1],
+            "season": located.season or 0,
+            "episode": located.number or 0,
+        }
+        row, _ = await get_or_create(db, MediaFile, defaults=about, path=path)
         # A file can move between a title's folders - Sonarr renaming a season
         # pack - and the row should follow the title it is actually under.
-        row.title_id = title.id
-        if episode is not None:
-            row.episode_id = episode.id
+        for column, value in about.items():
+            setattr(row, column, value)
 
         if not row.is_probed:
             await self.probe_into(row, path)
@@ -605,25 +533,6 @@ class MediaFileService:
         if rows:
             await db.commit()
         return len(rows)
-
-    @staticmethod
-    async def episode_row(
-        db: AsyncSession, title_id: int, season: int, number: int
-    ) -> Episode | None:
-        """
-        The stored `episodes` row for one episode, or None.
-
-        May legitimately be None: a season nobody has opened in the UI has no
-        rows yet, and the file is still playable. Callers use it for the
-        episode's name and still, both of which are optional on screen.
-        """
-        return await db.scalar(
-            select(Episode).where(
-                Episode.title_id == title_id,
-                Episode.season == season,
-                Episode.number == number,
-            )
-        )
 
     @staticmethod
     def as_probe_result(row: MediaFile) -> ProbeResult:
@@ -1379,19 +1288,11 @@ class StreamService:
 
     def __init__(
         self,
-        titles: TitleService | None = None,
         files: MediaFileService | None = None,
         hls: HlsService | None = None,
     ) -> None:
-        self._titles = titles
         self._files = files
         self._hls = hls
-
-    @property
-    def titles(self) -> TitleService:
-        if self._titles is None:
-            self._titles = TitleService()
-        return self._titles
 
     @property
     def files(self) -> MediaFileService:
@@ -1405,21 +1306,10 @@ class StreamService:
             self._hls = HlsService()
         return self._hls
 
-    async def resolve_title(
-        self, db: AsyncSession, tmdb_id: int, kind: TitleKind
-    ) -> Title:
-        """
-        The `titles` row a play is against.
-
-        Raises:
-            TitleNotFoundError: Grotto has no such title.
-        """
-        return await self.titles.resolve_title(db, tmdb_id, kind)
-
     async def media_file(
         self,
         db: AsyncSession,
-        title: Title,
+        key: TitleKey,
         season: int | None,
         episode: int | None,
     ) -> MediaFile:
@@ -1429,14 +1319,15 @@ class StreamService:
         Raises:
             StreamError: There is nothing playable, or the file can't be read.
         """
-        if title.tmdb_namespace == NAMESPACE_TV:
+        namespace, external_id = key
+        if namespace == NAMESPACE_TV:
             if season is None or episode is None:
                 raise StreamError("A series needs a season and an episode to play")
             if season <= 0 or episode <= 0:
                 raise StreamError("Season and episode numbers start at 1")
-            return await self.files.for_episode(db, title, season, episode)
+            return await self.files.for_episode(db, external_id, season, episode)
 
-        return await self.files.for_movie(db, title)
+        return await self.files.for_movie(db, external_id)
 
     async def file_by_id(self, db: AsyncSession, file_id: int) -> MediaFile:
         """

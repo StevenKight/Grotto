@@ -54,9 +54,9 @@ export default function TitleRow({
       <Rail label={row.title}>
         {row.items.map((item) =>
           row.still ? (
-            <StillCard key={`${item.kind}-${item.tmdb_id}`} item={item} />
+            <StillCard key={item.title_id} item={item} />
           ) : (
-            <PosterCard key={`${item.kind}-${item.tmdb_id}`} item={item} size="rail" />
+            <PosterCard key={item.title_id} item={item} size="rail" />
           ),
         )}
       </Rail>

@@ -10,10 +10,6 @@ kept by the browser, not here.
 
 from __future__ import annotations
 
-from sqlalchemy import select
-from sqlalchemy.ext.asyncio import AsyncSession
-
-from app.db.models import Title, TitleAvailability
 from app.schemas.browse import BrowseAvailability, TitleRow
 from app.schemas.search import (
     SearchCounts,
@@ -27,6 +23,7 @@ from app.schemas.titles import TitleCard, TitleKind
 # rather than restated: a search group that disagreed with a browse chip about
 # what "on the way" means would be a bug nobody would think to look for.
 from app.services.browse import CHIP_STATUSES
+from app.services.library import ServerLibrary
 
 # How many genre tiles the start screen shows.
 GENRE_TILE_LIMIT = 8
@@ -93,6 +90,9 @@ def relevance_tier(text: str, term: str) -> int | None:
 class SearchService:
     """Answers the search page: the results and the start screen."""
 
+    def __init__(self, library: ServerLibrary | None = None) -> None:
+        self.library = library or ServerLibrary()
+
     # ------------------------------------------------------------------
     # Results
     # ------------------------------------------------------------------
@@ -112,28 +112,27 @@ class SearchService:
     # Start screen
     # ------------------------------------------------------------------
 
-    async def suggestions(self, db: AsyncSession) -> SearchSuggestions:
+    async def suggestions(self) -> SearchSuggestions:
         """The start screen's genre tiles."""
         # shortcut: no popular list (was TMDB trending), add when Prowlarr popularity is wired up
-        return SearchSuggestions(genres=await self._genre_tiles(db))
+        return SearchSuggestions(genres=await self._genre_tiles())
 
-    async def _genre_tiles(self, db: AsyncSession) -> list[SearchGenre]:
+    async def _genre_tiles(self) -> list[SearchGenre]:
         """
         The genre tiles, strongest on this server first.
 
         Ranked by how many titles of that genre the server actually has, so
         the tiles are a way into *your* library.
         """
-        rows = await db.execute(
-            select(Title.kind, Title.genres)
-            .join(TitleAvailability, TitleAvailability.title_id == Title.id)
-            .where(TitleAvailability.status.in_(_chip_values(BrowseAvailability.ON_SERVER)))
-        )
+        library = await self.library.snapshot()
 
         counts: dict[tuple[str, str], int] = {}
-        for kind, genres in rows:
-            for genre in genres or []:
-                counts[(kind, genre)] = counts.get((kind, genre), 0) + 1
+        for entry in library.entries.values():
+            if not entry.snapshot.is_on_server:
+                continue
+            for genre in entry.title.genres:
+                pair = (entry.title.kind, genre)
+                counts[pair] = counts.get(pair, 0) + 1
 
         ranked = sorted(counts.items(), key=lambda kv: (-kv[1], kv[0][1], kv[0][0]))
         return [
@@ -145,11 +144,6 @@ class SearchService:
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
-
-
-def _chip_values(chip: BrowseAvailability) -> list[str]:
-    """The stored status strings under one availability chip."""
-    return [status.value for status in CHIP_STATUSES[chip]]
 
 
 def _in_chip(card: TitleCard, chip: BrowseAvailability) -> bool:

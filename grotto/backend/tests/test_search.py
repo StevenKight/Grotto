@@ -12,7 +12,7 @@ from app.services.search import (
     TIER_WORD,
     relevance_tier,
 )
-from tests.conftest import movie_row
+from tests.conftest import radarr_movie
 
 
 async def search(client, headers, **query) -> dict:
@@ -50,9 +50,8 @@ class TestRelevanceTier:
 
 
 class TestResults:
-    async def test_a_query_answers_with_an_empty_page(self, client, user_headers, store):
+    async def test_a_query_answers_with_an_empty_page(self, client, user_headers):
         """Nothing is searched yet, but the shape the client reads is whole."""
-        await store(movie_row())
         payload = await search(client, user_headers, q=" matrix ")
         assert payload["query"] == "matrix"
         assert payload["top_result"] is None
@@ -62,13 +61,10 @@ class TestResults:
 
 class TestSuggestions:
     async def test_genre_tiles_lead_with_what_the_server_has(
-        self, client, user_headers, store, fake_sonarr, fake_radarr
+        self, client, user_headers, fake_sonarr, fake_radarr
     ):
-        fake_sonarr()
-        fake_radarr()
-        await store(movie_row(genres=["Drama"]))
-        # Reading the title is what records that it is on the server.
-        await client.get("/api/titles/603", params={"kind": "movie"}, headers=user_headers)
+        fake_sonarr(library=[])
+        fake_radarr(library=[radarr_movie(1, 603, "Heat", genres=("Drama",))])
 
         response = await client.get("/api/search/suggestions", headers=user_headers)
         assert response.json()["genres"] == [{"kind": "movie", "genre": "Drama"}]

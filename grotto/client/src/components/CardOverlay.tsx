@@ -50,8 +50,7 @@ export default function CardOverlay({
             label={`${playLabel(item.progress, isSeries)} ${item.title}`}
             onClick={() =>
               play({
-                tmdbId: item.tmdb_id,
-                kind: item.kind,
+                titleId: item.title_id,
                 // A show needs an episode: where the viewer is, or the first
                 // one. A card has no season list to consult, so an untouched
                 // series starts at S1E1 - which is what Play means on
@@ -100,7 +99,7 @@ export default function CardOverlay({
         {state.status !== 'missing' && (
           <button
             type="button"
-            onClick={() => open(item.tmdb_id, item.kind)}
+            onClick={() => open(item.title_id)}
             aria-label={`More about ${item.title}`}
             className="ml-auto grid size-8 place-items-center rounded-full border-[1.5px] border-white/42 bg-bg/60 text-fg transition-colors hover:border-fg hover:bg-white/10"
           >

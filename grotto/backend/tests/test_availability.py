@@ -9,19 +9,18 @@ These tests work on raw Sonarr/Radarr records rather than through the API, so
 each rule can be pinned on its own and in the order the plan sets out.
 """
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 import pytest
 
-from app.db.models import utcnow
 from app.services.availability import (
     AvailabilityStatus,
     EpisodeStatus,
     download_percent,
-    first_ready_at,
     resolve_movie,
     resolve_series,
 )
+from app.services.library import with_request
 from app.services.radarr import RadarrClient
 from app.services.sonarr import SonarrClient
 from tests.conftest import sonarr_episode, sonarr_queue_entry
@@ -153,10 +152,6 @@ class TestMovieRules:
         snapshot = resolve_movie(movie_result(hasFile=False, monitored=False, movieFile=None))
         assert snapshot.status is AvailabilityStatus.MISSING
 
-    def test_pending_request_outranks_the_file_checks(self):
-        snapshot = resolve_movie(movie_result(), has_pending_request=True)
-        assert snapshot.status is AvailabilityStatus.REQUESTED
-
 
 # ---------------------------------------------------------------------------
 # Shows
@@ -164,23 +159,14 @@ class TestMovieRules:
 
 
 class TestSeriesRules:
-    def test_no_tvdb_id_is_unavailable(self):
-        """
-        Sonarr is reached by TVDB id, so a show TMDB has no TVDB id for
-        cannot be requested at all. This is the "Can't be requested yet"
-        state, and it has to outrank plain missing or the UI offers a button
-        that would fail.
-        """
-        snapshot = resolve_series(None, tvdb_id=None)
-        assert snapshot.status is AvailabilityStatus.UNAVAILABLE
 
-    def test_not_in_sonarr_with_tvdb_id_is_missing(self):
-        snapshot = resolve_series(None, tvdb_id=81189)
+    def test_not_in_sonarr_is_missing(self):
+        snapshot = resolve_series(None)
         assert snapshot.status is AvailabilityStatus.MISSING
 
     def test_every_episode_present_is_ready(self):
         episodes = [sonarr_episode(1), sonarr_episode(2)]
-        snapshot = resolve_series(series_result(), episodes, {}, tvdb_id=81189)
+        snapshot = resolve_series(series_result(), episodes, {})
         assert snapshot.status is AvailabilityStatus.READY
         assert (snapshot.episodes_have, snapshot.episodes_total) == (2, 2)
 
@@ -188,7 +174,7 @@ class TestSeriesRules:
         """The "3 / 8 eps" badge: some files, nothing downloading."""
         series = series_result(statistics={"episodeFileCount": 3, "episodeCount": 8})
         episodes = [sonarr_episode(n, has_file=n <= 3) for n in range(1, 9)]
-        snapshot = resolve_series(series, episodes, {}, tvdb_id=81189)
+        snapshot = resolve_series(series, episodes, {})
         assert snapshot.status is AvailabilityStatus.PARTIAL
         assert (snapshot.episodes_have, snapshot.episodes_total) == (3, 8)
 
@@ -207,7 +193,6 @@ class TestSeriesRules:
                 1002: queue(sonarr_queue_entry(1002, size=1000, left=800)),  # 20%
                 1003: queue(sonarr_queue_entry(1003, size=1000, left=100)),  # 90%
             },
-            tvdb_id=81189,
         )
         assert snapshot.status is AvailabilityStatus.DOWNLOADING
         assert snapshot.progress_pct == 90
@@ -233,7 +218,6 @@ class TestSeriesRules:
                 1001: queue(sonarr_queue_entry(1001, size=1000, left=750)),  # 25%
                 1002: queue(sonarr_queue_entry(1002, size=1000, left=350)),  # 65%
             },
-            tvdb_id=81189,
         )
         by_number = {e.number: e for e in snapshot.episodes}
         assert by_number[1].status is EpisodeStatus.DOWNLOADING
@@ -243,7 +227,7 @@ class TestSeriesRules:
     def test_monitored_with_nothing_on_disk_is_searching(self):
         series = series_result(statistics={"episodeFileCount": 0, "episodeCount": 2})
         episodes = [sonarr_episode(1, has_file=False), sonarr_episode(2, has_file=False)]
-        snapshot = resolve_series(series, episodes, {}, tvdb_id=81189)
+        snapshot = resolve_series(series, episodes, {})
         assert snapshot.status is AvailabilityStatus.SEARCHING
 
     def test_unmonitored_with_nothing_on_disk_is_missing(self):
@@ -251,7 +235,7 @@ class TestSeriesRules:
             monitored=False, statistics={"episodeFileCount": 0, "episodeCount": 2}
         )
         episodes = [sonarr_episode(1, has_file=False), sonarr_episode(2, has_file=False)]
-        snapshot = resolve_series(series, episodes, {}, tvdb_id=81189)
+        snapshot = resolve_series(series, episodes, {})
         assert snapshot.status is AvailabilityStatus.MISSING
 
     def test_unaired_episode_is_upcoming_not_missing(self):
@@ -265,7 +249,7 @@ class TestSeriesRules:
             sonarr_episode(1, has_file=True, air_date=YESTERDAY),
             sonarr_episode(2, has_file=False, air_date=NEXT_WEEK),
         ]
-        snapshot = resolve_series(series, episodes, {}, tvdb_id=81189)
+        snapshot = resolve_series(series, episodes, {})
         by_number = {e.number: e for e in snapshot.episodes}
         assert by_number[2].status is EpisodeStatus.UPCOMING
         assert snapshot.status is AvailabilityStatus.READY
@@ -278,7 +262,7 @@ class TestSeriesRules:
         """
         series = series_result(statistics={"episodeFileCount": 3, "episodeCount": 8})
         episodes = [sonarr_episode(n, has_file=n <= 3) for n in range(1, 21)]
-        snapshot = resolve_series(series, episodes, {}, tvdb_id=81189)
+        snapshot = resolve_series(series, episodes, {})
         assert (snapshot.episodes_have, snapshot.episodes_total) == (3, 8)
 
     def test_episodes_come_back_in_season_order(self):
@@ -288,7 +272,7 @@ class TestSeriesRules:
             sonarr_episode(1, season=2, episode_id=2001),
             sonarr_episode(3, season=1, episode_id=1003),
         ]
-        snapshot = resolve_series(series, episodes, {}, tvdb_id=81189)
+        snapshot = resolve_series(series, episodes, {})
         assert [(e.season, e.number) for e in snapshot.episodes] == [(1, 3), (2, 1), (2, 2)]
 
     def test_series_level_queue_entry_counts_as_downloading(self):
@@ -309,7 +293,7 @@ class TestSeriesRules:
             },
             download_status(size=1000, left=500),
         )
-        snapshot = resolve_series(series, [], {}, tvdb_id=81189)
+        snapshot = resolve_series(series, [], {})
         assert snapshot.status is AvailabilityStatus.DOWNLOADING
         assert snapshot.progress_pct == 50
 
@@ -334,7 +318,7 @@ class TestSeriesRules:
             },
             download_status(size=1000, left=0, state="importing"),
         )
-        snapshot = resolve_series(series, [], {}, tvdb_id=81189)
+        snapshot = resolve_series(series, [], {})
         assert snapshot.status is AvailabilityStatus.READY
 
 
@@ -363,35 +347,29 @@ class TestDownloadPercent:
 
 
 class TestArrivalDate:
-    def test_stamped_when_a_title_first_becomes_ready(self):
-        now = utcnow()
-        snapshot = resolve_movie(movie_result())
-        assert first_ready_at("searching", snapshot, None, now) == now
+    def test_a_film_arrived_when_radarr_got_the_file(self):
+        movie = movie_result(movieFile={"dateAdded": "2026-02-03T04:05:06Z"})
+        assert resolve_movie(movie).available_at == datetime(2026, 2, 3, 4, 5, 6)
 
-    def test_not_stamped_for_a_title_that_was_already_there(self):
-        """
-        Grotto only claims an arrival it actually saw. A title that was ready
-        the first time we looked has no arrival date, rather than one that
-        says it turned up the day the server was set up.
-        """
-        snapshot = resolve_movie(movie_result())
-        assert first_ready_at("ready", snapshot, None, utcnow()) is None
+    def test_a_show_arrived_with_its_first_episode(self):
+        episodes = [
+            {**sonarr_episode(1), "episodeFile": {"dateAdded": "2026-03-01T00:00:00Z"}},
+            {**sonarr_episode(2), "episodeFile": {"dateAdded": "2026-02-01T00:00:00Z"}},
+        ]
+        snapshot = resolve_series(series_result(), episodes, {})
+        assert snapshot.available_at == datetime(2026, 2, 1)
 
-    def test_not_stamped_on_the_very_first_look(self):
-        """
-        No previous status at all means Grotto has never seen this title, so
-        it has no evidence of an arrival either. Stamping here would date
-        the whole existing library to the day Grotto was installed and put
-        all of it at the top of "recently arrived".
-        """
-        snapshot = resolve_movie(movie_result())
-        assert first_ready_at(None, snapshot, None, utcnow()) is None
+    def test_nothing_on_disk_has_no_date(self):
+        assert resolve_movie(None).available_at is None
 
-    def test_never_overwritten(self):
-        original = utcnow() - timedelta(days=3)
-        snapshot = resolve_movie(movie_result())
-        assert first_ready_at("ready", snapshot, original, utcnow()) == original
 
-    def test_cleared_titles_keep_no_date(self):
-        snapshot = resolve_movie(None)
-        assert first_ready_at("missing", snapshot, None, utcnow()) is None
+class TestRequestOverlay:
+    @pytest.mark.parametrize(
+        "request_status,expected",
+        [(None, "missing"), ("pending", "requested"), ("sent", "searching")],
+    )
+    def test_a_missing_title_shows_its_request(self, request_status, expected):
+        assert with_request(resolve_movie(None), request_status).status == expected
+
+    def test_a_title_that_is_here_does_not(self):
+        assert with_request(resolve_movie(movie_result()), "sent").status == "ready"

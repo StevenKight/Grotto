@@ -67,7 +67,7 @@ export default function Player() {
   // Keyed on the target so switching episode rebuilds rather than animating
   // one episode's state into another's - the same reason the detail modal is
   // keyed. The nonce is in the key so replaying what is already open works.
-  return <Stage key={`${target.tmdbId}-${target.season}-${target.episode}-${target.nonce}`} target={target} />
+  return <Stage key={`${target.titleId}-${target.season}-${target.episode}-${target.nonce}`} target={target} />
 }
 
 function Stage({ target }: { target: PlayerTarget }) {
@@ -115,7 +115,7 @@ function Stage({ target }: { target: PlayerTarget }) {
   // Quality and audio are part of the key on purpose: changing either
   // re-signs and re-opens the stream, which is exactly what a quality switch
   // *is*.
-  const requestKey = `${target.tmdbId}:${target.kind}:${target.season}:${target.episode}:${target.nonce}:${quality}:${audioIndex}`
+  const requestKey = `${target.titleId}:${target.season}:${target.episode}:${target.nonce}:${quality}:${audioIndex}`
   const answered = result?.key === requestKey
   const payload = answered ? (result?.payload ?? null) : null
   const loadError = (answered && result?.error) || null
@@ -126,8 +126,7 @@ function Stage({ target }: { target: PlayerTarget }) {
 
     startPlay({
       body: {
-        tmdb_id: target.tmdbId,
-        kind: target.kind,
+        title_id: target.titleId,
         season: target.season ?? null,
         episode: target.episode ?? null,
         quality,
@@ -157,7 +156,7 @@ function Stage({ target }: { target: PlayerTarget }) {
     return () => {
       active = false
     }
-  }, [requestKey, target.tmdbId, target.kind, target.season, target.episode, quality, audioIndex])
+  }, [requestKey, target.titleId, target.season, target.episode, quality, audioIndex])
 
   // Stored preferences, once per open. Applied as the starting point rather
   // than enforced: a choice made during this film wins over them.
@@ -195,8 +194,7 @@ function Stage({ target }: { target: PlayerTarget }) {
     // is already up and the viewer decides.
     if (autoplayNext && payload?.next_episode?.playable) {
       play({
-        tmdbId: payload.tmdb_id,
-        kind: payload.kind,
+        titleId: payload.title_id,
         season: payload.next_episode.season,
         episode: payload.next_episode.number,
         title: payload.title,
@@ -293,8 +291,7 @@ function Stage({ target }: { target: PlayerTarget }) {
     const next = payload?.next_episode
     if (!payload || !next?.playable) return
     play({
-      tmdbId: payload.tmdb_id,
-      kind: payload.kind,
+      titleId: payload.title_id,
       season: next.season,
       episode: next.number,
       title: payload.title,
@@ -436,7 +433,7 @@ function Stage({ target }: { target: PlayerTarget }) {
      Render
      -------------------------------------------------------------------- */
 
-  const backdrop = artUrl(payload?.backdrop_path ?? target.backdropPath)
+  const backdrop = artUrl(payload?.backdrop_path ?? target.backdropPath, 'w1280')
   const showSkipIntro = payload ? inIntro(payload, state.position) : false
 
   return (
@@ -694,8 +691,7 @@ function Stage({ target }: { target: PlayerTarget }) {
           onPick={(season, episode) => {
             setPanel(null)
             play({
-              tmdbId: payload.tmdb_id,
-              kind: payload.kind,
+              titleId: payload.title_id,
               season,
               episode,
               title: payload.title,

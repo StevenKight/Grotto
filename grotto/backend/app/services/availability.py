@@ -12,26 +12,25 @@ The status rules are applied in a fixed order (see ``resolve_movie`` and
 ``resolve_series``); the order is what makes them unambiguous, since a title
 can satisfy several at once.
 
-Nothing here touches the database or TMDB. It takes raw Sonarr/Radarr records
-and returns a snapshot; app/services/titles.py is what persists one.
+Nothing here makes a call or touches the database. It takes raw Sonarr/Radarr
+records and returns a snapshot; app/services/library.py is what reads them.
 
 Example:
-    from app.services.availability import AvailabilityService
+    from app.services.availability import resolve_movie
 
-    service = AvailabilityService()
-    snapshot = service.for_movie(tmdb_id=603)
+    snapshot = resolve_movie(radarr.find_in_library_by_tmdb_id(603))
     print(snapshot.status, snapshot.quality)
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from enum import StrEnum
 from typing import Any
 
-from app.services.radarr import DownloadStatus, MovieResult, RadarrClient
-from app.services.sonarr import SeriesResult, SonarrClient
+from app.services.radarr import DownloadStatus, MovieResult
+from app.services.sonarr import SeriesResult
 
 
 class AvailabilityStatus(StrEnum):
@@ -75,7 +74,7 @@ class EpisodeStatus(StrEnum):
 
 @dataclass
 class EpisodeAvailability:
-    """One episode's state, as Sonarr sees it."""
+    """One episode, as Sonarr sees it."""
 
     season: int
     number: int
@@ -85,6 +84,10 @@ class EpisodeAvailability:
     monitored: bool
     status: EpisodeStatus
     progress_pct: int | None
+    name: str | None = None
+    overview: str | None = None
+    runtime: int | None = None
+    still_path: str | None = None
 
 
 @dataclass
@@ -105,6 +108,10 @@ class AvailabilitySnapshot:
     audio_languages: list[str] = field(default_factory=list)
     subtitle_languages: list[str] = field(default_factory=list)
     monitored: bool = False
+    # When the file arrived. For a show, the first of its files, which only a
+    # read that includes its episodes knows.
+    # shortcut: a quality upgrade re-dates a film, keep our own arrival date if that misleads
+    available_at: datetime | None = None
     episodes: list[EpisodeAvailability] = field(default_factory=list)
     reachable: bool = True
     """
@@ -217,6 +224,22 @@ def _media_languages(file_record: dict[str, Any] | None) -> tuple[list[str], lis
     )
 
 
+def parse_timestamp(raw: Any) -> datetime | None:
+    """
+    A Sonarr/Radarr ISO timestamp, naive in UTC like every datetime Grotto
+    stores, so comparisons don't mix aware and naive values.
+    """
+    if not isinstance(raw, str) or not raw:
+        return None
+    try:
+        parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        return parsed
+    return parsed.astimezone(UTC).replace(tzinfo=None)
+
+
 def _parse_air_date(raw: str | None) -> date | None:
     """Sonarr's airDate is a plain YYYY-MM-DD, or absent for unscheduled episodes."""
     if not raw:
@@ -232,25 +255,22 @@ def _parse_air_date(raw: str | None) -> date | None:
 # ---------------------------------------------------------------------------
 
 
-def resolve_movie(
-    movie: MovieResult | None,
-    *,
-    has_pending_request: bool = False,
-) -> AvailabilitySnapshot:
+def resolve_movie(movie: MovieResult | None) -> AvailabilitySnapshot:
     """
     Apply the status rules to a movie.
 
     In order:
-        1. Not in Radarr -> missing. (A movie always has a TMDB id, which is
-           all Radarr needs, so there is no unavailable case for movies.)
-        2. A Grotto request is pending but not yet sent -> requested.
-        3. A queue entry, unless it has already handed its file over ->
+        1. Not in Radarr -> missing.
+        2. A queue entry, unless it has already handed its file over ->
            downloading, with a percentage.
-        4. Has the file -> ready.
-        5. Monitored, no file, nothing queued -> searching.
-        6. Otherwise -> missing.
+        3. Has the file -> ready.
+        4. Monitored, no file, nothing queued -> searching.
+        5. Otherwise -> missing.
 
-    Rule 3's exception is the reason a finished download used to sit at
+    An open Grotto request is laid over a missing result afterwards; see
+    app/services/library.py's with_request.
+
+    Rule 2's exception is the reason a finished download used to sit at
     "Downloading 100%" for a while after it was watchable: Radarr keeps the
     queue entry while it imports the file and for a spell afterwards, and the
     rules read the queue before the file. An entry that has all its bytes
@@ -260,16 +280,9 @@ def resolve_movie(
 
     Args:
         movie: The Radarr library record, or None when Radarr doesn't have it.
-        has_pending_request: Whether Grotto holds a request it hasn't
-            dispatched. Always False until the requests slice lands; the
-            parameter exists so the rule keeps its place in the order.
     """
     if movie is None:
-        return AvailabilitySnapshot(
-            status=AvailabilityStatus.REQUESTED
-            if has_pending_request
-            else AvailabilityStatus.MISSING
-        )
+        return AvailabilitySnapshot(status=AvailabilityStatus.MISSING)
 
     file_record = movie.raw.get("movieFile")
     has_file = bool(movie.raw.get("hasFile"))
@@ -282,11 +295,8 @@ def resolve_movie(
         audio_languages=audio,
         subtitle_languages=subtitles,
         monitored=movie.monitored,
+        available_at=parse_timestamp((file_record or {}).get("dateAdded")),
     )
-
-    if has_pending_request:
-        snapshot.status = AvailabilityStatus.REQUESTED
-        return snapshot
 
     if movie.download_status is not None and not (
         has_file and has_handed_over(movie.download_status)
@@ -310,44 +320,32 @@ def resolve_series(
     series: SeriesResult | None,
     episode_records: list[dict[str, Any]] | None = None,
     queue_by_episode_id: dict[int, DownloadStatus] | None = None,
-    *,
-    tvdb_id: int | None = None,
-    has_pending_request: bool = False,
 ) -> AvailabilitySnapshot:
     """
     Apply the status rules to a show.
 
     In order:
-        1. Not in Sonarr and no TVDB id -> unavailable. Sonarr is reached by
-           TVDB id, so a show TMDB has no TVDB id for can't be requested.
-        2. Not in Sonarr -> missing.
-        3. A Grotto request is pending but not yet sent -> requested.
-        4. Any episode downloading -> downloading, with that episode's
+        1. Not in Sonarr -> missing.
+        2. Any episode downloading -> downloading, with that episode's
            percentage. Without per-episode records, the series' own queue
            entry stands in - unless it has already handed its file over for a
            series that is complete, which is a download that is over rather
            than one in progress (see has_handed_over).
-        5. Every aired episode has a file -> ready.
-        6. Some episodes have files -> partial.
-        7. Monitored, no files, nothing queued -> searching.
-        8. Otherwise -> missing.
+        3. Every aired episode has a file -> ready.
+        4. Some episodes have files -> partial.
+        5. Monitored, no files, nothing queued -> searching.
+        6. Otherwise -> missing.
 
     Args:
         series: The Sonarr library record, or None when Sonarr doesn't have it.
         episode_records: Raw Sonarr episode records for the series.
         queue_by_episode_id: Queue entries keyed by episode id, so several
             episodes downloading at once each keep their own progress.
-        tvdb_id: TMDB's TVDB id for the show, used only by rule 1.
-        has_pending_request: See resolve_movie. Always False for now.
     """
     episode_records = episode_records or []
     queue_by_episode_id = queue_by_episode_id or {}
 
     if series is None:
-        if has_pending_request:
-            return AvailabilitySnapshot(status=AvailabilityStatus.REQUESTED)
-        if not tvdb_id:
-            return AvailabilitySnapshot(status=AvailabilityStatus.UNAVAILABLE)
         return AvailabilitySnapshot(status=AvailabilityStatus.MISSING)
 
     episodes = _resolve_episodes(episode_records, queue_by_episode_id)
@@ -383,12 +381,16 @@ def resolve_series(
         audio_languages=audio,
         subtitle_languages=subtitles,
         monitored=series.monitored,
+        available_at=min(
+            (
+                added
+                for record in episode_records
+                if (added := parse_timestamp((record.get("episodeFile") or {}).get("dateAdded")))
+            ),
+            default=None,
+        ),
         episodes=episodes,
     )
-
-    if has_pending_request:
-        snapshot.status = AvailabilityStatus.REQUESTED
-        return snapshot
 
     downloading = [e for e in episodes if e.status is EpisodeStatus.DOWNLOADING]
     if downloading:
@@ -466,112 +468,15 @@ def _resolve_episodes(
                 monitored=bool(record.get("monitored")),
                 status=status,
                 progress_pct=progress,
+                name=record.get("title"),
+                overview=record.get("overview"),
+                runtime=record.get("runtime") or None,
+                still_path=next(
+                    (i["remoteUrl"] for i in record.get("images") or [] if i.get("remoteUrl")),
+                    None,
+                ),
             )
         )
 
     episodes.sort(key=lambda e: (e.season, e.number))
     return episodes
-
-
-def first_ready_at(
-    previous_status: str | None,
-    snapshot: AvailabilitySnapshot,
-    previous_available_at: datetime | None,
-    now: datetime,
-) -> datetime | None:
-    """
-    When this title first became watchable.
-
-    Only the transition into ready or partial stamps a date, and only once.
-    Nothing recomputes it, because "Arrived yesterday" and the arrival
-    notifications are about the moment it happened, which no later read can
-    recover.
-
-    Args:
-        previous_status: The last status Grotto stored, or None if it has
-            never looked at this title before.
-    """
-    if previous_available_at is not None:
-        return previous_available_at
-    if not snapshot.is_on_server:
-        return None
-    if previous_status is None:
-        # First time we've ever looked. A title that is already on the
-        # server didn't arrive just now - it was there before Grotto was
-        # watching - and dating it today would put every existing title at
-        # the top of "recently arrived" the day the server is set up.
-        return None
-    if previous_status in (AvailabilityStatus.READY.value, AvailabilityStatus.PARTIAL.value):
-        # Already on the server last time we looked, so there is no arrival
-        # moment to record.
-        return None
-    return now
-
-
-# ---------------------------------------------------------------------------
-# Talking to Sonarr and Radarr
-# ---------------------------------------------------------------------------
-
-
-class AvailabilityService:
-    """
-    Reads Sonarr and Radarr and returns a snapshot.
-
-    The clients it wraps are synchronous, so callers in async code should run
-    these through a thread (see app/services/titles.py).
-    """
-
-    def __init__(
-        self,
-        sonarr: SonarrClient | None = None,
-        radarr: RadarrClient | None = None,
-    ) -> None:
-        self._sonarr = sonarr
-        self._radarr = radarr
-
-    @property
-    def sonarr(self) -> SonarrClient:
-        if self._sonarr is None:
-            self._sonarr = SonarrClient()
-        return self._sonarr
-
-    @property
-    def radarr(self) -> RadarrClient:
-        if self._radarr is None:
-            self._radarr = RadarrClient()
-        return self._radarr
-
-    def for_movie(self, tmdb_id: int, *, has_pending_request: bool = False) -> AvailabilitySnapshot:
-        """Snapshot a movie by its TMDB id."""
-        movie = self.radarr.find_in_library_by_tmdb_id(tmdb_id)
-        return resolve_movie(movie, has_pending_request=has_pending_request)
-
-    def for_series(
-        self, tvdb_id: int | None, *, has_pending_request: bool = False
-    ) -> AvailabilitySnapshot:
-        """
-        Snapshot a show by its TVDB id.
-
-        A show with no TVDB id can't be in Sonarr and can't be sent there, so
-        it short-circuits to unavailable without a call.
-        """
-        if not tvdb_id:
-            return resolve_series(
-                None, tvdb_id=None, has_pending_request=has_pending_request
-            )
-
-        series = self.sonarr.find_in_library_by_tvdb_id(tvdb_id)
-        if series is None:
-            return resolve_series(
-                None, tvdb_id=tvdb_id, has_pending_request=has_pending_request
-            )
-
-        episode_records = self.sonarr.get_episodes(series.id)
-        queue = self.sonarr.download_status_by_episode_id(series_ids=[series.id])
-        return resolve_series(
-            series,
-            episode_records,
-            queue,
-            tvdb_id=tvdb_id,
-            has_pending_request=has_pending_request,
-        )

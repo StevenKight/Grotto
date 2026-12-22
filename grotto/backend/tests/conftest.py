@@ -16,6 +16,7 @@ Three things are set up here:
   test can ever talk to a live service.
 """
 
+import json
 import os
 
 # Must happen before importing anything from app: config reads the
@@ -69,9 +70,13 @@ from sqlalchemy.pool import StaticPool  # noqa: E402
 
 from app.config import get_settings  # noqa: E402
 from app.db.database import Base, get_db  # noqa: E402
-from app.db.models import ROLE_ADMIN, Title, User  # noqa: E402
+from app.db.models import ROLE_ADMIN, User  # noqa: E402
 from app.main import app  # noqa: E402
-from app.services.library import snapshot_cache  # noqa: E402
+from app.services.library import (  # noqa: E402
+    episode_cache,
+    lookup_cache,
+    snapshot_cache,
+)
 from app.services.probe import ProbeResult  # noqa: E402
 from app.services.rate_limit import ALL_LIMITERS  # noqa: E402
 from app.services.stream import encoder_probe, tonemap_probe  # noqa: E402
@@ -249,7 +254,7 @@ def fake_sonarr(mock_requests):
         queue: list[dict] | None = None,
         episodes: list[dict] | None = None,
         delete_status: int = 200,
-        lookup: list[dict] | None = None,
+        lookup: dict | None = None,
         add_status: int = 201,
         added: dict | None = None,
     ):
@@ -282,11 +287,13 @@ def fake_sonarr(mock_requests):
         # The request path: lookup by tvdb id, add, then monitor and search
         # specific episodes. `/series/lookup` is registered after `/series`
         # above because `responses` matches on the full path, not a prefix.
-        mock_requests.add(
-            responses_lib.GET,
-            f"{SONARR_URL}/series/lookup",
-            json=lookup if lookup is not None else [SONARR_LOOKUP],
-            status=200,
+        def look_up(request):
+            tvdb_id = int(request.params["term"].removeprefix("tvdb:"))
+            known = {**(lookup or SONARR_LOOKUP), "tvdbId": tvdb_id}
+            return 200, {}, json.dumps([] if tvdb_id == UNKNOWN_ID else [known])
+
+        mock_requests.add_callback(
+            responses_lib.GET, f"{SONARR_URL}/series/lookup", callback=look_up
         )
         mock_requests.add(
             responses_lib.POST,
@@ -354,11 +361,13 @@ def fake_radarr(mock_requests):
             )
 
         # The request path: lookup by tmdb id, then add.
-        mock_requests.add(
-            responses_lib.GET,
-            f"{RADARR_URL}/movie/lookup/tmdb",
-            json=lookup if lookup is not None else RADARR_LOOKUP,
-            status=200,
+        def look_up(request):
+            tmdb_id = int(request.params["tmdbId"])
+            known = {**(lookup or RADARR_LOOKUP), "tmdbId": tmdb_id}
+            return 200, {}, json.dumps({} if tmdb_id == UNKNOWN_ID else known)
+
+        mock_requests.add_callback(
+            responses_lib.GET, f"{RADARR_URL}/movie/lookup/tmdb", callback=look_up
         )
         mock_requests.add(
             responses_lib.POST,
@@ -391,11 +400,13 @@ def clear_caches():
     The library snapshot outlives a test by design, so without this a test
     that registers a different Sonarr library would never be asked for it.
     """
-    snapshot_cache.clear()
+    for cache in (snapshot_cache, episode_cache, lookup_cache):
+        cache.clear()
     encoder_probe.reset()
     tonemap_probe.reset()
     yield
-    snapshot_cache.clear()
+    for cache in (snapshot_cache, episode_cache, lookup_cache):
+        cache.clear()
     encoder_probe.reset()
     tonemap_probe.reset()
 
@@ -510,13 +521,17 @@ def fake_probe(monkeypatch):
 # Canned payloads, shaped like the real APIs
 # ---------------------------------------------------------------------------
 
+# The one id neither faked lookup recognises. Any other id is echoed back.
+UNKNOWN_ID = 999999
+
 SONARR_LIBRARY = [
     {
         "id": 12,
         "tvdbId": 81189,
-        # Recent Sonarr versions track a TMDB id alongside the TVDB one,
-        # which is the only id the title endpoints accept.
         "tmdbId": 1396,
+        "imdbId": "tt0903747",
+        "certification": "TV-MA",
+        "seriesType": "standard",
         "title": "Breaking Bad",
         "year": 2008,
         "monitored": True,
@@ -563,6 +578,8 @@ RADARR_LIBRARY = [
         "hasFile": True,
         "overview": "A hacker learns the truth about his reality.",
         "studio": "Warner Bros.",
+        "imdbId": "tt0133093",
+        "certification": "R",
         "runtime": 136,
         "genres": ["Action", "Science Fiction"],
         "ratings": {"tmdb": {"value": 8.2}},
@@ -578,71 +595,6 @@ RADARR_LIBRARY = [
 ]
 
 
-# ---------------------------------------------------------------------------
-# Stored titles
-#
-# Grotto only shows titles it has a `titles` row for, and nothing in the app
-# creates one at the moment, so the tests write their own.
-# ---------------------------------------------------------------------------
-
-
-def movie_row(**overrides) -> Title:
-    """A stored film. The Matrix unless told otherwise."""
-    fields = {
-        "tmdb_id": 603,
-        "tmdb_namespace": "movie",
-        "kind": "movie",
-        "imdb_id": "tt0133093",
-        "title": "The Matrix",
-        "year": 1999,
-        "poster_path": "/matrix-poster.jpg",
-        "backdrop_path": "/matrix-backdrop.jpg",
-        "genres": ["Action", "Science Fiction"],
-        "tmdb_rating": 8.2,
-        "certification": "R",
-        "runtime": 136,
-        "overview": "A hacker learns the truth about his reality.",
-    }
-    return Title(**{**fields, **overrides})
-
-
-def show_row(**overrides) -> Title:
-    """A stored series. Breaking Bad unless told otherwise."""
-    fields = {
-        "tmdb_id": 1396,
-        "tmdb_namespace": "tv",
-        "kind": "show",
-        "tvdb_id": 81189,
-        "imdb_id": "tt0903747",
-        "title": "Breaking Bad",
-        "year": 2008,
-        "poster_path": "/bb-poster.jpg",
-        "backdrop_path": "/bb-backdrop.jpg",
-        "genres": ["Drama", "Crime"],
-        "tmdb_rating": 8.9,
-        "certification": "TV-MA",
-        "runtime": 47,
-        "overview": "A high school chemistry teacher turns to crime.",
-    }
-    return Title(**{**fields, **overrides})
-
-
-@pytest.fixture
-async def store(session_factory):
-    """
-    Write rows to the database: ``await store(movie_row(), show_row())``.
-
-    Its own session, so a test's ``db`` reads them rather than remembering them.
-    """
-
-    async def _store(*rows) -> None:
-        async with session_factory() as session:
-            session.add_all(rows)
-            await session.commit()
-
-    return _store
-
-
 def radarr_movie(
     movie_id: int,
     tmdb_id: int,
@@ -653,6 +605,10 @@ def radarr_movie(
     monitored: bool = True,
     added: str = "2026-01-01T00:00:00Z",
     audio: str = "English",
+    rating: float = 8.2,
+    genres: tuple[str, ...] = ("Action", "Science Fiction"),
+    language: str = "English",
+    file_added: str | None = None,
     file_path: str | None = None,
 ) -> dict:
     """
@@ -673,6 +629,10 @@ def radarr_movie(
         "hasFile": has_file,
         "added": added,
         "path": f"/media/movies/{title} ({year})",
+        "genres": list(genres),
+        "ratings": {"tmdb": {"value": rating}},
+        "originalLanguage": {"id": 1, "name": language},
+        "images": [{"coverType": "poster", "remoteUrl": "https://img.test/poster.jpg"}],
     }
     if has_file:
         record["movieFile"] = {
@@ -680,6 +640,7 @@ def radarr_movie(
             "mediaInfo": {"audioLanguages": audio, "subtitles": "English"},
             "path": file_path or f"/media/movies/{title} ({year})/{title}.mp4",
             "relativePath": f"{title}.mp4",
+            "dateAdded": file_added or added,
         }
     return record
 
@@ -689,23 +650,27 @@ def sonarr_series(
     tvdb_id: int,
     title: str,
     *,
-    tmdb_id: int | None = None,
     year: int = 2024,
     have: int = 10,
     total: int = 10,
     monitored: bool = True,
     added: str = "2026-01-01T00:00:00Z",
     series_type: str = "standard",
+    rating: float = 8.9,
+    genres: tuple[str, ...] = ("Drama", "Crime"),
 ) -> dict:
     """One Sonarr library record, trimmed to what availability reads."""
     return {
         "id": series_id,
         "tvdbId": tvdb_id,
-        "tmdbId": tmdb_id,
         "title": title,
         "year": year,
         "monitored": monitored,
         "added": added,
+        "overview": f"What {title} is about.",
+        "certification": "TV-MA",
+        "genres": list(genres),
+        "ratings": {"value": rating},
         "seriesType": series_type,
         "statistics": {"episodeFileCount": have, "episodeCount": total},
     }
@@ -734,6 +699,8 @@ def sonarr_episode(
         "seriesId": 12,
         "seasonNumber": season,
         "episodeNumber": number,
+        "title": f"Episode {number}",
+        "images": [{"coverType": "screenshot", "remoteUrl": "https://img.test/still.jpg"}],
         "airDate": air_date,
         "hasFile": has_file,
         "monitored": monitored,
@@ -742,6 +709,7 @@ def sonarr_episode(
         record["episodeFile"] = {
             "quality": {"quality": {"name": "WEBDL-1080p"}},
             "mediaInfo": {"audioLanguages": "English", "subtitles": "English / Spanish"},
+            "dateAdded": "2026-01-01T00:00:00Z",
             "path": file_path
             or f"/media/tvshows/Show/Season {season}/S{season:02d}E{number:02d}.mkv",
         }

@@ -30,13 +30,12 @@ from app.schemas.me import (
     RequestResponse,
     RequestScope,
 )
+from app.schemas.titles import title_key
 from app.services.requests import (
-    NotRequestableError,
     RequestQuotaError,
     RequestResult,
     RequestService,
 )
-from app.services.titles import TitleNotFoundError
 
 router = APIRouter(prefix="/requests", tags=["requests"])
 
@@ -54,8 +53,7 @@ def get_request_service() -> RequestService:
 def _to_response(result: RequestResult) -> RequestResponse:
     return RequestResponse(
         id=result.request.id,
-        tmdb_id=result.title.tmdb_id,
-        kind=result.title.kind,
+        title_id=result.title.title_id,
         scope=result.request.scope,
         status=result.request.status,
         availability=result.availability,
@@ -77,24 +75,18 @@ async def create_request(
     clicked can redraw its badge without refetching the title.
 
     Raises:
-        HTTPException: 404 if Grotto has no such title, 409 if the title can't
-            be requested at all (a show with no TVDB id), 429 if the user is
-            out of requests for today.
+        HTTPException: 404 if there is no such title, 429 if the user is out of
+            requests for today.
     """
     try:
         result = await service.create(
             db,
             current_user,
-            body.tmdb_id,
-            body.kind,
+            title_key(body.title_id),
             scope=body.scope,
             seasons=body.seasons,
             episodes=[(s, n) for s, n in body.episodes],
         )
-    except TitleNotFoundError as e:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
-    except NotRequestableError as e:
-        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e))
     except RequestQuotaError as e:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=str(e)
@@ -129,7 +121,7 @@ async def create_requests(
         )
 
     result = await service.create_batch(
-        db, current_user, [(ref.tmdb_id, ref.kind) for ref in body.titles]
+        db, current_user, [title_key(ref.title_id) for ref in body.titles]
     )
     await db.commit()
 

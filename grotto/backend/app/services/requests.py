@@ -3,10 +3,10 @@ requests.py
 
 Turns "I want this" into an add on Sonarr or Radarr.
 
-Requests are the differentiator: any stored title can be asked for in
-one click, whether or not the server has ever heard of it. That makes this the
-one place in Grotto that *writes* to Sonarr and Radarr on a normal user's
-behalf, so it is also where the quota lives.
+Requests are the differentiator: any title can be asked for in one click,
+whether or not the server has ever heard of it. That makes this the one place
+in Grotto that *writes* to Sonarr and Radarr on a normal user's behalf, so it
+is also where the quota lives.
 
 Two things happen on every request, in this order:
 
@@ -26,7 +26,7 @@ Example:
     from app.services.requests import RequestService
 
     service = RequestService()
-    result = await service.create(db, user, tmdb_id=603, kind=TitleKind.MOVIE)
+    result = await service.create(db, user, ("movie", 603))
     print(result.request.status, result.availability.status)
 """
 
@@ -36,12 +36,13 @@ import asyncio
 from dataclasses import dataclass
 from datetime import timedelta
 
-from sqlalchemy import func, select
+from sqlalchemy import ColumnElement, func, select, tuple_
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.db.models import (
     KIND_ANIME,
+    NAMESPACE_MOVIE,
     REQUEST_AVAILABLE,
     REQUEST_CANCELLED,
     REQUEST_FAILED,
@@ -53,17 +54,21 @@ from app.db.models import (
     SCOPE_SEASON,
     SCOPE_TITLE,
     Request,
-    Title,
-    TitleAvailability,
     User,
     utcnow,
 )
-from app.schemas.titles import TitleKind
 from app.services.availability import AvailabilitySnapshot, AvailabilityStatus
-from app.services.library import BACKEND_ERRORS
+from app.services.library import (
+    BACKEND_ERRORS,
+    LibraryUnavailableError,
+    ServerLibrary,
+    Title,
+    TitleKey,
+    TitleNotFoundError,
+    with_request,
+)
 from app.services.radarr import RadarrClient
 from app.services.sonarr import SonarrClient
-from app.services.titles import TitleNotFoundError, TitleService, get_or_create
 from app.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
@@ -85,16 +90,6 @@ class RequestError(Exception):
 
 class RequestQuotaError(RequestError):
     """Raised when the user has no requests left today."""
-
-
-class NotRequestableError(RequestError):
-    """
-    Raised when the title itself can't be requested.
-
-    A show TMDB has no TVDB id for is the real case: Sonarr is reached by TVDB
-    id, so there is nothing to add. That is what the `unavailable` status and
-    "Can't be requested yet" on a card mean.
-    """
 
 
 @dataclass
@@ -127,11 +122,11 @@ class RequestService:
 
     def __init__(
         self,
-        titles: TitleService | None = None,
+        library: ServerLibrary | None = None,
         sonarr: SonarrClient | None = None,
         radarr: RadarrClient | None = None,
     ) -> None:
-        self._titles = titles
+        self._library = library
         self._sonarr = sonarr
         self._radarr = radarr
         settings = get_settings()
@@ -143,10 +138,10 @@ class RequestService:
         self.radarr_root_folder = settings.RADARR_ROOT_FOLDER
 
     @property
-    def titles(self) -> TitleService:
-        if self._titles is None:
-            self._titles = TitleService()
-        return self._titles
+    def library(self) -> ServerLibrary:
+        if self._library is None:
+            self._library = ServerLibrary()
+        return self._library
 
     @property
     def sonarr(self) -> SonarrClient:
@@ -168,8 +163,7 @@ class RequestService:
         self,
         db: AsyncSession,
         user: User,
-        tmdb_id: int,
-        kind: TitleKind,
+        key: TitleKey,
         *,
         scope: str = SCOPE_TITLE,
         seasons: list[int] | None = None,
@@ -179,12 +173,11 @@ class RequestService:
         Ask the server for a title, a season, or a set of episodes.
 
         Raises:
-            TitleNotFoundError: Grotto has no such title.
-            NotRequestableError: The title can't be sent anywhere.
+            TitleNotFoundError: There is no such title.
+            LibraryUnavailableError: Sonarr/Radarr couldn't be asked about it.
             RequestQuotaError: The user is out of requests for today.
         """
-        title = await self.titles.resolve_title(db, tmdb_id, kind)
-        self._assert_requestable(title)
+        title = await self.library.title(key)
 
         if not await self.has_quota(db, user):
             raise RequestQuotaError(
@@ -194,7 +187,11 @@ class RequestService:
 
         request = Request(
             user_id=user.id,
-            title_id=title.id,
+            namespace=title.namespace,
+            external_id=title.external_id,
+            title=title.title,
+            year=title.year,
+            kind=title.kind,
             scope=scope,
             seasons=list(seasons or []),
             episodes=[[s, n] for s, n in (episodes or [])],
@@ -204,15 +201,16 @@ class RequestService:
         db.add(request)
         await db.flush()
 
-        await self.dispatch(db, request, title)
-        status = await self._current_status(db, title, request)
-        return RequestResult(request=request, title=title, availability=status)
+        before = (await self.library.snapshot()).availability(key)
+        await self.dispatch(db, request)
+        return RequestResult(
+            request=request,
+            title=title,
+            availability=with_request(before, request.status).status,
+        )
 
     async def create_batch(
-        self,
-        db: AsyncSession,
-        user: User,
-        wanted: list[tuple[int, TitleKind]],
+        self, db: AsyncSession, user: User, wanted: list[TitleKey]
     ) -> BatchResult:
         """
         Request several titles at once, which is the My list banner.
@@ -224,25 +222,19 @@ class RequestService:
         created: list[RequestResult] = []
         failed = 0
 
-        for position, (tmdb_id, kind) in enumerate(wanted):
+        for position, key in enumerate(wanted):
             try:
-                created.append(await self.create(db, user, tmdb_id, kind))
+                created.append(await self.create(db, user, key))
             except RequestQuotaError:
                 # Out of quota, so every title from here on would say the
                 # same. Stop asking and report the rest as skipped.
                 return BatchResult(
                     created=created, skipped=len(wanted) - position, failed=failed
                 )
-            except (NotRequestableError, TitleNotFoundError):
+            except (LibraryUnavailableError, TitleNotFoundError):
                 failed += 1
 
         return BatchResult(created=created, skipped=0, failed=failed)
-
-    def _assert_requestable(self, title: Title) -> None:
-        if title.is_series and not title.tvdb_id:
-            raise NotRequestableError(
-                f"'{title.title}' has no TVDB id, so it can't be requested yet."
-            )
 
     # ------------------------------------------------------------------
     # Quota
@@ -280,9 +272,7 @@ class RequestService:
     # Dispatch
     # ------------------------------------------------------------------
 
-    async def dispatch(
-        self, db: AsyncSession, request: Request, title: Title | None = None
-    ) -> bool:
+    async def dispatch(self, db: AsyncSession, request: Request) -> bool:
         """
         Try to send one request to Sonarr or Radarr.
 
@@ -290,23 +280,18 @@ class RequestService:
         a backoff time rather than raised: the user's request still stands, and
         the dispatch loop will come back to it.
         """
-        if title is None:
-            title = await db.get(Title, request.title_id)
-        if title is None:
-            return False
-
         request.attempts += 1
         now = utcnow()
 
         try:
-            await asyncio.to_thread(self._send, request, title)
+            await asyncio.to_thread(self._send, request)
         except BACKEND_ERRORS as error:
             request.last_error = str(error)[:1000]
             if request.attempts >= REQUEST_MAX_ATTEMPTS:
                 request.status = REQUEST_FAILED
                 request.next_attempt_at = None
                 logger.warning(
-                    f"Request {request.id} for '{title.title}' failed after "
+                    f"Request {request.id} for '{request.title}' failed after "
                     f"{request.attempts} attempts: {error}"
                 )
             else:
@@ -323,9 +308,11 @@ class RequestService:
         request.next_attempt_at = None
         request.last_error = None
         await db.flush()
+        # The library now holds a title the cached copy of it doesn't.
+        self.library.invalidate()
         return True
 
-    def _send(self, request: Request, title: Title) -> None:
+    def _send(self, request: Request) -> None:
         """
         The actual Sonarr/Radarr write. Synchronous: the clients are.
 
@@ -337,9 +324,9 @@ class RequestService:
           searches for them. The show is added first if it isn't there, with
           monitoring off, so requesting one season doesn't quietly pull nine.
         """
-        if not title.is_series:
+        if request.namespace == NAMESPACE_MOVIE:
             self.radarr.add_movie_by_tmdb_id(
-                title.tmdb_id,
+                request.external_id,
                 quality_profile_id=self.radarr_profile_id,
                 root_folder_path=self.radarr_root_folder,
             )
@@ -347,9 +334,9 @@ class RequestService:
 
         whole_show = request.scope == SCOPE_TITLE
         series = self.sonarr.add_series_by_tvdb_id(
-            title.tvdb_id,
+            request.external_id,
             quality_profile_id=self.sonarr_profile_id,
-            root_folder_path=self._sonarr_root_for(title),
+            root_folder_path=self._sonarr_root_for(request),
             monitored=True,
             search_now=whole_show,
             monitor=None if whole_show else "none",
@@ -368,9 +355,9 @@ class RequestService:
         self.sonarr.monitor_episodes(episode_ids)
         self.sonarr.search_episodes(episode_ids)
 
-    def _sonarr_root_for(self, title: Title) -> str:
+    def _sonarr_root_for(self, request: Request) -> str:
         """Anime gets its own root folder when one is configured."""
-        if title.kind == KIND_ANIME and self.sonarr_anime_root_folder:
+        if request.kind == KIND_ANIME and self.sonarr_anime_root_folder:
             return self.sonarr_anime_root_folder
         return self.sonarr_root_folder
 
@@ -378,9 +365,8 @@ class RequestService:
         """
         Sonarr's episode ids for what the request asked for.
 
-        Read from Sonarr rather than from Grotto's `episodes` table: the ids
-        have to be ones Sonarr will accept right now, and a show that was only
-        just added has no stored rows at all.
+        Read now rather than from the episode cache: a show that was only just
+        added isn't in it.
 
         Episodes that already have a file are left out. "Request missing
         episodes" means the missing ones, and re-searching what is already
@@ -402,49 +388,6 @@ class RequestService:
             elif request.scope == SCOPE_EPISODES and (season, number) in wanted_episodes:
                 ids.append(episode_id)
         return ids
-
-    async def _current_status(
-        self, db: AsyncSession, title: Title, request: Request
-    ) -> AvailabilityStatus:
-        """
-        What the title's badge should say now that the request exists.
-
-        A request that went through reads as `searching` (Sonarr/Radarr is
-        looking for it) and one that hasn't as `requested`, which is rules 7
-        and 3 of the status order.
-
-        The row is written rather than just returned, and written *stale*: a
-        requested title has to have a snapshot for the rest of the app to
-        render it at all - Home's "Your requests" row joins on one - but this
-        status is an informed guess about what Sonarr is doing, so the next
-        read of the title goes back and asks instead of trusting it for the
-        rest of the TTL.
-        """
-        row = await db.scalar(
-            select(TitleAvailability).where(TitleAvailability.title_id == title.id)
-        )
-        if row is not None and row.status not in (
-            AvailabilityStatus.MISSING.value,
-            AvailabilityStatus.UNAVAILABLE.value,
-        ):
-            # Already downloading or partly here; the request doesn't change it.
-            return AvailabilityStatus(row.status)
-
-        status = (
-            AvailabilityStatus.SEARCHING
-            if request.status == REQUEST_SENT
-            else AvailabilityStatus.REQUESTED
-        )
-        row, _ = await get_or_create(
-            db,
-            TitleAvailability,
-            defaults={"status": status.value, "monitored": True},
-            title_id=title.id,
-        )
-        row.status = status.value
-        row.synced_at = utcnow() - timedelta(days=1)
-        await db.flush()
-        return status
 
     # ------------------------------------------------------------------
     # The retry loop's half
@@ -484,19 +427,24 @@ class RequestService:
     # ------------------------------------------------------------------
 
     @staticmethod
-    async def pending_title_ids(db: AsyncSession) -> set[int]:
+    async def open_by_title(db: AsyncSession) -> dict[TitleKey, str]:
         """
-        Titles with a request that hasn't reached Sonarr/Radarr yet.
+        The status of every title's open request, for with_request.
 
-        This is what rule 3 of the status order reads. Deliberately not
-        per-user: availability is a fact about the server, so a title one
-        person has requested shows as requested to everybody, which is the
-        point of a shared library.
+        Deliberately not per-user: availability is a fact about the server, so
+        a title one person has requested shows as requested to everybody. A
+        sent request wins over a pending one for the same title.
         """
-        result = await db.scalars(
-            select(Request.title_id).where(Request.status == REQUEST_PENDING)
+        rows = await db.execute(
+            select(Request.namespace, Request.external_id, Request.status).where(
+                Request.status.in_(REQUEST_OPEN_STATUSES)
+            )
         )
-        return set(result)
+        found: dict[TitleKey, str] = {}
+        for namespace, external_id, status in rows:
+            if found.get((namespace, external_id)) != REQUEST_SENT:
+                found[(namespace, external_id)] = status
+        return found
 
     @staticmethod
     async def open_for_user(db: AsyncSession, user_id: int) -> list[Request]:
@@ -518,7 +466,7 @@ class RequestService:
         return list(result)
 
     @staticmethod
-    async def mark_available(db: AsyncSession, title_ids: set[int]) -> None:
+    async def mark_available(db: AsyncSession, keys: set[TitleKey]) -> None:
         """
         Close out requests for titles that have arrived.
 
@@ -526,11 +474,11 @@ class RequestService:
         The notification that goes with it is a later slice's; this is the
         state change it will read.
         """
-        if not title_ids:
+        if not keys:
             return
         requests = await db.scalars(
             select(Request).where(
-                Request.title_id.in_(title_ids),
+                _is_one_of(keys),
                 Request.status.in_(REQUEST_OPEN_STATUSES),
             )
         )
@@ -542,7 +490,7 @@ class RequestService:
 
     @staticmethod
     async def mark_cancelled(
-        db: AsyncSession, title_ids: set[int], evidence_age_seconds: float = 0.0
+        db: AsyncSession, keys: set[TitleKey], evidence_age_seconds: float = 0.0
     ) -> None:
         """
         Close out requests for titles that have gone from Sonarr/Radarr.
@@ -562,13 +510,13 @@ class RequestService:
                 reading predates the add and knows nothing about it - see
                 ``reconcile``.
         """
-        if not title_ids:
+        if not keys:
             return
         grace = get_settings().REQUEST_CANCELLED_AFTER_SECONDS
         cutoff = utcnow() - timedelta(seconds=max(grace, evidence_age_seconds))
         requests = await db.scalars(
             select(Request).where(
-                Request.title_id.in_(title_ids),
+                _is_one_of(keys),
                 Request.status == REQUEST_SENT,
                 Request.dispatched_at.is_not(None),
                 Request.dispatched_at <= cutoff,
@@ -581,7 +529,7 @@ class RequestService:
     @staticmethod
     async def reconcile(
         db: AsyncSession,
-        snapshots: dict[int, AvailabilitySnapshot],
+        snapshots: dict[TitleKey, AvailabilitySnapshot],
         evidence_age_seconds: float = 0.0,
     ) -> None:
         """
@@ -602,16 +550,21 @@ class RequestService:
           cached library snapshot can be minutes older than that.
 
         Args:
-            snapshots: Availability keyed by title id.
+            snapshots: Availability by title.
             evidence_age_seconds: How old that availability is. Zero for a read
                 taken now; ``LibrarySnapshot.age_seconds`` for a shared
                 snapshot, which is what lets one be passed here safely at all.
         """
         arrived = {
-            title_id for title_id, snapshot in snapshots.items() if snapshot.is_on_server
+            key for key, snapshot in snapshots.items() if snapshot.is_on_server
         }
         gone = {
-            title_id for title_id, snapshot in snapshots.items() if snapshot.is_off_server
+            key for key, snapshot in snapshots.items() if snapshot.is_off_server
         }
         await RequestService.mark_available(db, arrived)
         await RequestService.mark_cancelled(db, gone, evidence_age_seconds)
+
+
+def _is_one_of(keys: set[TitleKey]) -> ColumnElement[bool]:
+    """The filter for requests about any of these titles."""
+    return tuple_(Request.namespace, Request.external_id).in_(keys)

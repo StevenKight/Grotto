@@ -2,7 +2,7 @@
 test_browse.py
 
 The browse surfaces end to end: Home, the Featured views, and the Browse all
-grid, over stored titles, with Sonarr and Radarr faked.
+grid, with Sonarr and Radarr faked.
 
 What these guard, beyond "it returns 200":
 
@@ -20,9 +20,7 @@ import pytest
 from app.schemas.titles import TitleKind
 from app.services.browse import BrowseService
 from tests.conftest import (
-    movie_row,
     radarr_movie,
-    show_row,
     sonarr_episode,
     sonarr_series,
 )
@@ -33,75 +31,52 @@ from tests.conftest import (
 
 RADARR = [
     radarr_movie(1, 603, "The Matrix", year=1999, added="2026-02-01T00:00:00Z"),
-    radarr_movie(2, 604, "The Matrix Reloaded", year=2003, added="2026-01-01T00:00:00Z"),
+    radarr_movie(2, 604, "The Matrix Reloaded", year=2003, rating=6.9,
+        added="2026-01-01T00:00:00Z",
+   ),
     radarr_movie(3, 605, "Unsearched", has_file=False, added="2026-03-01T00:00:00Z"),
 ]
 
 SONARR = [
-    sonarr_series(11, 81189, "Breaking Bad", tmdb_id=1396, added="2026-02-02T00:00:00Z"),
+    sonarr_series(11, 81189, "Breaking Bad", added="2026-02-02T00:00:00Z"),
     sonarr_series(
-        12, 81190, "Half Here", tmdb_id=1397, have=4, total=10, added="2026-01-02T00:00:00Z"
+        12, 81190, "Half Here", have=4, total=10, rating=7.1, added="2026-01-02T00:00:00Z"
     ),
     sonarr_series(
-        13, 81191, "Cowboy Bebop", tmdb_id=1398, series_type="anime",
+        13, 81191, "Cowboy Bebop", series_type="anime",
+        genres=("Animation",), rating=8.7,
         added="2026-03-02T00:00:00Z",
     ),
 ]
 
-def stored_titles() -> list:
-    """A stored title for each of the above. Built fresh: rows are per session."""
-    return [
-        movie_row(),
-        movie_row(tmdb_id=604, title="The Matrix Reloaded", year=2003, tmdb_rating=6.9),
-        movie_row(tmdb_id=605, title="Unsearched", year=2021, tmdb_rating=5.0),
-        show_row(),
-        show_row(tmdb_id=1397, tvdb_id=81190, title="Half Here", tmdb_rating=7.1),
-        show_row(
-            tmdb_id=1398,
-            tvdb_id=81191,
-            title="Cowboy Bebop",
-            kind="anime",
-            genres=["Animation"],
-            tmdb_rating=8.7,
-        ),
-    ]
-
 
 @pytest.fixture
-async def server(fake_sonarr, fake_radarr, store):
-    """Both libraries, and a stored title for everything in them."""
+async def server(fake_sonarr, fake_radarr):
     fake_radarr(library=RADARR)
     fake_sonarr(library=SONARR)
-    await store(*stored_titles())
 
 
 @pytest.fixture
-async def anime_server(fake_sonarr, fake_radarr, store):
+async def anime_server(fake_sonarr, fake_radarr):
     """
     A server holding two anime films, one dubbed and one not.
 
-    Films rather than series on purpose: Radarr reports a movie's audio
-    languages in the library record itself, which is the only place a browse
-    page can learn them without a call per title.
+    Films: Radarr reports a movie's audio languages in the library record.
     """
+    # Radarr has no anime flag: Japanese animation is what counts.
+    anime = {"language": "Japanese", "genres": ("Animation",)}
     fake_radarr(
         library=[
             radarr_movie(
                 21, 700, "Dubbed Film", added="2026-02-01T00:00:00Z",
-                audio="Japanese / English",
+                audio="Japanese / English", **anime,
             ),
             radarr_movie(
-                22, 701, "Subbed Film", added="2026-01-01T00:00:00Z", audio="Japanese"
+                22, 701, "Subbed Film", added="2026-01-01T00:00:00Z", audio="Japanese", **anime
             ),
         ]
     )
     fake_sonarr(library=[])
-
-    anime = {"kind": "anime", "genres": ["Animation"]}
-    await store(
-        movie_row(tmdb_id=700, title="Dubbed Film", **anime),
-        movie_row(tmdb_id=701, title="Subbed Film", **anime),
-    )
 
 
 def row(payload: dict, row_id: str) -> dict:
@@ -382,6 +357,27 @@ class TestBrowseFilters:
         ).json()
         assert titles_in(dubbed) == ["Dubbed Film"]
 
+    async def test_dub_filter_reads_a_series_from_its_episodes(
+        self, client, user_headers, fake_sonarr, fake_radarr
+    ):
+        fake_radarr(library=[])
+        fake_sonarr(
+            library=[SONARR[2]], episodes=[sonarr_episode(1, with_file_info=True)]
+        )
+        payload = (
+            await client.get(
+                "/api/browse/anime", params={"audio": "dub"}, headers=user_headers
+            )
+        ).json()
+        assert titles_in(payload) == ["Cowboy Bebop"]
+
+    async def test_the_genre_menu_offers_what_this_kind_has(
+        self, client, user_headers, server
+    ):
+        payload = (await client.get("/api/browse/movie", headers=user_headers)).json()
+        assert payload["genres"] == ["Action", "Science Fiction"]
+
+
 class TestBrowsePaging:
     async def test_has_more_is_false_when_everything_fits(
         self, client, user_headers, server
@@ -423,46 +419,6 @@ class TestBrowsePaging:
         assert payload["has_more"] is False
 
 
-class TestLanguageCache:
-    async def test_a_browse_refresh_does_not_erase_known_languages(
-        self, client, user_headers, fake_sonarr, fake_radarr, store, db
-    ):
-        """
-        Sonarr reports languages per episode, so a library read - which is per
-        series - never carries them; only opening a title learns them. A
-        browse page must not write its empty answer over that, because
-        nothing would put it back until someone opened the title again.
-        """
-        from sqlalchemy import select
-
-        from app.db.models import Title, TitleAvailability
-
-        fake_radarr(library=[])
-        fake_sonarr(
-            library=SONARR,
-            episodes=[
-                sonarr_episode(1, episode_id=5001, with_file_info=True),
-            ],
-        )
-        await store(*stored_titles())
-
-        # Opening the title is what learns the languages.
-        detail = await client.get(
-            "/api/titles/1396", params={"kind": "show"}, headers=user_headers
-        )
-        assert detail.json()["audio_languages"] == ["English"]
-
-        await client.get("/api/browse/show", headers=user_headers)
-
-        title = await db.scalar(
-            select(Title).where(Title.tmdb_id == 1396, Title.tmdb_namespace == "tv")
-        )
-        row = await db.scalar(
-            select(TitleAvailability).where(TitleAvailability.title_id == title.id)
-        )
-        assert row.audio_languages == ["English"]
-
-
 class TestExternalCalls:
     async def test_a_second_browse_does_not_re_read_the_libraries(
         self, client, user_headers, server, mock_requests
@@ -477,15 +433,3 @@ class TestExternalCalls:
         await client.get("/api/browse/movie", headers=user_headers)
 
         assert len(mock_requests.calls) == after_first
-
-
-    async def test_a_library_title_with_no_stored_row_is_left_out(
-        self, client, user_headers, fake_sonarr, fake_radarr
-    ):
-        fake_radarr(library=RADARR)
-        fake_sonarr(library=SONARR)
-
-        response = await client.get("/api/home", headers=user_headers)
-        assert response.status_code == 200, response.text
-        assert response.json()["hero"] == []
-        assert row(response.json(), "new")["items"] == []

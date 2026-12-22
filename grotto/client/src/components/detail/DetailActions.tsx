@@ -84,8 +84,7 @@ export default function DetailActions({
           type="button"
           onClick={() =>
             play({
-              tmdbId: title.tmdb_id,
-              kind: title.kind,
+              titleId: title.title_id,
               season,
               episode,
               title: title.title,

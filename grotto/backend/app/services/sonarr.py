@@ -241,7 +241,7 @@ class SonarrClient:
             series_id: The Sonarr series id.
             include_episode_file: Ask Sonarr to inline each episode's file
                 record, which carries the quality and the media info the
-                detail page shows as "1080p · English 5.1".
+                detail page shows as "1080p · English 5.1", and its still.
 
         Returns:
             Raw Sonarr episode records, in Sonarr's order.
@@ -249,6 +249,7 @@ class SonarrClient:
         params: dict[str, Any] = {"seriesId": series_id}
         if include_episode_file:
             params["includeEpisodeFile"] = "true"
+            params["includeImages"] = "true"
         return self._request("GET", "/episode", params=params) or []
 
     def get_series_by_id(self, series_id: int) -> SeriesResult:

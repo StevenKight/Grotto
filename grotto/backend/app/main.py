@@ -2,12 +2,14 @@ import asyncio
 from contextlib import asynccontextmanager, suppress
 
 import yaml
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 
 from app.config import IS_TESTING, get_settings
 from app.db.database import AsyncSessionLocal, engine
 from app.routes import router
+from app.services.library import LibraryUnavailableError, TitleNotFoundError
 from app.services.requests import RequestService
 from app.services.stream import HlsService, MediaFileService
 from app.utils.logger import setup_logger
@@ -147,6 +149,18 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+
+@app.exception_handler(TitleNotFoundError)
+async def title_not_found(_: Request, error: TitleNotFoundError) -> JSONResponse:
+    return JSONResponse({"detail": str(error)}, status_code=404)
+
+
+@app.exception_handler(LibraryUnavailableError)
+async def library_unavailable(_: Request, error: LibraryUnavailableError) -> JSONResponse:
+    return JSONResponse({"detail": str(error)}, status_code=503)
+
 
 # Include router
 app.include_router(router, prefix="/api")

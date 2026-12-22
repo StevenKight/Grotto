@@ -5,19 +5,16 @@ Routes for the signed-in user's own state: My list and ratings.
 
 Endpoints:
     GET    /me/list               - The My list page
-    PUT    /me/list/{tmdb_id}     - Save a title
-    DELETE /me/list/{tmdb_id}     - Remove a title
-    PUT    /me/ratings/{tmdb_id}  - Rate a title
-    DELETE /me/ratings/{tmdb_id}  - Clear a rating
+    PUT    /me/list/{title_id}    - Save a title
+    DELETE /me/list/{title_id}    - Remove a title
+    PUT    /me/ratings/{title_id} - Rate a title
+    DELETE /me/ratings/{title_id} - Clear a rating
     PUT    /me/progress           - Record how far through a file the viewer is
     DELETE /me/progress/{file_id} - Forget a file's progress ("Start over")
     GET    /me/preferences        - The player settings they want remembered
     PUT    /me/preferences        - Change some of them
 
-The title routes all take a required `kind`, for the same reason the title
-endpoints do: TMDB numbers movies and TV separately, so an id alone doesn't
-identify a title. The caller always knows which it has, because the card it
-came from said so.
+Titles are named by the id on their card, e.g. "movie-603" or "tv-81189".
 
 The writes are idempotent. Pressing + twice is the same as pressing it once,
 and Undo on a removal is a PUT carrying the original `added_at` - which is what
@@ -44,21 +41,13 @@ from app.schemas.me import (
     RatingResponse,
 )
 from app.schemas.play import Preferences, ProgressRequest, ProgressResponse
-from app.schemas.titles import TitleKind
+from app.schemas.titles import TitleId, TitleKind, title_key
+from app.services.library import ServerLibrary
 from app.services.progress import PreferencesService, WatchProgressService
 from app.services.stream import StreamError, StreamService
-from app.services.titles import TitleNotFoundError, TitleService
 from app.services.user_state import ListService, RatingService
 
 router = APIRouter(prefix="/me", tags=["me"])
-
-KindQuery = Query(
-    description=(
-        "Which TMDB namespace the id belongs to. Required: TMDB numbers "
-        "movies and TV separately, so an id alone is ambiguous."
-    )
-)
-
 
 def get_list_service() -> ListService:
     return ListService()
@@ -68,8 +57,8 @@ def get_rating_service() -> RatingService:
     return RatingService()
 
 
-def get_title_service() -> TitleService:
-    return TitleService()
+def get_server_library() -> ServerLibrary:
+    return ServerLibrary()
 
 
 def get_progress_service() -> WatchProgressService:
@@ -78,20 +67,6 @@ def get_progress_service() -> WatchProgressService:
 
 def get_stream_service() -> StreamService:
     return StreamService()
-
-
-async def _resolve(
-    db: AsyncSession, service: TitleService, tmdb_id: int, kind: TitleKind
-):
-    """
-    The `titles` row these routes hang off.
-
-    A 404 for a title Grotto has no row for.
-    """
-    try:
-        return await service.resolve_title(db, tmdb_id, kind)
-    except TitleNotFoundError as e:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
 
 
 # ---------------------------------------------------------------------------
@@ -123,10 +98,9 @@ async def get_my_list(
     )
 
 
-@router.put("/list/{tmdb_id}", response_model=ListItemResponse)
+@router.put("/list/{title_id}", response_model=ListItemResponse)
 async def add_to_my_list(
-    tmdb_id: int,
-    kind: TitleKind = KindQuery,
+    title_id: TitleId,
     added_at: datetime | None = Query(
         default=None,
         description=(
@@ -136,46 +110,37 @@ async def add_to_my_list(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
     service: ListService = Depends(get_list_service),
-    titles: TitleService = Depends(get_title_service),
+    library: ServerLibrary = Depends(get_server_library),
 ):
     """
     Save a title. Idempotent.
 
     Raises:
-        HTTPException: 404 if Grotto has no such title.
+        HTTPException: 404 if there is no such title.
     """
-    title = await _resolve(db, titles, tmdb_id, kind)
+    title = await library.title(title_key(title_id))
     row = await service.add(db, current_user.id, title, added_at=added_at)
     await db.commit()
     return ListItemResponse(
-        tmdb_id=title.tmdb_id,
-        kind=title.kind,
+        title_id=title_id,
         in_my_list=True,
         added_at=row.added_at,
     )
 
 
-@router.delete("/list/{tmdb_id}", response_model=ListItemResponse)
+@router.delete("/list/{title_id}", response_model=ListItemResponse)
 async def remove_from_my_list(
-    tmdb_id: int,
-    kind: TitleKind = KindQuery,
+    title_id: TitleId,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
     service: ListService = Depends(get_list_service),
-    titles: TitleService = Depends(get_title_service),
 ):
     """
     Remove a title from the list. Idempotent.
-
-    Raises:
-        HTTPException: 404 if Grotto has no such title.
     """
-    title = await _resolve(db, titles, tmdb_id, kind)
-    await service.remove(db, current_user.id, title)
+    await service.remove(db, current_user.id, title_key(title_id))
     await db.commit()
-    return ListItemResponse(
-        tmdb_id=title.tmdb_id, kind=title.kind, in_my_list=False, added_at=None
-    )
+    return ListItemResponse(title_id=title_id, in_my_list=False)
 
 
 # ---------------------------------------------------------------------------
@@ -183,48 +148,41 @@ async def remove_from_my_list(
 # ---------------------------------------------------------------------------
 
 
-@router.put("/ratings/{tmdb_id}", response_model=RatingResponse)
+@router.put("/ratings/{title_id}", response_model=RatingResponse)
 async def rate_title(
-    tmdb_id: int,
+    title_id: TitleId,
     body: RatingRequest,
-    kind: TitleKind = KindQuery,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
     service: RatingService = Depends(get_rating_service),
-    titles: TitleService = Depends(get_title_service),
 ):
     """
     Rate a title: Hate -2, Dislike -1, Like 1, Love 2.
 
     Raises:
-        HTTPException: 404 if Grotto has no such title, 422 if the value isn't
+        HTTPException: 422 if the value isn't
             one of the four levels.
     """
-    title = await _resolve(db, titles, tmdb_id, kind)
-    row = await service.set(db, current_user.id, title, body.value)
+    row = await service.set(
+        db, current_user.id, title_key(title_id), body.value
+    )
     await db.commit()
-    return RatingResponse(tmdb_id=title.tmdb_id, kind=title.kind, value=row.value)
+    return RatingResponse(title_id=title_id, value=row.value)
 
 
-@router.delete("/ratings/{tmdb_id}", response_model=RatingResponse)
+@router.delete("/ratings/{title_id}", response_model=RatingResponse)
 async def clear_rating(
-    tmdb_id: int,
-    kind: TitleKind = KindQuery,
+    title_id: TitleId,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
     service: RatingService = Depends(get_rating_service),
-    titles: TitleService = Depends(get_title_service),
 ):
     """
     Clear a rating. Idempotent.
-
-    Raises:
-        HTTPException: 404 if Grotto has no such title.
     """
-    title = await _resolve(db, titles, tmdb_id, kind)
-    await service.clear(db, current_user.id, title)
+    await service.clear(db, current_user.id, title_key(title_id))
     await db.commit()
-    return RatingResponse(tmdb_id=title.tmdb_id, kind=title.kind, value=None)
+    return RatingResponse(title_id=title_id, value=None)
 
 
 # ---------------------------------------------------------------------------

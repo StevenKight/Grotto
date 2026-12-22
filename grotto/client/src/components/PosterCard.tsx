@@ -99,7 +99,7 @@ export default function PosterCard({
 
         <button
           type="button"
-          onClick={() => open(item.tmdb_id, item.kind)}
+          onClick={() => open(item.title_id)}
           aria-label={item.title}
           className="absolute inset-0 z-1 rounded-card focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
         />

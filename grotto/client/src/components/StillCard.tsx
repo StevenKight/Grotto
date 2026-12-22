@@ -39,8 +39,7 @@ export default function StillCard({
 
   const resume = () =>
     play({
-      tmdbId: item.tmdb_id,
-      kind: item.kind,
+      titleId: item.title_id,
       season: progress?.season ?? null,
       episode: progress?.episode ?? null,
       title: item.title,
@@ -134,7 +133,7 @@ export default function StillCard({
             </button>
             <button
               type="button"
-              onClick={() => open(item.tmdb_id, item.kind)}
+              onClick={() => open(item.title_id)}
               aria-label={`More about ${item.title}`}
               className="grid size-8 place-items-center rounded-full border-[1.5px] border-white/42 bg-bg/60 text-fg transition-colors hover:border-fg hover:bg-white/10"
             >

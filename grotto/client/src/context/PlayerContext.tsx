@@ -6,7 +6,6 @@ import {
   useState,
   type ReactNode,
 } from 'react'
-import type { TitleKind } from '@/api'
 
 /**
  * What the player is playing, if anything.
@@ -30,8 +29,7 @@ import type { TitleKind } from '@/api'
  */
 
 export interface PlayerTarget {
-  tmdbId: number
-  kind: TitleKind
+  titleId: string
   /** Series only. Both are set together or neither is. */
   season?: number | null
   episode?: number | null

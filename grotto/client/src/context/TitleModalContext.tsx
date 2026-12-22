@@ -8,12 +8,11 @@ import {
   type ReactNode,
 } from 'react'
 import { useLocation, useNavigate } from 'react-router'
-import type { TitleKind } from '@/api'
 
 /**
  * Which title the detail modal is showing, if any.
  *
- * The modal used to be a route (`/title/:tmdbId`). That made it linkable, but
+ * The modal used to be a route (`/title/:id`). That made it linkable, but
  * it also meant opening a title *replaced* the page underneath: Home
  * unmounted, lost its data, and refetched the whole thing on the way back,
  * which is the flash. A modal that covers the page has to leave the page
@@ -35,8 +34,7 @@ import type { TitleKind } from '@/api'
  */
 
 export interface TitleModalTarget {
-  tmdbId: number
-  kind: TitleKind
+  titleId: string
   /**
    * How many modals deep this one is, counting from 1.
    *
@@ -53,7 +51,7 @@ export interface TitleModalTarget {
 interface TitleModalContextValue {
   /** The title the modal is showing, or null when it's closed. */
   target: TitleModalTarget | null
-  open: (tmdbId: number, kind: TitleKind) => void
+  open: (titleId: string) => void
   /** Dismisses the modal, however many titles deep it is. */
   close: () => void
   /** Returns to the title this one was opened from. */
@@ -89,9 +87,9 @@ export function TitleModalProvider({ children }: { children: ReactNode }) {
   }, [target])
 
   const open = useCallback(
-    (tmdbId: number, kind: TitleKind) =>
+    (titleId: string) =>
       navigate(here, {
-        state: { ...state, [STATE_KEY]: { tmdbId, kind, depth: depth + 1 } },
+        state: { ...state, [STATE_KEY]: { titleId, depth: depth + 1 } },
         // The page underneath keeps its scroll position, because it is still
         // the page: only the entry it is shown under has changed.
         preventScrollReset: true,

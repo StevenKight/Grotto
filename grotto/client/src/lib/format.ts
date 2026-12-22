@@ -6,9 +6,12 @@
  * Null rather than a placeholder URL: the caller knows what an empty poster
  * slot should look like, and it isn't a broken image.
  */
-// shortcut: paths stored from TMDB ("/abc.jpg") show no art, serve Sonarr/Radarr images as full URLs next
-export function artUrl(path: string | null | undefined): string | null {
-  return path?.startsWith('http') ? path : null
+export function artUrl(
+  path: string | null | undefined,
+  size: 'w780' | 'w1280' = 'w780',
+): string | null {
+  // Radarr links TMDB's full-size originals, which are megabytes each.
+  return path?.startsWith('http') ? path.replace('/t/p/original/', `/t/p/${size}/`) : null
 }
 
 /** A youtube-nocookie embed URL for a trailer key. */

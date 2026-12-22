@@ -15,7 +15,7 @@ from datetime import date
 
 from pydantic import BaseModel, Field
 
-from app.schemas.titles import Availability, TitleKind
+from app.schemas.titles import Availability, TitleId, TitleKind
 from app.services.availability import EpisodeStatus
 
 
@@ -28,8 +28,7 @@ class PlayRequest(BaseModel):
     "original" means direct play where the browser can manage it.
     """
 
-    tmdb_id: int
-    kind: TitleKind
+    title_id: TitleId
     season: int | None = None
     episode: int | None = None
     quality: str = Field(
@@ -134,7 +133,7 @@ class PlayStart(BaseModel):
     )
     title: str
     kind: TitleKind
-    tmdb_id: int
+    title_id: TitleId
     year: int | None = None
     certification: str | None = None
     backdrop_path: str | None = None

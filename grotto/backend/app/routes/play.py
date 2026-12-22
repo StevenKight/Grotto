@@ -37,7 +37,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.db.database import get_db
-from app.db.models import PLAY_DIRECT, MediaFile, Title, User
+from app.db.models import PLAY_DIRECT, MediaFile, User
 from app.routes.auth import get_current_user
 from app.schemas.play import (
     AudioTrack,
@@ -48,10 +48,11 @@ from app.schemas.play import (
     QualityOption,
     SubtitleTrack,
 )
-from app.schemas.titles import TitleKind
-from app.services.availability import EpisodeStatus
+from app.schemas.titles import TitleKind, title_key
+from app.services.availability import EpisodeAvailability, EpisodeStatus
+from app.services.library import ServerLibrary, TitleKey
 from app.services.probe import ProbeResult
-from app.services.progress import NextEpisodeRef, WatchProgressService
+from app.services.progress import WatchProgressService, find_episode, next_episode
 from app.services.stream import (
     QUALITY_PRESETS,
     ByteRange,
@@ -69,7 +70,7 @@ from app.services.stream import (
     verify,
 )
 from app.services.subtitles import SubtitleError, SubtitleService
-from app.services.titles import TitleNotFoundError, availability_of
+from app.services.titles import availability_of
 
 router = APIRouter(tags=["play"])
 
@@ -86,6 +87,10 @@ PLAYABLE_EPISODE_STATUSES = (EpisodeStatus.READY,)
 
 def get_stream_service() -> StreamService:
     return StreamService()
+
+
+def get_server_library() -> ServerLibrary:
+    return ServerLibrary()
 
 
 def get_hls_service() -> HlsService:
@@ -154,6 +159,7 @@ async def start_play(
     db: AsyncSession = Depends(get_db),
     service: StreamService = Depends(get_stream_service),
     progress: WatchProgressService = Depends(get_progress_service),
+    library: ServerLibrary = Depends(get_server_library),
 ):
     """
     Everything the player needs to open, in one call.
@@ -163,16 +169,12 @@ async def start_play(
     viewer got to last time.
 
     Raises:
-        HTTPException: 404 if Grotto has no such title, 409 if there is nothing
+        HTTPException: 404 if there is no such title, 409 if there is nothing
             playable on the server, 503 if streaming isn't configured.
     """
+    key = title_key(body.title_id)
     try:
-        title = await service.resolve_title(db, body.tmdb_id, body.kind)
-    except TitleNotFoundError as e:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(e))
-
-    try:
-        media_file = await service.media_file(db, title, body.season, body.episode)
+        media_file = await service.media_file(db, key, body.season, body.episode)
     except StreamError as e:
         # 409 rather than 404: the title exists and the request is well formed;
         # the server just hasn't got the file. That is the difference the
@@ -185,10 +187,10 @@ async def start_play(
     try:
         payload = await _play_start(
             db,
-            service,
+            library,
             progress,
             current_user.id,
-            title,
+            key,
             media_file,
             quality,
             mode,
@@ -207,10 +209,10 @@ async def start_play(
 
 async def _play_start(
     db: AsyncSession,
-    service: StreamService,
+    library: ServerLibrary,
     progress: WatchProgressService,
     user_id: int,
-    title: Title,
+    key: TitleKey,
     media_file: MediaFile,
     quality: str,
     mode: str,
@@ -240,16 +242,16 @@ async def _play_start(
     sub_signature, sub_expires = sign_for(user_id, media_file.id, RESOURCE_SUBTITLE)
     sub_auth = f"sig={sub_signature}&exp={sub_expires}&u={user_id}"
 
-    availability_row = (
-        await service.titles.stored_availability(db, [title.id])
-    ).get(title.id)
-
-    upcoming = await progress.next_episode(db, title, season, episode)
-    episode_row = (
-        await MediaFileService.episode_row(db, title.id, season, episode)
-        if season is not None and episode is not None
-        else None
-    )
+    entry = (await library.snapshot()).entries.get(key)
+    if entry is None:
+        # The file was just found in Sonarr/Radarr, so the cached copy is behind.
+        library.invalidate()
+        entry = (await library.snapshot()).entries.get(key)
+    if entry is None:
+        raise StreamError("Sonarr or Radarr stopped answering. Try again shortly.")
+    title = entry.title
+    snapshot = await library.with_episodes(entry)
+    current = find_episode(snapshot.episodes, season, episode)
 
     return PlayStart(
         file_id=media_file.id,
@@ -258,14 +260,14 @@ async def _play_start(
         expires_at=expires_at,
         title=title.title,
         kind=TitleKind(title.kind),
-        tmdb_id=title.tmdb_id,
+        title_id=title.title_id,
         year=title.year,
         certification=title.certification,
         backdrop_path=title.backdrop_path,
         duration_s=media_file.duration_s,
         quality=quality,
         qualities=[QualityOption(**option) for option in available_qualities(media_file)],
-        source_quality=availability_row.quality if availability_row else None,
+        source_quality=snapshot.quality,
         audio_tracks=_audio_tracks(probe),
         subtitle_tracks=_subtitle_tracks(probe, media_file.id, prefix, sub_auth),
         markers=Markers(
@@ -273,13 +275,15 @@ async def _play_start(
             intro_end_s=media_file.intro_end_s,
             credits_start_s=media_file.credits_start_s,
         ),
-        resume_position_s=await progress.resume_position(db, user_id, media_file.id),
+        resume_position_s=await progress.resume_position(db, user_id, media_file),
         season=season,
         episode=episode,
-        episode_name=episode_row.name if episode_row is not None else None,
-        still_path=episode_row.still_path if episode_row is not None else None,
-        next_episode=_next_episode(upcoming),
-        availability=availability_of(availability_row),
+        episode_name=current.name if current else None,
+        still_path=current.still_path if current else None,
+        next_episode=_next_episode(
+            next_episode(snapshot.episodes, media_file.season, media_file.episode)
+        ),
+        availability=availability_of(snapshot),
     )
 
 
@@ -322,7 +326,7 @@ def _subtitle_tracks(
     ]
 
 
-def _next_episode(upcoming: NextEpisodeRef | None) -> NextEpisode | None:
+def _next_episode(upcoming: EpisodeAvailability | None) -> NextEpisode | None:
     """The next-episode reference as the end card reads it."""
     if upcoming is None:
         return None

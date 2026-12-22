@@ -80,9 +80,8 @@ class Settings(BaseSettings):
     RADARR_ROOT_FOLDER: str = "/media/movies"
 
     # Availability cache
-    # A title_availability row older than this is re-read from Sonarr/Radarr
-    # the next time someone opens the title. There is no background sweep yet:
-    # availability is written through on demand.
+    # What was read about one title, its episodes included, is read again from
+    # Sonarr/Radarr once it is older than this and someone opens the title.
     AVAILABILITY_TTL_SECONDS: int = 60
     # How long one read of the whole Sonarr/Radarr library is reused. The
     # browse surfaces need every title's availability at once, which is one

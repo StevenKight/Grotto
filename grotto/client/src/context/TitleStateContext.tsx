@@ -9,14 +9,14 @@ import {
   type ReactNode,
 } from 'react'
 import {
-  addToMyListApiMeListTmdbIdPut as addToList,
-  clearRatingApiMeRatingsTmdbIdDelete as clearRatingCall,
+  addToMyListApiMeListTitleIdPut as addToList,
+  clearRatingApiMeRatingsTitleIdDelete as clearRatingCall,
   createRequestApiRequestsPost as createRequest,
   getAvailabilityApiTitlesAvailabilityPost as getAvailability,
-  rateTitleApiMeRatingsTmdbIdPut as rateTitle,
-  removeFromMyListApiMeListTmdbIdDelete as removeFromList,
+  rateTitleApiMeRatingsTitleIdPut as rateTitle,
+  removeFromMyListApiMeListTitleIdDelete as removeFromList,
 } from '@/api'
-import type { Availability, AvailabilityStatus, TitleCard, TitleKind } from '@/api'
+import type { Availability, AvailabilityStatus, TitleCard } from '@/api'
 import { useToast } from '@/context/ToastContext'
 
 /**
@@ -43,12 +43,8 @@ import { useToast } from '@/context/ToastContext'
  * rather than off the card it was handed.
  */
 
-/** A title's identity. The same TMDB id can be both a film and a series. */
+/** A title's identity, the API's `title_id`: "movie-603" or "tv-81189". */
 export type TitleKey = string
-
-export function titleKey(tmdbId: number, kind: TitleKind): TitleKey {
-  return `${kind}-${tmdbId}`
-}
 
 /** The per-title state this store overrides, all fields optional. */
 interface TitleOverride {
@@ -80,23 +76,22 @@ export interface ResolvedTitle {
 
 interface TitleStateContextValue {
   /** A card's fields with anything changed since page load applied. */
-  resolve: (item: Pick<TitleCard, 'tmdb_id' | 'kind' | 'in_my_list' | 'my_rating' | 'availability'>) => ResolvedTitle
+  resolve: (item: Pick<TitleCard, 'title_id' | 'in_my_list' | 'my_rating' | 'availability'>) => ResolvedTitle
   toggleList: (item: ListTarget) => Promise<void>
   request: (item: RequestTarget) => Promise<void>
   requestEpisodes: (item: RequestTarget, episodes: [number, number][]) => Promise<void>
   rate: (item: RateTarget, value: number) => Promise<void>
   /** Applies state the page fetched itself, e.g. after a Request all. */
-  apply: (tmdbId: number, kind: TitleKind, override: TitleOverride) => void
+  apply: (titleId: TitleKey, override: TitleOverride) => void
   /**
    * Adds a title to the availability poll until the returned function is
    * called. Use the `useAvailabilityWatch` hook rather than this directly.
    */
-  watch: (tmdbId: number, kind: TitleKind) => () => void
+  watch: (titleId: TitleKey) => () => void
 }
 
 interface ListTarget {
-  tmdb_id: number
-  kind: TitleKind
+  title_id: TitleKey
   title: string
   /** Where the toggle starts from, which the card already knows. */
   in_my_list: boolean
@@ -105,16 +100,14 @@ interface ListTarget {
 }
 
 interface RequestTarget {
-  tmdb_id: number
-  kind: TitleKind
+  title_id: TitleKey
   title: string
   /** The badge's current status, so a failed request can put it back. */
   status: AvailabilityStatus
 }
 
 interface RateTarget {
-  tmdb_id: number
-  kind: TitleKind
+  title_id: TitleKey
   title: string
   my_rating: number | null
 }
@@ -142,14 +135,13 @@ export function TitleStateProvider({ children }: { children: ReactNode }) {
   }, [])
 
   const apply = useCallback(
-    (tmdbId: number, kind: TitleKind, override: TitleOverride) =>
-      merge(titleKey(tmdbId, kind), override),
+    (titleId: TitleKey, override: TitleOverride) => merge(titleId, override),
     [merge],
   )
 
   const resolve = useCallback<TitleStateContextValue['resolve']>(
     (item) => {
-      const override = overrides[titleKey(item.tmdb_id, item.kind)] ?? {}
+      const override = overrides[item.title_id] ?? {}
       const availability = { ...item.availability, ...override.availability }
       return {
         in_my_list: override.in_my_list ?? item.in_my_list ?? false,
@@ -167,7 +159,7 @@ export function TitleStateProvider({ children }: { children: ReactNode }) {
 
   const toggleList = useCallback(
     async (item: ListTarget) => {
-      const key = titleKey(item.tmdb_id, item.kind)
+      const key = item.title_id
       // What it is toggling *from* comes from the caller, which has already
       // resolved it. Reading it back out of the store here would mean either
       // depending on the store - making every handler on the page stale
@@ -180,8 +172,7 @@ export function TitleStateProvider({ children }: { children: ReactNode }) {
       try {
         if (wasListed) {
           await removeFromList({
-            path: { tmdb_id: item.tmdb_id },
-            query: { kind: item.kind },
+            path: { title_id: item.title_id },
             throwOnError: true,
           })
           showToast(
@@ -194,16 +185,15 @@ export function TitleStateProvider({ children }: { children: ReactNode }) {
                 // Restores the original save date, so undoing a removal
                 // doesn't move the title to the top of My list.
                 addToList({
-                  path: { tmdb_id: item.tmdb_id },
-                  query: { kind: item.kind, added_at: savedAt ?? undefined },
+                  path: { title_id: item.title_id },
+                  query: { added_at: savedAt ?? undefined },
                 }).catch(() => merge(key, { in_my_list: false }))
               },
             },
           )
         } else {
           const { data } = await addToList({
-            path: { tmdb_id: item.tmdb_id },
-            query: { kind: item.kind },
+            path: { title_id: item.title_id },
             throwOnError: true,
           })
           merge(key, { in_my_list: true, added_at: data?.added_at ?? null })
@@ -231,7 +221,7 @@ export function TitleStateProvider({ children }: { children: ReactNode }) {
       body: { scope: string; episodes?: [number, number][] },
       successMessage: ReactNode,
     ) => {
-      const key = titleKey(item.tmdb_id, item.kind)
+      const key = item.title_id
       const previous = item.status
 
       // Only a whole-title request changes the title's own badge. Asking for
@@ -242,8 +232,7 @@ export function TitleStateProvider({ children }: { children: ReactNode }) {
       try {
         const { data } = await createRequest({
           body: {
-            tmdb_id: item.tmdb_id,
-            kind: item.kind,
+            title_id: item.title_id,
             scope: body.scope,
             seasons: [],
             episodes: body.episodes ?? [],
@@ -288,7 +277,7 @@ export function TitleStateProvider({ children }: { children: ReactNode }) {
 
   const rate = useCallback(
     async (item: RateTarget, value: number) => {
-      const key = titleKey(item.tmdb_id, item.kind)
+      const key = item.title_id
       const previous = item.my_rating
       // Pressing the level you already chose clears it, which is how the
       // control says "actually, no opinion".
@@ -300,15 +289,13 @@ export function TitleStateProvider({ children }: { children: ReactNode }) {
       try {
         if (cleared) {
           await clearRatingCall({
-            path: { tmdb_id: item.tmdb_id },
-            query: { kind: item.kind },
+            path: { title_id: item.title_id },
             throwOnError: true,
           })
           showToast('Rating cleared.')
         } else {
           await rateTitle({
-            path: { tmdb_id: item.tmdb_id },
-            query: { kind: item.kind },
+            path: { title_id: item.title_id },
             body: { value },
             throwOnError: true,
           })
@@ -393,15 +380,14 @@ function useAvailabilityPoll(merge: (key: TitleKey, override: TitleOverride) => 
   // should stay watched until the last of them is gone. The count lives in a
   // ref and the *key list* in state, so mounting a second card for a title
   // already being watched doesn't restart the loop.
-  const counts = useRef(new Map<TitleKey, { count: number; tmdb_id: number; kind: TitleKind }>())
+  const counts = useRef(new Map<TitleKey, { count: number }>())
   const [watching, setWatching] = useState<TitleKey[]>([])
 
-  const watch = useCallback((tmdbId: number, kind: TitleKind) => {
-    const key = titleKey(tmdbId, kind)
+  const watch = useCallback((key: TitleKey) => {
     const entry = counts.current.get(key)
     if (entry) entry.count += 1
     else {
-      counts.current.set(key, { count: 1, tmdb_id: tmdbId, kind })
+      counts.current.set(key, { count: 1 })
       setWatching((current) => [...current, key])
     }
 
@@ -427,15 +413,15 @@ function useAvailabilityPoll(merge: (key: TitleKey, override: TitleOverride) => 
     let timer = 0
 
     const read = async () => {
-      const titles = [...counts.current.values()]
+      const titles = [...counts.current.keys()]
         .slice(0, POLL_BATCH_LIMIT)
-        .map(({ tmdb_id, kind }) => ({ tmdb_id, kind }))
+        .map((title_id) => ({ title_id }))
       if (!titles.length) return
 
       const { data } = await getAvailability({ body: { titles } })
       if (stopped || !data) return
       for (const entry of data.items) {
-        merge(titleKey(entry.tmdb_id, entry.kind), { availability: entry.availability })
+        merge(entry.title_id, { availability: entry.availability })
       }
     }
 
@@ -482,16 +468,16 @@ function useAvailabilityPoll(merge: (key: TitleKey, override: TitleOverride) => 
  * so the cost is one effect per card rather than any traffic.
  */
 export function useAvailabilityWatch(
-  item: Pick<TitleCard, 'tmdb_id' | 'kind' | 'in_my_list' | 'my_rating' | 'availability'>,
+  item: Pick<TitleCard, 'title_id' | 'in_my_list' | 'my_rating' | 'availability'>,
 ): void {
   const { resolve, watch } = useTitleState()
-  const { tmdb_id, kind } = item
+  const { title_id } = item
   const transient = TRANSIENT_STATUSES.includes(resolve(item).status)
 
   useEffect(() => {
     if (!transient) return
-    return watch(tmdb_id, kind)
-  }, [transient, tmdb_id, kind, watch])
+    return watch(title_id)
+  }, [transient, title_id, watch])
 }
 
 /**

@@ -1,7 +1,7 @@
 """
 test_requests.py
 
-POST /requests end to end, with Sonarr, Radarr, and TMDB all faked.
+POST /requests end to end, with Sonarr and Radarr faked.
 
 What these guard, beyond "it returns 200":
 
@@ -30,16 +30,13 @@ from app.db.models import (
     REQUEST_PENDING,
     REQUEST_SENT,
     Request,
-    Title,
-    TitleAvailability,
     utcnow,
 )
 from app.services.library import snapshot_cache
 from app.services.requests import RequestService
 from tests.conftest import (
     SONARR_LOOKUP,
-    movie_row,
-    show_row,
+    UNKNOWN_ID,
     sonarr_episode,
     sonarr_series,
 )
@@ -47,7 +44,6 @@ from tests.conftest import (
 # A show the faked Sonarr knows about but doesn't have, so requesting it is a
 # real add rather than a no-op.
 GOT_TVDB = SONARR_LOOKUP["tvdbId"]
-GOT_TMDB = 1399
 
 
 def calls_to(mock_requests, method: str, path: str) -> list:
@@ -72,15 +68,15 @@ def query_of(call) -> dict:
 class TestAccess:
     async def test_requesting_needs_a_token(self, client, mock_requests):
         response = await client.post(
-            "/api/requests", json={"tmdb_id": 603, "kind": "movie"}
+            "/api/requests", json={"title_id": "movie-603"}
         )
         assert response.status_code == 401
         assert not mock_requests.calls
 
-    async def test_kind_is_required(self, client, user_headers, mock_requests):
-        """A TMDB id alone doesn't say whether it means a film or a series."""
+    async def test_a_bare_number_is_refused(self, client, user_headers, mock_requests):
+        """A number alone doesn't say whether it means a film or a series."""
         response = await client.post(
-            "/api/requests", json={"tmdb_id": 603}, headers=user_headers
+            "/api/requests", json={"title_id": "603"}, headers=user_headers
         )
         assert response.status_code == 422
         assert not mock_requests.calls
@@ -88,7 +84,7 @@ class TestAccess:
     async def test_scope_must_be_one_we_know(self, client, user_headers):
         response = await client.post(
             "/api/requests",
-            json={"tmdb_id": 603, "kind": "movie", "scope": "everything"},
+            json={"title_id": "movie-603", "scope": "everything"},
             headers=user_headers,
         )
         assert response.status_code == 422
@@ -101,8 +97,7 @@ class TestAccess:
 
 class TestRequestingAMovie:
     @pytest.fixture(autouse=True)
-    async def _fakes(self, store, fake_radarr, fake_sonarr):
-        await store(movie_row(tmdb_id=27205))
+    async def _fakes(self, fake_radarr, fake_sonarr):
         fake_radarr()
         fake_sonarr()
 
@@ -111,14 +106,14 @@ class TestRequestingAMovie:
     ):
         response = await client.post(
             "/api/requests",
-            json={"tmdb_id": 27205, "kind": "movie"},
+            json={"title_id": "movie-27205"},
             headers=user_headers,
         )
         assert response.status_code == 200, response.text
 
         lookups = calls_to(mock_requests, "GET", "/movie/lookup/tmdb")
-        assert len(lookups) == 1
-        assert query_of(lookups[0])["tmdbId"] == ["27205"]
+        assert lookups
+        assert all(query_of(call)["tmdbId"] == ["27205"] for call in lookups)
 
         # The text search is never touched.
         assert not calls_to(mock_requests, "GET", "/movie/lookup")
@@ -127,7 +122,7 @@ class TestRequestingAMovie:
     async def test_it_reports_the_new_availability(self, client, user_headers):
         response = await client.post(
             "/api/requests",
-            json={"tmdb_id": 27205, "kind": "movie"},
+            json={"title_id": "movie-27205"},
             headers=user_headers,
         )
         body = response.json()
@@ -143,7 +138,7 @@ class TestRequestingAMovie:
     ):
         await client.post(
             "/api/requests",
-            json={"tmdb_id": 27205, "kind": "movie"},
+            json={"title_id": "movie-27205"},
             headers=user_headers,
         )
 
@@ -155,16 +150,15 @@ class TestRequestingAMovie:
         assert payload["addOptions"]["searchForMovie"] is True
 
     async def test_a_movie_already_in_radarr_is_not_added_twice(
-        self, client, user_headers, mock_requests, store
+        self, client, user_headers, mock_requests
     ):
         """
         Requesting something the server already has is a normal thing to do -
         a stale card, two people at once - and must not be an error.
         """
-        await store(movie_row())
 
         response = await client.post(
-            "/api/requests", json={"tmdb_id": 603, "kind": "movie"}, headers=user_headers
+            "/api/requests", json={"title_id": "movie-603"}, headers=user_headers
         )
 
         assert response.status_code == 200, response.text
@@ -179,8 +173,7 @@ class TestRequestingAMovie:
 
 class TestRequestingAShow:
     @pytest.fixture(autouse=True)
-    async def _fakes(self, store, fake_radarr, fake_sonarr):
-        await store(show_row(tmdb_id=GOT_TMDB, tvdb_id=GOT_TVDB))
+    async def _fakes(self, fake_radarr, fake_sonarr):
         fake_radarr()
         self.sonarr = fake_sonarr
 
@@ -189,33 +182,15 @@ class TestRequestingAShow:
 
         response = await client.post(
             "/api/requests",
-            json={"tmdb_id": GOT_TMDB, "kind": "show"},
+            json={"title_id": f"tv-{GOT_TVDB}"},
             headers=user_headers,
         )
         assert response.status_code == 200, response.text
 
         lookups = calls_to(mock_requests, "GET", "/series/lookup")
-        assert len(lookups) == 1
-        assert query_of(lookups[0])["term"] == [f"tvdb:{GOT_TVDB}"]
+        assert lookups
+        assert all(query_of(call)["term"] == [f"tvdb:{GOT_TVDB}"] for call in lookups)
         assert len(calls_to(mock_requests, "POST", "/series")) == 1
-
-    async def test_a_show_with_no_tvdb_id_cannot_be_requested(
-        self, client, user_headers, store, mock_requests
-    ):
-        """
-        Sonarr is reached by TVDB id, so there is nothing to add. This is what
-        the `unavailable` badge and "Can't be requested yet" mean.
-        """
-        self.sonarr()
-        await store(show_row(tmdb_id=4242, tvdb_id=None))
-
-        response = await client.post(
-            "/api/requests", json={"tmdb_id": 4242, "kind": "show"}, headers=user_headers
-        )
-
-        assert response.status_code == 409
-        assert "TVDB" in response.json()["detail"]
-        assert not calls_to(mock_requests, "POST", "/series")
 
     async def test_requesting_missing_episodes_monitors_and_searches_them(
         self, client, user_headers, mock_requests
@@ -235,8 +210,7 @@ class TestRequestingAShow:
         response = await client.post(
             "/api/requests",
             json={
-                "tmdb_id": GOT_TMDB,
-                "kind": "show",
+                "title_id": f"tv-{GOT_TVDB}",
                 "scope": "episodes",
                 "episodes": [[1, 2], [1, 3]],
             },
@@ -273,8 +247,7 @@ class TestRequestingAShow:
         await client.post(
             "/api/requests",
             json={
-                "tmdb_id": GOT_TMDB,
-                "kind": "show",
+                "title_id": f"tv-{GOT_TVDB}",
                 "scope": "episodes",
                 "episodes": [[1, 1], [1, 2]],
             },
@@ -307,8 +280,7 @@ class TestRequestingAShow:
         await client.post(
             "/api/requests",
             json={
-                "tmdb_id": GOT_TMDB,
-                "kind": "show",
+                "title_id": f"tv-{GOT_TVDB}",
                 "scope": "season",
                 "seasons": [2],
             },
@@ -329,14 +301,13 @@ class TestRequestingAShow:
 
 class TestAnimeRootFolder:
     async def test_anime_goes_to_its_own_root_folder(
-        self, client, user_headers, store, fake_sonarr, fake_radarr, mock_requests
+        self, client, user_headers, fake_sonarr, fake_radarr, mock_requests
     ):
-        fake_sonarr()
+        fake_sonarr(lookup={**SONARR_LOOKUP, "genres": ["Anime"]})
         fake_radarr()
-        await store(show_row(tmdb_id=5555, kind="anime", tvdb_id=GOT_TVDB))
 
         response = await client.post(
-            "/api/requests", json={"tmdb_id": 5555, "kind": "anime"}, headers=user_headers
+            "/api/requests", json={"title_id": f"tv-{GOT_TVDB}"}, headers=user_headers
         )
         assert response.status_code == 200, response.text
 
@@ -353,8 +324,7 @@ class TestAnimeRootFolder:
 
 class TestDispatchFailure:
     @pytest.fixture(autouse=True)
-    async def _fakes(self, store, fake_sonarr, fake_radarr):
-        await store(movie_row(tmdb_id=27205))
+    async def _fakes(self, fake_sonarr, fake_radarr):
         fake_sonarr()
         fake_radarr(add_status=500, added={"message": "no root folder"})
 
@@ -367,7 +337,7 @@ class TestDispatchFailure:
         """
         response = await client.post(
             "/api/requests",
-            json={"tmdb_id": 27205, "kind": "movie"},
+            json={"title_id": "movie-27205"},
             headers=user_headers,
         )
 
@@ -387,7 +357,7 @@ class TestDispatchFailure:
     ):
         response = await client.post(
             "/api/requests",
-            json={"tmdb_id": 27205, "kind": "movie"},
+            json={"title_id": "movie-27205"},
             headers=user_headers,
         )
         request_id = response.json()["id"]
@@ -420,7 +390,7 @@ class TestDispatchFailure:
         """
         await client.post(
             "/api/requests",
-            json={"tmdb_id": 27205, "kind": "movie"},
+            json={"title_id": "movie-27205"},
             headers=user_headers,
         )
 
@@ -440,15 +410,13 @@ class TestQuota:
     """REQUEST_DAILY_LIMIT is 3 in the test environment (see conftest)."""
 
     @pytest.fixture(autouse=True)
-    async def _fakes(self, store, fake_sonarr, fake_radarr):
+    async def _fakes(self, fake_sonarr, fake_radarr):
         fake_sonarr()
         fake_radarr()
-        for tmdb_id in (27205, 27206, 27207, 27208):
-            await store(movie_row(tmdb_id=tmdb_id, title=f"Film {tmdb_id}"))
 
     async def _request(self, client, headers, tmdb_id):
         return await client.post(
-            "/api/requests", json={"tmdb_id": tmdb_id, "kind": "movie"}, headers=headers
+            "/api/requests", json={"title_id": f"movie-{tmdb_id}"}, headers=headers
         )
 
     async def test_the_fourth_request_of_the_day_is_refused(
@@ -483,19 +451,17 @@ class TestQuota:
 
 class TestBatch:
     @pytest.fixture(autouse=True)
-    async def _fakes(self, store, fake_sonarr, fake_radarr):
+    async def _fakes(self, fake_sonarr, fake_radarr):
         fake_sonarr()
         fake_radarr()
-        for tmdb_id in (27205, 27206, 27207, 27208, 27209):
-            await store(movie_row(tmdb_id=tmdb_id, title=f"Film {tmdb_id}"))
 
     async def test_it_requests_everything_it_is_given(self, client, user_headers):
         response = await client.post(
             "/api/requests/batch",
             json={
                 "titles": [
-                    {"tmdb_id": 27205, "kind": "movie"},
-                    {"tmdb_id": 27206, "kind": "movie"},
+                    {"title_id": "movie-27205"},
+                    {"title_id": "movie-27206"},
                 ]
             },
             headers=user_headers,
@@ -518,7 +484,7 @@ class TestBatch:
             "/api/requests/batch",
             json={
                 "titles": [
-                    {"tmdb_id": i, "kind": "movie"}
+                    {"title_id": f"movie-{i}"}
                     for i in (27205, 27206, 27207, 27208, 27209)
                 ]
             },
@@ -530,17 +496,15 @@ class TestBatch:
         assert len(body["requested"]) == 3
         assert body["skipped"] == 2
 
-    async def test_an_unrequestable_title_does_not_sink_the_batch(
-        self, client, user_headers, store
+    async def test_an_unknown_title_does_not_sink_the_batch(
+        self, client, user_headers
     ):
-        await store(show_row(tmdb_id=4242, tvdb_id=None))
-
         response = await client.post(
             "/api/requests/batch",
             json={
                 "titles": [
-                    {"tmdb_id": 4242, "kind": "show"},
-                    {"tmdb_id": 27205, "kind": "movie"},
+                    {"title_id": f"tv-{UNKNOWN_ID}"},
+                    {"title_id": "movie-27205"},
                 ]
             },
             headers=user_headers,
@@ -554,7 +518,7 @@ class TestBatch:
     async def test_an_implausible_batch_is_refused(self, client, user_headers):
         response = await client.post(
             "/api/requests/batch",
-            json={"titles": [{"tmdb_id": i, "kind": "movie"} for i in range(200)]},
+            json={"titles": [{"title_id": f"movie-{i}"} for i in range(1, 201)]},
             headers=user_headers,
         )
         assert response.status_code == 413
@@ -565,21 +529,9 @@ class TestBatch:
 # ---------------------------------------------------------------------------
 
 
-@pytest.fixture
-async def quiet_home(store):
-    """
-    Everything Home reads other than the rows under test.
-
-    The faked Radarr and Sonarr libraries hold The Matrix and Breaking Bad,
-    so those are stored even when the test is about something else.
-    """
-    await store(movie_row())
-    await store(show_row())
-
-
 class TestAvailabilityIntegration:
     async def test_a_pending_request_makes_a_title_read_as_requested(
-        self, client, user_headers, db, store, fake_sonarr, fake_radarr
+        self, client, user_headers, db, fake_sonarr, fake_radarr
     ):
         """
         Rule 3 of the status order. The badge has to change the moment the
@@ -587,30 +539,28 @@ class TestAvailabilityIntegration:
         """
         fake_sonarr()
         fake_radarr(add_status=500, added={"message": "nope"})
-        await store(movie_row(tmdb_id=27205))
 
         await client.post(
             "/api/requests",
-            json={"tmdb_id": 27205, "kind": "movie"},
+            json={"title_id": "movie-27205"},
             headers=user_headers,
         )
 
         detail = await client.get(
-            "/api/titles/27205", params={"kind": "movie"}, headers=user_headers
+            "/api/titles/movie-27205", headers=user_headers
         )
         assert detail.status_code == 200, detail.text
         assert detail.json()["availability"]["status"] == "requested"
 
     async def test_your_requests_row_shows_what_you_asked_for(
-        self, client, user_headers, quiet_home, store, fake_sonarr, fake_radarr
+        self, client, user_headers, fake_sonarr, fake_radarr
     ):
         fake_sonarr()
         fake_radarr()
-        await store(movie_row(tmdb_id=27205))
 
         await client.post(
             "/api/requests",
-            json={"tmdb_id": 27205, "kind": "movie"},
+            json={"title_id": "movie-27205"},
             headers=user_headers,
         )
 
@@ -618,7 +568,7 @@ class TestAvailabilityIntegration:
         assert home.status_code == 200, home.text
 
         row = next(r for r in home.json()["rows"] if r["id"] == "requests")
-        assert [item["tmdb_id"] for item in row["items"]] == [27205]
+        assert [item["title_id"] for item in row["items"]] == ["movie-27205"]
 
     async def test_another_users_requests_are_not_in_your_row(
         self,
@@ -626,18 +576,15 @@ class TestAvailabilityIntegration:
         user_headers,
         make_user,
         auth_headers,
-        quiet_home,
-        store,
         fake_sonarr,
         fake_radarr,
     ):
         fake_sonarr()
         fake_radarr()
-        await store(movie_row(tmdb_id=27205))
 
         await client.post(
             "/api/requests",
-            json={"tmdb_id": 27205, "kind": "movie"},
+            json={"title_id": "movie-27205"},
             headers=user_headers,
         )
 
@@ -649,7 +596,7 @@ class TestAvailabilityIntegration:
         assert row["items"] == []
 
     async def test_a_title_that_arrives_closes_its_request(
-        self, client, user_headers, db, store, fake_sonarr, fake_radarr
+        self, client, user_headers, db, fake_sonarr, fake_radarr
     ):
         """
         The state change slice 7's arrival notification will read. The Matrix
@@ -658,17 +605,15 @@ class TestAvailabilityIntegration:
         """
         fake_sonarr()
         fake_radarr()
-        await store(movie_row())
 
         await client.post(
-            "/api/requests", json={"tmdb_id": 603, "kind": "movie"}, headers=user_headers
+            "/api/requests", json={"title_id": "movie-603"}, headers=user_headers
         )
         await client.get(
-            "/api/titles/603", params={"kind": "movie"}, headers=user_headers
+            "/api/titles/movie-603", headers=user_headers
         )
 
-        title = await db.scalar(select(Title).where(Title.tmdb_id == 603))
-        row = await db.scalar(select(Request).where(Request.title_id == title.id))
+        row = await db.scalar(select(Request).where(Request.external_id == 603))
         assert row.status == "available"
         assert row.fulfilled_at is not None
 
@@ -694,22 +639,16 @@ class TestRequestsThatGoAway:
     shape of a removal.
     """
 
-    @pytest.fixture(autouse=True)
-    async def _fakes(self, store):
-        await store(movie_row(tmdb_id=27205))
-
     async def ask(self, client, headers):
         response = await client.post(
-            "/api/requests", json={"tmdb_id": 27205, "kind": "movie"}, headers=headers
+            "/api/requests", json={"title_id": "movie-27205"}, headers=headers
         )
         assert response.status_code == 200, response.text
 
     async def age_the_dispatch(self, db, seconds: float) -> Request:
-        """Move the request's dispatch into the past, and stale its snapshot."""
+        """Move the request's dispatch into the past."""
         request = await db.scalar(select(Request))
         request.dispatched_at = utcnow() - timedelta(seconds=seconds)
-        row = await db.scalar(select(TitleAvailability))
-        row.synced_at = utcnow() - timedelta(hours=1)
         await db.commit()
         return request
 
@@ -724,7 +663,7 @@ class TestRequestsThatGoAway:
 
         # Opening the title is a per-title read, which is authoritative.
         await client.get(
-            "/api/titles/27205", params={"kind": "movie"}, headers=user_headers
+            "/api/titles/movie-27205", headers=user_headers
         )
 
         await db.refresh(request)
@@ -732,7 +671,7 @@ class TestRequestsThatGoAway:
         assert request.fulfilled_at is None
 
     async def test_a_cancelled_request_leaves_your_requests(
-        self, client, db, user_headers, quiet_home, fake_radarr, fake_sonarr
+        self, client, db, user_headers, fake_radarr, fake_sonarr
     ):
         """The row this whole state exists for."""
         fake_radarr()
@@ -741,12 +680,12 @@ class TestRequestsThatGoAway:
 
         home = await client.get("/api/home", headers=user_headers)
         row = next(r for r in home.json()["rows"] if r["id"] == "requests")
-        assert [item["tmdb_id"] for item in row["items"]] == [27205]
+        assert [item["title_id"] for item in row["items"]] == ["movie-27205"]
 
         await self.age_the_dispatch(db, GRACE + 60)
         snapshot_cache.clear()
         await client.get(
-            "/api/titles/27205", params={"kind": "movie"}, headers=user_headers
+            "/api/titles/movie-27205", headers=user_headers
         )
 
         home = await client.get("/api/home", headers=user_headers)
@@ -767,7 +706,7 @@ class TestRequestsThatGoAway:
         snapshot_cache.clear()
 
         await client.get(
-            "/api/titles/27205", params={"kind": "movie"}, headers=user_headers
+            "/api/titles/movie-27205", headers=user_headers
         )
 
         await db.refresh(request)
@@ -791,7 +730,7 @@ class TestRequestsThatGoAway:
         # next call raises rather than reporting an empty library.
         mock_requests.reset()
         await client.get(
-            "/api/titles/27205", params={"kind": "movie"}, headers=user_headers
+            "/api/titles/movie-27205", headers=user_headers
         )
 
         await db.refresh(request)
@@ -813,44 +752,30 @@ class TestRequestsThatGoAway:
         assert request.status == REQUEST_PENDING
         assert request.dispatched_at is None
 
-        row = await db.scalar(select(TitleAvailability))
-        row.synced_at = utcnow() - timedelta(hours=1)
-        await db.commit()
         snapshot_cache.clear()
 
         await client.get(
-            "/api/titles/27205", params={"kind": "movie"}, headers=user_headers
+            "/api/titles/movie-27205", headers=user_headers
         )
 
         await db.refresh(request)
         assert request.status == REQUEST_PENDING
 
     async def test_your_requests_sweeps_a_title_already_written_off(
-        self, client, db, user_headers, quiet_home, fake_radarr, fake_sonarr
+        self, client, db, user_headers, fake_radarr, fake_sonarr
     ):
         """
-        The case the first attempt at this missed entirely.
+        Opening a title settles its request, but nobody may ever open it, and
+        then the request would sit in the row forever.
 
-        Settling a request used to happen only as a side effect of reading its
-        title, and a title is only read while it still looks like it is
-        coming. Once something had written the card down to "missing" - which
-        every request made before the stranding guard existed had already had
-        happen to it - nothing called it mid-flight, so nothing looked it up,
-        so the request was never settled and sat in the row forever.
-
-        The row itself now checks, which is the one place guaranteed to see
+        The row itself checks, which is the one place guaranteed to see
         every open request.
         """
         fake_radarr()
         fake_sonarr()
         await self.ask(client, user_headers)
 
-        # The stranded state: written off, with the request still open.
-        title = await db.scalar(select(Title).where(Title.tmdb_id == 27205))
-        row = await db.scalar(
-            select(TitleAvailability).where(TitleAvailability.title_id == title.id)
-        )
-        row.status = "missing"
+        # Radarr accepted the add and no longer has the title.
         request = await db.scalar(select(Request))
         request.dispatched_at = utcnow() - timedelta(seconds=GRACE + 60)
         await db.commit()
@@ -864,7 +789,7 @@ class TestRequestsThatGoAway:
         assert request.status == REQUEST_CANCELLED
 
     async def test_a_show_left_unmonitored_in_sonarr_is_cancelled(
-        self, client, db, user_headers, quiet_home, store, fake_radarr, fake_sonarr
+        self, client, db, user_headers, fake_radarr, fake_sonarr
     ):
         """
         Stopping a show in Sonarr without deleting it.
@@ -874,13 +799,12 @@ class TestRequestsThatGoAway:
         reads as missing, and a missing title nobody is searching for is one
         whose request has been undone, not one still on its way.
         """
-        await store(show_row(tmdb_id=GOT_TMDB, tvdb_id=GOT_TVDB))
         fake_radarr()
         fake_sonarr()
 
         response = await client.post(
             "/api/requests",
-            json={"tmdb_id": GOT_TMDB, "kind": "show"},
+            json={"title_id": f"tv-{GOT_TVDB}"},
             headers=user_headers,
         )
         assert response.status_code == 200, response.text
@@ -915,10 +839,13 @@ class TestRequestsThatGoAway:
         so the sweep can use one without cancelling what it can't know about.
         """
         user = await make_user()
-        title = await db.scalar(select(Title).where(Title.tmdb_id == 27205))
+        key = ("movie", 27205)
         request = Request(
             user_id=user.id,
-            title_id=title.id,
+            namespace=key[0],
+            external_id=key[1],
+            title="Inception",
+            kind="movie",
             status=REQUEST_SENT,
             dispatched_at=utcnow() - timedelta(seconds=GRACE + 60),
         )
@@ -927,13 +854,13 @@ class TestRequestsThatGoAway:
 
         # Evidence older than the dispatch: it knows nothing about this add.
         await RequestService.mark_cancelled(
-            db, {title.id}, evidence_age_seconds=GRACE + 600
+            db, {key}, evidence_age_seconds=GRACE + 600
         )
         await db.refresh(request)
         assert request.status == REQUEST_SENT
 
         # The same evidence, taken now.
-        await RequestService.mark_cancelled(db, {title.id}, evidence_age_seconds=0)
+        await RequestService.mark_cancelled(db, {key}, evidence_age_seconds=0)
         await db.refresh(request)
         assert request.status == REQUEST_CANCELLED
 

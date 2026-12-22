@@ -408,7 +408,7 @@ function Groups({ groups, onOpen }: { groups: TitleRow[]; onOpen: () => void }) 
               className="grid grid-cols-[repeat(auto-fill,minmax(var(--poster-w),1fr))] gap-x-3 gap-y-5.5 px-[var(--gutter)] pb-6"
             >
               {group.items.map((item) => (
-                <PosterCard key={`${item.kind}-${item.tmdb_id}`} item={item} />
+                <PosterCard key={item.title_id} item={item} />
               ))}
             </div>
           </section>

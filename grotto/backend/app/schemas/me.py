@@ -25,7 +25,7 @@ from app.db.models import (
     SCOPE_SEASON,
     SCOPE_TITLE,
 )
-from app.schemas.titles import TitleCard, TitleKind, TitleRef
+from app.schemas.titles import TitleCard, TitleId, TitleRef
 from app.services.availability import AvailabilityStatus
 
 
@@ -128,16 +128,14 @@ class RatingRequest(BaseModel):
 class RatingResponse(BaseModel):
     """The rating as it now stands, or null once cleared."""
 
-    tmdb_id: int
-    kind: TitleKind
+    title_id: TitleId
     value: int | None
 
 
 class ListItemResponse(BaseModel):
     """The saved title as it now stands, so the card can redraw from it."""
 
-    tmdb_id: int
-    kind: TitleKind
+    title_id: TitleId
     in_my_list: bool
     added_at: datetime | None = None
 
@@ -151,8 +149,7 @@ class RequestScope(BaseModel):
     the detail page's "Request missing" button.
     """
 
-    tmdb_id: int
-    kind: TitleKind
+    title_id: TitleId
     scope: str = Field(default=SCOPE_TITLE, description="title, season, or episodes.")
     seasons: list[int] = Field(default_factory=list)
     episodes: list[tuple[int, int]] = Field(
@@ -178,8 +175,7 @@ class RequestResponse(BaseModel):
     """
 
     id: int
-    tmdb_id: int
-    kind: TitleKind
+    title_id: TitleId
     scope: str
     status: str
     availability: AvailabilityStatus

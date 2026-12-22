@@ -41,7 +41,7 @@ export default function HeroCarousel({
   // page's hero restarts the rotation rather than landing mid-way through it,
   // and tracking that here rather than in an effect means there's never a
   // render showing slide 3 of a carousel that now has two.
-  const key = slides.map((slide) => slide.tmdb_id).join(',')
+  const key = slides.map((slide) => slide.title_id).join(',')
   const [rotation, setRotation] = useState({ key, index: 0 })
   if (rotation.key !== key) setRotation({ key, index: 0 })
 
@@ -81,7 +81,7 @@ export default function HeroCarousel({
     >
       {slides.map((slide, position) => (
         <Slide
-          key={`${slide.kind}-${slide.tmdb_id}`}
+          key={slide.title_id}
           slide={slide}
           position={position}
           total={slides.length}
@@ -97,7 +97,7 @@ export default function HeroCarousel({
         >
           {slides.map((slide, position) => (
             <button
-              key={`${slide.kind}-${slide.tmdb_id}`}
+              key={slide.title_id}
               type="button"
               role="tab"
               aria-selected={position === current}
@@ -132,7 +132,7 @@ function Slide({
   const state = resolve(slide)
   useAvailabilityWatch(slide)
 
-  const backdrop = artUrl(slide.backdrop_path)
+  const backdrop = artUrl(slide.backdrop_path, 'w1280')
   const playable = isPlayable(state.availability)
   const Kicker = slide.kicker_icon === 'check' ? Check : Sparkles
   const isSeries = slide.kind !== 'movie'
@@ -178,8 +178,7 @@ function Slide({
               type="button"
               onClick={() =>
                 play({
-                  tmdbId: slide.tmdb_id,
-                  kind: slide.kind,
+                  titleId: slide.title_id,
                   season: isSeries ? (slide.progress?.season ?? 1) : null,
                   episode: isSeries ? (slide.progress?.episode ?? 1) : null,
                   title: slide.title,
@@ -211,7 +210,7 @@ function Slide({
 
           <button
             type="button"
-            onClick={() => open(slide.tmdb_id, slide.kind)}
+            onClick={() => open(slide.title_id)}
             className={SECONDARY_BUTTON}
           >
             <Info className="size-5" aria-hidden="true" />

@@ -41,7 +41,7 @@ export default function TopResult({
   // a search you acted on is one worth remembering.
   const openDetail = () => {
     onAct()
-    open(item.tmdb_id, item.kind)
+    open(item.title_id)
   }
 
   return (
@@ -98,8 +98,7 @@ export default function TopResult({
               onClick={() => {
                 onAct()
                 play({
-                  tmdbId: item.tmdb_id,
-                  kind: item.kind,
+                  titleId: item.title_id,
                   season: item.kind === 'movie' ? null : (item.progress?.season ?? 1),
                   episode: item.kind === 'movie' ? null : (item.progress?.episode ?? 1),
                   title: item.title,
