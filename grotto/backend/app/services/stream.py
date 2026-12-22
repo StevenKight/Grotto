@@ -291,7 +291,7 @@ class LocatedFile:
     """
 
     path: str
-    arr_file_id: str
+    arr_file_id: int
 
 
 class MediaLocator:

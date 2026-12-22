@@ -17,6 +17,7 @@ import PosterCard from '@/components/PosterCard'
 import SearchStart from '@/components/search/SearchStart'
 import TopResult from '@/components/search/TopResult'
 import { useAuth } from '@/context/AuthContext'
+import { useToast } from '@/context/ToastContext'
 import { browseAllPath } from '@/lib/categoryPath'
 import { KIND_PAGE_LABEL } from '@/lib/kindLabel'
 import {
@@ -68,6 +69,7 @@ export default function Search() {
   const [params, setParams] = useSearchParams()
   // AppLayout only renders this page for a signed-in user.
   const userId = useAuth().user!.id
+  const { showToast } = useToast()
 
   const urlQuery = params.get('q') ?? ''
   const q = urlQuery.trim()
@@ -118,6 +120,13 @@ export default function Search() {
       .then((loaded) => {
         done = true
         if (!active) return
+        if (loaded.error && pages > 1) {
+          showToast("More results couldn't be loaded. Try again in a moment.")
+          setResult((current) =>
+            current?.key === key && current.results ? { ...current, pages } : loaded,
+          )
+          return
+        }
         // What the server had is still worth showing if the rest failed.
         setResult(
           loaded.error && early?.results
