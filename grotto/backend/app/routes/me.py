@@ -43,7 +43,11 @@ from app.schemas.me import (
 from app.schemas.play import FileIdText, Preferences, ProgressRequest, ProgressResponse
 from app.schemas.titles import TitleId, TitleKind, title_key
 from app.services.library import ServerLibrary
-from app.services.progress import PreferencesService, WatchProgressService
+from app.services.progress import (
+    PreferencesService,
+    WatchProgressService,
+    check_playable,
+)
 from app.services.stream import FileId
 from app.services.user_state import ListService, RatingService
 
@@ -151,17 +155,17 @@ async def rate_title(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
     service: RatingService = Depends(get_rating_service),
+    library: ServerLibrary = Depends(get_server_library),
 ):
     """
     Rate a title: Hate -2, Dislike -1, Like 1, Love 2.
 
     Raises:
-        HTTPException: 422 if the value isn't
+        HTTPException: 404 if there is no such title, 422 if the value isn't
             one of the four levels.
     """
-    row = await service.set(
-        db, current_user.id, title_key(title_id), body.value
-    )
+    title = await library.title(title_key(title_id))
+    row = await service.set(db, current_user.id, title.key, body.value)
     await db.commit()
     return RatingResponse(title_id=title_id, value=row.value)
 
@@ -192,22 +196,29 @@ async def save_progress(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
     service: WatchProgressService = Depends(get_progress_service),
+    library: ServerLibrary = Depends(get_server_library),
 ):
     """
     Record how far through a file the viewer is.
 
     Called every ten seconds while playing, and again on pause and on close,
-    so this is the hottest write in the app: one upsert, no reads around it.
+    so this is the hottest write in the app.
 
     A position under PROGRESS_MIN_SECONDS is dropped rather than stored, and
     the response says so with `saved: false`. That is a successful call -
     opening something and closing it is not watching it, and there is nothing
     the player needs to do about it.
+
+    Raises:
+        HTTPException: 404 for the first save of something the server hasn't got.
     """
+    file_id = FileId.parse(body.file_id)
+    if await service.for_file(db, current_user.id, file_id) is None:
+        await check_playable(library, file_id)
     row = await service.save(
         db,
         current_user.id,
-        FileId.parse(body.file_id),
+        file_id,
         position_s=body.position_s,
         duration_s=body.duration_s,
     )

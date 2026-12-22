@@ -410,6 +410,12 @@ class TestArrivals:
 
 
 class TestRatings:
+    async def test_an_unknown_title_cannot_be_rated(self, client, user_headers, library):
+        response = await client.put(
+            f"/api/me/ratings/movie-{UNKNOWN_ID}", json={"value": 2}, headers=user_headers
+        )
+        assert response.status_code == 404
+
     async def test_rating_a_title(self, client, user_headers, library):
         response = await client.put(
             "/api/me/ratings/movie-101",

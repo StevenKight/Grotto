@@ -1223,6 +1223,16 @@ class TestProgressRoute:
         assert response.status_code == 200
         assert response.json()["saved"] is False
 
+    async def test_something_the_server_has_not_got_is_not_found(
+        self, client, user_headers, movie_server
+    ):
+        response = await client.put(
+            "/api/me/progress",
+            json={"file_id": "movie-999-1", "position_s": 1000, "duration_s": 2000},
+            headers=user_headers,
+        )
+        assert response.status_code == 404
+
     async def test_past_ninety_percent_counts_as_watched(
         self, client, user_headers, movie_server
     ):

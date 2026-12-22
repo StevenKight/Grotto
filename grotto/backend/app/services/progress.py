@@ -22,7 +22,7 @@ Example:
     from app.services.progress import WatchProgressService
 
     service = WatchProgressService()
-    await service.save(db, 1, media_file.id, position_s=812, duration_s=5175)
+    await service.save(db, 1, FileId.parse("movie-603-7"), position_s=812, duration_s=5175)
 """
 
 from __future__ import annotations
@@ -47,6 +47,7 @@ from app.services.library import (
     ServerLibrary,
     Title,
     TitleKey,
+    TitleNotFoundError,
 )
 from app.services.stream import FileId
 
@@ -85,6 +86,24 @@ def next_episode(
         ),
         None,
     )
+
+
+async def check_playable(library: ServerLibrary, file_id: FileId) -> None:
+    """
+    That the server has the film or episode a file id names, or can't say.
+
+    Raises:
+        TitleNotFoundError: It has no such thing.
+    """
+    snapshot = await library.snapshot()
+    if not snapshot.was_read(file_id.namespace):
+        return
+    entry = snapshot.entries.get((file_id.namespace, file_id.external_id))
+    if entry is not None:
+        episodes = (await library.with_episodes(entry)).episodes
+        if not episodes or find_episode(episodes, file_id.season, file_id.episode):
+            return
+    raise TitleNotFoundError(f"There is no file {file_id} here")
 
 
 def time_left_label(position_s: float, duration_s: float | None) -> str | None:
