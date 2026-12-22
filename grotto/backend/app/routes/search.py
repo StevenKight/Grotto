@@ -33,7 +33,7 @@ def get_search_service() -> SearchService:
 
 @router.get("/search", response_model=SearchResults)
 async def search(
-    q: str = Query(min_length=1, description="What the user typed."),
+    q: str = Query(min_length=1, max_length=100, description="What the user typed."),
     kind: TitleKind | None = Query(
         default=None, description="Narrow the titles to one kind. Omit for all."
     ),

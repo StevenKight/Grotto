@@ -9,7 +9,12 @@ import pytest
 
 from app.config import get_settings
 from app.services.popular import refresh_popular
-from app.services.prowlarr import normal_name, release_name
+from app.services.prowlarr import (
+    ProwlarrClient,
+    ProwlarrError,
+    normal_name,
+    release_name,
+)
 from app.services.search import (
     TIER_CONTAINS,
     TIER_EXACT,
@@ -87,6 +92,16 @@ class TestReleaseName:
         assert release_name(release(title)) is None
         # Another kind of television has to be checked with Shoko.
         assert release_name(release(title, category=5040)).unsure is True
+
+    def test_a_date_is_an_episode_of_a_daily_show(self):
+        found = release_name(release("The.Daily.Show.2026.12.15.1080p", category=5000))
+        assert (found.namespace, found.name, found.year) == ("tv", "The Daily Show", None)
+
+    def test_television_is_never_a_film_unless_it_is_anime(self):
+        title = "Planet.Earth.2006.COMPLETE"
+        assert release_name(release(title, category=5000)).namespace == "tv"
+        assert release_name(release(title, category=5070)).namespace == "movie"
+        assert release_name(release(title)).namespace == "movie"
 
     def test_a_name_with_neither_year_nor_season_is_skipped(self):
         assert release_name(release("matrix wallpapers")) is None
@@ -332,6 +347,31 @@ class TestPaging:
         everything = await search(client, user_headers, q="matrix", pages=5)
         assert (len(shown(everything)), everything["has_more"]) == (110, False)
         assert prowlarr_calls(mock) == 2
+
+
+    async def test_a_failed_second_batch_keeps_the_first(
+        self, client, user_headers, fake_sonarr, fake_radarr, fake_prowlarr, monkeypatch
+    ):
+        fake_sonarr(library=[])
+        fake_radarr(library=[], search=[THE_MATRIX])
+        fake_prowlarr([release("The.Matrix.1999.1080p", indexerId=1)] * 100)
+        search_first = ProwlarrClient.search
+
+        def fails_later(self, term, categories, limit, offset=0):
+            if offset:
+                raise ProwlarrError("timed out")
+            return search_first(self, term, categories, limit, offset)
+
+        monkeypatch.setattr(ProwlarrClient, "search", fails_later)
+        found = await search(client, user_headers, q="matrix")
+        assert shown(found) == ["The Matrix"]
+        assert found["indexers_searched"] is True
+
+    async def test_a_very_long_search_is_refused(self, client, user_headers):
+        response = await client.get(
+            "/api/search", params={"q": "a" * 101}, headers=user_headers
+        )
+        assert response.status_code == 422
 
 
 # ---------------------------------------------------------------------------

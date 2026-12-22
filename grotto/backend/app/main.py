@@ -1,4 +1,5 @@
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager, suppress
 
 import yaml
@@ -22,6 +23,11 @@ logger = setup_logger(__name__)
 # are sent inline when they are made, so this only ever picks up the ones that
 # failed - a minute is quick enough that a Sonarr restart costs nobody much.
 DISPATCH_INTERVAL_SECONDS = 60
+
+# Every blocking call goes through these: file reads for playback, and requests
+# to Sonarr, Radarr and Prowlarr that can take a minute. The default is about one
+# per core, which a few slow searches would use up.
+WORKER_THREADS = 64
 
 # How often cached HLS segments nobody is watching are cleared out.
 SWEEP_INTERVAL_SECONDS = 900
@@ -80,6 +86,7 @@ async def lifespan(app: FastAPI):
     """
     # Startup
     logger.info("Starting application")
+    asyncio.get_running_loop().set_default_executor(ThreadPoolExecutor(WORKER_THREADS))
     jobs: list[asyncio.Task] = []
     try:
         with open("openapi.yaml", "w") as f:

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
-  title: Grotto
-  description: A front end for a self-hosted Sonarr, Radarr, and Bazarr stack.
+  title: FastAPI
+  description: FastAPI
   version: 1.0.0
 paths:
   /api/auth/register:
@@ -1209,6 +1209,7 @@ paths:
         schema:
           type: string
           minLength: 1
+          maxLength: 100
           description: What the user typed.
           title: Q
         description: What the user typed.

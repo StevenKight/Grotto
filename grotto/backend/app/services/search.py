@@ -11,6 +11,7 @@ out. Recent searches are kept by the browser, not here.
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Iterable
 from math import floor, log10
 
@@ -50,6 +51,9 @@ logger = setup_logger(__name__)
 PAGE_SIZE = 24
 # How long one search's releases are reused.
 SEARCH_TTL_SECONDS = 900
+# How many searches may ask the indexers at once. The rest wait their turn, so
+# that they can't use up the threads everything else needs.
+_searching = asyncio.Semaphore(4)
 # One letter matches everything an indexer has.
 MIN_INDEXER_TERM_LENGTH = 2
 # What the server has ranks with well-seeded titles, however obscure it is.
@@ -186,16 +190,18 @@ class SearchService:
         if indexers and not on_server and len(term) >= MIN_INDEXER_TERM_LENGTH:
             releases = _releases(term)
             count = pages * PAGE_SIZE
-            try:
-                names = await releases.first(count)
-            except PROWLARR_ERRORS as e:
-                logger.warning(f"Prowlarr couldn't be searched: {e}")
-                indexers_searched = False
-            else:
-                has_more = releases.has_more_than(count)
-                for title, peers in await self.library.titles_for_releases(names):
-                    titles.setdefault(title.key, title)
-                    popularity[title.key] = max(popularity.get(title.key, 0), peers)
+            async with _searching:
+                try:
+                    names = await releases.first(count)
+                except PROWLARR_ERRORS as e:
+                    logger.warning(f"Prowlarr couldn't be searched: {e}")
+                    names = []
+                    indexers_searched = False
+                found = await self.library.titles_for_releases(names)
+            has_more = releases.has_more_than(count)
+            for title, peers in found:
+                titles.setdefault(title.key, title)
+                popularity[title.key] = max(popularity.get(title.key, 0), peers)
 
         ranked = sorted(
             titles.values(),

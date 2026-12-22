@@ -255,6 +255,7 @@ export default function Search() {
               }}
               placeholder="Search titles and genres"
               aria-label="Search"
+              maxLength={100}
               autoComplete="off"
               spellCheck={false}
               className="h-full min-w-0 flex-1 bg-transparent text-lg font-medium text-fg outline-none placeholder:text-faint [&::-webkit-search-cancel-button]:hidden max-nav:text-base"

@@ -30,6 +30,9 @@ import requests
 
 from app.config import get_settings
 from app.db.models import NAMESPACE_MOVIE, NAMESPACE_TV
+from app.utils.logger import setup_logger
+
+logger = setup_logger(__name__)
 
 # Newznab's category numbers: films, television, and anime inside television.
 CATEGORY_MOVIES = 2000
@@ -118,6 +121,10 @@ _SEASON = re.compile(
 )
 # "[Group] Frieren - 12 (1080p)", the way anime releases are named.
 _ANIME_EPISODE = re.compile(r"^(.+?)\s+-\s+\d{1,4}(?:v\d)?(?![\w.])")
+# "The Daily Show 2026.12.15", the way daily shows are.
+_DAILY_EPISODE = re.compile(
+    r"^(.+?)[\s._(\[-]+(?:19|20)\d{2}[\s._-](?:0[1-9]|1[0-2])[\s._-](?:0[1-9]|[12]\d|3[01])(?!\w)"
+)
 # Greedy, so the last year wins: "2001 A Space Odyssey 1968".
 _YEAR = re.compile(r"^(.+)[\s._(\[]+((?:19|20)\d{2})(?![\dpx])", re.I)
 
@@ -135,12 +142,16 @@ def release_name(release: dict[str, Any]) -> ReleaseName | None:
     text = _LEADING_TAG.sub("", release.get("title") or "")
     categories = {c.get("id") for c in release.get("categories") or []}
 
+    kinds = {c // 1000 * 1000 for c in categories if c}
+
     season = _SEASON.match(text)
     unsure = False
-    if season is None and any(c and c // 1000 == CATEGORY_TV // 1000 for c in categories):
-        season = _ANIME_EPISODE.match(text)
-        # Few general indexers have the anime category to say it with.
-        unsure = season is not None and CATEGORY_ANIME not in categories
+    if season is None and CATEGORY_TV in kinds:
+        season = _DAILY_EPISODE.match(text)
+        if season is None:
+            season = _ANIME_EPISODE.match(text)
+            # Few general indexers have the anime category to say it with.
+            unsure = season is not None and CATEGORY_ANIME not in categories
     head = season[1] if season else text
 
     # Past next year it is part of the name: "Blade Runner 2049".
@@ -154,13 +165,19 @@ def release_name(release: dict[str, Any]) -> ReleaseName | None:
     if not normal_name(name):
         return None
 
-    namespace = NAMESPACE_TV if season else NAMESPACE_MOVIE
+    # Anime films are filed under television too, so those go by the name alone.
+    is_show = season or (
+        CATEGORY_TV in kinds
+        and CATEGORY_MOVIES not in kinds
+        and CATEGORY_ANIME not in categories
+    )
+    namespace = NAMESPACE_TV if is_show else NAMESPACE_MOVIE
     peers = (release.get("seeders") or 0) + (release.get("leechers") or 0)
     return ReleaseName(
         namespace=namespace,
         name=name,
         year=int(dated[2]) if dated else None,
-        external_id=release.get("tvdbId" if season else "tmdbId") or None,
+        external_id=release.get("tvdbId" if is_show else "tmdbId") or None,
         popularity=peers or release.get("grabs") or 0,
         unsure=unsure,
     )
@@ -215,11 +232,18 @@ class ReleaseNames:
         """
         The first ``count`` titles, or all there are.
 
-        Raises one of PROWLARR_ERRORS if Prowlarr can't be asked.
+        Raises one of PROWLARR_ERRORS if Prowlarr can't be asked. Once it has
+        found something a failure only ends the list early, until next time.
         """
         async with self._lock:
             while self._more and len(self._names) <= count:
-                await self._fetch()
+                try:
+                    await self._fetch()
+                except PROWLARR_ERRORS as e:
+                    if not self._names:
+                        raise
+                    logger.warning(f"No more results from Prowlarr: {e}")
+                    break
             return list(self._names.values())[:count]
 
     def has_more_than(self, count: int) -> bool:
