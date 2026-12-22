@@ -269,6 +269,7 @@ class ListService:
 
         library = await self.library.snapshot()
         requested = await RequestService.open_by_title(db)
+        await db.commit()  # Not held while they are looked up.
         titles = await self.library.saved_titles(items)
 
         async def saved(item: ListItem) -> _Saved:

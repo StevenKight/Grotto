@@ -109,6 +109,9 @@ async def get_current_user(
     user = result.scalar_one_or_none()
     if user is None or not user.is_active:
         raise credentials_exception
+    # Give the connection back: what comes next may wait on another service for
+    # a minute, and there are only so many to go round.
+    await db.commit()
     return user
 
 

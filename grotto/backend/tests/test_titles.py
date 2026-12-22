@@ -15,9 +15,11 @@ What these guard, beyond "it returns 200":
 from urllib.parse import urlparse
 
 import pytest
+import requests
+from sqlalchemy import event
 
 from app.config import get_settings
-from app.services.library import episode_cache, snapshot_cache
+from app.services.library import episode_cache, lookup_cache, snapshot_cache
 from tests.conftest import (
     PROWLARR_URL,
     SHOKO_URL,
@@ -232,6 +234,47 @@ class TestTmdb:
             assert [c["title_id"] for c in cards] == ["movie-13", "movie-11"]
         searches = [c for c in tmdb.calls if c.request.url.startswith(PROWLARR_URL)]
         assert len(searches) == 2
+
+    @pytest.mark.parametrize(
+        "path", ["titles/movie-603/recommended", "search?q=lost", "home", "me/list"]
+    )
+    async def test_no_connection_is_held_while_another_service_answers(
+        self, client, user_headers, fake_radarr, fake_sonarr, fake_prowlarr, tmdb, engine, path
+    ):
+        """There are 30, so a few slow pages would lock everybody out."""
+        fake_sonarr(library=[])
+        fake_radarr(library=[radarr_movie(1, 603, "The Matrix")])
+        fake_prowlarr([])
+        results = [{"id": 12, "title": "Lost Film", "release_date": "2020-01-01"}]
+        tmdb.add(
+            "GET", f"{TMDB_URL}/movie/603", json={"recommendations": {"results": results}}
+        )
+        await client.put("/api/me/list/movie-999", headers=user_headers)
+        lookup_cache.clear()
+
+        held = 0
+
+        def count(change):
+            def listener(_):
+                nonlocal held
+                held += change
+
+            return listener
+
+        for name, change in (("begin", 1), ("commit", -1), ("rollback", -1)):
+            event.listen(engine.sync_engine, name, count(change))
+        during = []
+        send = requests.Session.request
+
+        def watched(self, *args, **kwargs):
+            during.append(held)
+            return send(self, *args, **kwargs)
+
+        with pytest.MonkeyPatch.context() as patch:
+            patch.setattr(requests.Session, "request", watched)
+            response = await client.get(f"/api/{path}", headers=user_headers)
+        assert response.status_code == 200, response.text
+        assert during and set(during) == {0}
 
 
 # ---------------------------------------------------------------------------

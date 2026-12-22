@@ -188,6 +188,7 @@ class SearchService:
         indexers_searched = True
 
         if indexers and not on_server and len(term) >= MIN_INDEXER_TERM_LENGTH:
+            await db.commit()  # Not held while the indexers are searched.
             releases = _releases(term)
             count = pages * PAGE_SIZE
             async with _searching:

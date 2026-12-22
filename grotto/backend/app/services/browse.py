@@ -264,6 +264,7 @@ class BrowseService:
 
         requested = await RequestService.open_by_title(db)
         cards: list[TitleCard] = []
+        await db.commit()  # Not held while they are looked up.
         titles = await self.library.saved_titles(list(by_title.values())[:ROW_LIMIT])
         for key, title in titles.items():
             snapshot = with_request(library.availability(key), requested.get(key))
@@ -460,6 +461,7 @@ class BrowseService:
         Entries like the library's own, so everything here treats the two
         alike. Without ``wait`` it is only what is known already.
         """
+        await db.commit()  # Not held while the list is built.
         popular = await popular_titles(self.library) if wait else popular_so_far()
         requested = await RequestService.open_by_title(db)
         found: list[LibraryEntry] = []
