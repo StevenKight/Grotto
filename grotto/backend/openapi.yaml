@@ -2939,17 +2939,25 @@ components:
         seasons:
           items:
             type: integer
+            exclusiveMaximum: 1000000
+            minimum: 0
           type: array
+          maxItems: 20000
           title: Seasons
         episodes:
           items:
             prefixItems:
             - type: integer
+              exclusiveMaximum: 1000000
+              minimum: 0
             - type: integer
+              exclusiveMaximum: 1000000
+              minimum: 0
             type: array
             maxItems: 2
             minItems: 2
           type: array
+          maxItems: 20000
           title: Episodes
           description: (season, episode number) pairs.
       type: object

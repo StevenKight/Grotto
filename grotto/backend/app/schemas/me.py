@@ -16,6 +16,7 @@ chip-matching function that could drift from the first.
 """
 
 from datetime import datetime
+from typing import Annotated
 
 from pydantic import BaseModel, Field, field_validator
 
@@ -140,6 +141,11 @@ class ListItemResponse(BaseModel):
     added_at: datetime | None = None
 
 
+# More than the longest daily soap has, and small enough to check at once.
+MAX_PARTS = 20_000
+PartNumber = Annotated[int, Field(ge=0, lt=1_000_000)]
+
+
 class RequestScope(BaseModel):
     """
     What a request asks for.
@@ -151,9 +157,11 @@ class RequestScope(BaseModel):
 
     title_id: TitleId
     scope: str = Field(default=SCOPE_TITLE, description="title, season, or episodes.")
-    seasons: list[int] = Field(default_factory=list)
-    episodes: list[tuple[int, int]] = Field(
-        default_factory=list, description="(season, episode number) pairs."
+    seasons: list[PartNumber] = Field(default_factory=list, max_length=MAX_PARTS)
+    episodes: list[tuple[PartNumber, PartNumber]] = Field(
+        default_factory=list,
+        max_length=MAX_PARTS,
+        description="(season, episode number) pairs.",
     )
 
     @field_validator("scope")

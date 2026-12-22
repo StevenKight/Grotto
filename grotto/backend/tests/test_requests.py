@@ -39,8 +39,14 @@ from app.db.models import (
     User,
     utcnow,
 )
+from app.services.availability import (
+    AvailabilitySnapshot,
+    AvailabilityStatus,
+    EpisodeAvailability,
+    EpisodeStatus,
+)
 from app.services.library import snapshot_cache
-from app.services.requests import RequestQuotaError, RequestService
+from app.services.requests import RequestQuotaError, RequestService, _has_arrived
 from tests.conftest import (
     RADARR_URL,
     SONARR_LOOKUP,
@@ -93,6 +99,21 @@ class TestAccess:
         )
         assert response.status_code == 422
         assert not mock_requests.calls
+
+    @pytest.mark.parametrize(
+        "asked",
+        [
+            {"scope": "season", "seasons": [1] * 20_001},
+            {"scope": "episodes", "episodes": [[1, 1]] * 20_001},
+            {"scope": "episodes", "episodes": [[1, 10**4000]]},
+        ],
+    )
+    async def test_an_oversized_request_is_refused(self, client, user_headers, asked):
+        """It would be read again each time its title is opened."""
+        response = await client.post(
+            "/api/requests", json={"title_id": "tv-81189", **asked}, headers=user_headers
+        )
+        assert response.status_code == 422
 
     async def test_scope_must_be_one_we_know(self, client, user_headers):
         response = await client.post(
@@ -430,6 +451,20 @@ async def test_part_of_a_show_arrives_when_that_part_is_here(
     )
     assert (await client.get("/api/home", headers=user_headers)).status_code == 200
     assert (await db.scalar(select(Request))).status == status
+
+
+def test_the_largest_request_is_checked_quickly():
+    request = Request(scope="episodes", episodes=[[2, n] for n in range(20_000)])
+    snapshot = AvailabilitySnapshot(
+        AvailabilityStatus.PARTIAL,
+        episodes=[
+            EpisodeAvailability(1, n, False, None, True, EpisodeStatus.MISSING, None)
+            for n in range(5_000)
+        ],
+    )
+    start = time.perf_counter()
+    _has_arrived(request, snapshot)
+    assert time.perf_counter() - start < 0.5  # Seconds, if it scans the list each time.
 
 
 async def test_a_request_is_dated_after_it_was_sent(

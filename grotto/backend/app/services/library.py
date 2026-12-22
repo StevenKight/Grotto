@@ -86,6 +86,10 @@ BACKEND_ERRORS = (SonarrError, RadarrError, RequestException, ValueError)
 # soon after Sonarr or Radarr does.
 PARTIAL_TTL_SECONDS = 30
 
+# How long a failed episode read is kept, so everyone waiting for it doesn't try
+# again one after another.
+FAILED_READ_TTL_SECONDS = 5
+
 # How long a release name stays matched to its title, or to nothing.
 RELEASE_MATCH_TTL_SECONDS = 86400
 # How long a page waits for the details of saved titles in neither library, how
@@ -688,18 +692,21 @@ class ServerLibrary:
 
         key = entry.title.key
         snapshot = episode_cache.get(key)
-        if snapshot is None:
+        if snapshot is not None:
+            return snapshot
+
+        async with lock_for(f"episodes {key}"), _reading:
+            # Another page may have read them while this one waited.
+            snapshot = episode_cache.get(key)
+            if snapshot is not None:
+                return snapshot
+            ttl_seconds = self.title_ttl_seconds
             try:
-                async with lock_for(f"episodes {key}"), _reading:
-                    # Another page may have read them while this one waited.
-                    snapshot = episode_cache.get(key)
-                    if snapshot is not None:
-                        return snapshot
-                    snapshot = await asyncio.to_thread(self._read_episodes, entry.series)
+                snapshot = await asyncio.to_thread(self._read_episodes, entry.series)
             except BACKEND_ERRORS as e:
                 logger.warning(f"Episodes of '{entry.title.title}' couldn't be read: {e}")
-                return entry.snapshot
-            episode_cache.set(key, snapshot, self.title_ttl_seconds)
+                snapshot, ttl_seconds = entry.snapshot, FAILED_READ_TTL_SECONDS
+            episode_cache.set(key, snapshot, ttl_seconds)
         return snapshot
 
     async def with_all_episodes(

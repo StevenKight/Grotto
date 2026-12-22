@@ -33,7 +33,7 @@ from app.services.library import (
 )
 from app.services.popular import _searches, refresh_popular
 from app.services.prowlarr import CATEGORY_TV, ProwlarrClient, ProwlarrError
-from app.services.sonarr import SonarrClient
+from app.services.sonarr import SonarrClient, SonarrError
 from tests.conftest import (
     PROWLARR_URL,
     SONARR_URL,
@@ -441,6 +441,22 @@ class TestBrowseFilters:
         entry = LibraryEntry(title_from_series(series), None, None, series)
         pages = [ServerLibrary().with_episodes(entry) for _ in range(2)]
         assert await asyncio.gather(*pages) == ["read", "read"]
+        assert len(reads) == 1
+
+    async def test_a_failed_read_answers_everyone_waiting(self, monkeypatch):
+        reads = []
+
+        def read(_, series):
+            reads.append(series.id)
+            time.sleep(0.02)
+            raise SonarrError("no answer")
+
+        monkeypatch.setattr(ServerLibrary, "_read_episodes", read)
+        series = SonarrClient(api_key="x")._to_series_result(SONARR[2], None)
+        entry = LibraryEntry(title_from_series(series), None, None, series)
+        entry.snapshot = "the record alone"
+        pages = [ServerLibrary().with_episodes(entry) for _ in range(4)]
+        assert await asyncio.gather(*pages) == ["the record alone"] * 4
         assert len(reads) == 1
 
     async def test_the_genre_menu_offers_what_this_kind_has(

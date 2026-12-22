@@ -33,6 +33,7 @@ Example:
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any
@@ -402,11 +403,12 @@ class RequestService:
         episodes" means the missing ones, and re-searching what is already
         there would have Sonarr hunting for upgrades nobody asked for.
         """
+        asked_for = _part_asked_for(request)
         return [
             record["id"]
             for record in records
             if not record.get("hasFile")
-            and _asks_for(request, record.get("seasonNumber"), record.get("episodeNumber"))
+            and asked_for(record.get("seasonNumber"), record.get("episodeNumber"))
         ]
 
     # ------------------------------------------------------------------
@@ -596,11 +598,13 @@ class RequestService:
         await RequestService.mark_cancelled(db, gone, evidence_age_seconds)
 
 
-def _asks_for(request: Request, season: int | None, number: int | None) -> bool:
-    """Whether a request for part of a show includes this episode."""
+def _part_asked_for(request: Request) -> Callable[[int | None, int | None], bool]:
+    """Tells whether a request for part of a show includes a season's episode."""
     if request.scope == SCOPE_SEASON:
-        return season in (request.seasons or [])
-    return [season, number] in (request.episodes or [])
+        seasons = set(request.seasons or [])
+        return lambda season, _: season in seasons
+    episodes = {(season, number) for season, number in request.episodes or []}
+    return lambda season, number: (season, number) in episodes
 
 
 def _has_arrived(request: Request, snapshot: AvailabilitySnapshot) -> bool:
@@ -610,7 +614,8 @@ def _has_arrived(request: Request, snapshot: AvailabilitySnapshot) -> bool:
     if not snapshot.episodes:
         return False
     # shortcut: an episode nobody can find keeps its request open, add a way to dismiss one if they pile up
-    wanted = [e for e in snapshot.episodes if _asks_for(request, e.season, e.number)]
+    asked_for = _part_asked_for(request)
+    wanted = [e for e in snapshot.episodes if asked_for(e.season, e.number)]
     waiting = [e for e in wanted if not e.has_file]
     if request.scope == SCOPE_SEASON and len(waiting) < len(wanted):
         # A season still airing has arrived once it has caught up.
