@@ -40,7 +40,6 @@ import { cn } from '@/lib/utils'
  * rather than on every keystroke, so the recent list is a list of searches
  * rather than of prefixes.
  */
-// shortcut: no people search or person view (TMDB only), add them back if TMDB is used for more than card details
 
 const TYPES = ['all', 'movie', 'show', 'anime'] as const
 type SearchType = (typeof TYPES)[number]
