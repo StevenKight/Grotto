@@ -48,7 +48,8 @@ RETRY_SECONDS = 60
 # How many titles each search adds at most.
 TITLES_PER_SEARCH = 75
 
-_KEY = "popular titles"
+# Searches are cached beside it by what was typed, which is never a tuple.
+_KEY = ("popular titles",)
 # Building it twice at once would double the lookups.
 _lock = asyncio.Lock()
 
@@ -101,6 +102,7 @@ async def refresh_popular() -> None:
 async def _build(library: ServerLibrary) -> list[Title]:
     names: list[ReleaseName] = []
     titles: list[Title] = []
+    complete = True
     try:
         for term, category in _searches():
             search = ReleaseNames(
@@ -109,17 +111,22 @@ async def _build(library: ServerLibrary) -> list[Title]:
             names += await search.first(TITLES_PER_SEARCH)
     except PROWLARR_ERRORS as e:
         logger.warning(f"Prowlarr couldn't say what's popular: {e}")
+        complete = False
 
     names.sort(key=lambda r: -r.popularity)
     try:
         named = await library.titles_for_releases(names)
         titles = list({title.key: title for title, _ in reversed(named)}.values())[::-1]
+        # With one of the two down, its half of the list is missing.
+        read = await library.snapshot()
+        complete = complete and read.radarr_read and read.sonarr_read
     except LibraryUnavailableError as e:
         logger.warning(f"Popular titles couldn't be looked up: {e}")
 
-    if titles:
-        search_cache.set(_KEY, titles, LIST_TTL_SECONDS)
-    elif search_cache.get(_KEY) is None:
-        search_cache.set(_KEY, titles, RETRY_SECONDS)
+    known = search_cache.get(_KEY)
+    if known and not (titles and complete):
+        logger.info("Keeping the last popular list, because this one is incomplete")
+        return known
+    search_cache.set(_KEY, titles, LIST_TTL_SECONDS if titles else RETRY_SECONDS)
     logger.info(f"{len(titles)} popular titles from {len(names)} release names")
     return titles

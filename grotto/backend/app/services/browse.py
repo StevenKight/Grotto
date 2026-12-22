@@ -47,7 +47,7 @@ from app.services.library import (
     TitleKey,
     with_request,
 )
-from app.services.popular import popular_titles
+from app.services.popular import popular_so_far, popular_titles
 from app.services.progress import WatchProgressService
 from app.services.requests import RequestService
 from app.services.titles import TitleService
@@ -419,7 +419,7 @@ class BrowseService:
         entries = self._entries(library, await RequestService.open_by_title(db), kind)
         entries += [
             e
-            for e in await self._popular(db, library, kind)
+            for e in await self._popular(db, library, kind, wait=False)
             if e.title.key not in library.entries
         ]
 
@@ -448,17 +448,22 @@ class BrowseService:
     # ------------------------------------------------------------------
 
     async def _popular(
-        self, db: AsyncSession, library: LibrarySnapshot, kind: TitleKind | None = None
+        self,
+        db: AsyncSession,
+        library: LibrarySnapshot,
+        kind: TitleKind | None = None,
+        wait: bool = True,
     ) -> list[LibraryEntry]:
         """
         What people are sharing on the indexers, the most peers first.
 
         Entries like the library's own, so everything here treats the two
-        alike.
+        alike. Without ``wait`` it is only what is known already.
         """
+        popular = await popular_titles(self.library) if wait else popular_so_far()
         requested = await RequestService.open_by_title(db)
         found: list[LibraryEntry] = []
-        for title in await popular_titles(self.library):
+        for title in popular:
             if kind is not None and title.kind != kind.value:
                 continue
             key = title.key

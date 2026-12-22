@@ -20,6 +20,7 @@ import pytest
 from app.schemas.titles import TitleKind
 from app.services.browse import BrowseService
 from app.services.popular import _searches, refresh_popular
+from app.services.prowlarr import CATEGORY_TV, ProwlarrClient, ProwlarrError
 from tests.conftest import (
     PROWLARR_URL,
     radarr_movie,
@@ -536,6 +537,35 @@ class TestPopular:
         await refresh_popular()
         home = await self.get(client, user_headers, "home")
         assert titles_in(row(home, "popular-show")) == ["Some Show"]
+
+    async def test_a_refresh_that_loses_the_shows_keeps_the_last_list(
+        self, client, user_headers, indexers, monkeypatch
+    ):
+        await self.get(client, user_headers, "home")
+        search = ProwlarrClient.search
+
+        def only_films(self, term, categories, *args):
+            if categories == [CATEGORY_TV]:
+                raise ProwlarrError("timed out")
+            return search(self, term, categories, *args)
+
+        monkeypatch.setattr(ProwlarrClient, "search", only_films)
+        await refresh_popular()
+        home = await self.get(client, user_headers, "home")
+        assert titles_in(row(home, "popular-show")) == ["Some Show"]
+
+    async def test_searching_for_its_name_does_not_disturb_it(
+        self, client, user_headers, indexers
+    ):
+        await self.get(client, user_headers, "search", q="Popular Titles")
+        home = await self.get(client, user_headers, "home")
+        assert titles_in(row(home, "popular-show")) == ["Some Show"]
+        await self.get(client, user_headers, "search", q="popular titles")
+
+    async def test_browse_all_never_waits_for_it(self, client, user_headers, indexers):
+        grid = await self.get(client, user_headers, "browse/movie")
+        assert titles_in(grid) == ["The Matrix"]
+        assert not [c for c in indexers.calls if c.request.url.startswith(PROWLARR_URL)]
 
     async def test_the_server_can_answer_first(self, client, user_headers, indexers):
         home = await self.get(client, user_headers, "home", indexers=False)
