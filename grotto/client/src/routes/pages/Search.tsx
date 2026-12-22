@@ -60,6 +60,8 @@ interface Result {
   pages: number
   results?: SearchResults
   suggestions?: SearchSuggestions
+  /** Only the server has answered; the indexers are still being searched. */
+  partial?: boolean
   error?: string
 }
 
@@ -89,6 +91,20 @@ export default function Search() {
     const key = requestKey
     const failed: Result = { key, pages, error: "Search couldn't be loaded right now." }
 
+    // The server answers at once, so show that while the indexers are
+    // searched. The full answer includes it, and replaces it.
+    let early: Result | undefined
+    let done = false
+    if (q && !onServer && pages === 1) {
+      runSearch({ query: { q, kind, indexers: false } })
+        .then(({ data }) => {
+          if (!data || done || !active) return
+          early = { key, pages, results: data, partial: true }
+          setResult(early)
+        })
+        .catch(() => {})
+    }
+
     async function load(): Promise<Result> {
       if (q) {
         const { data } = await runSearch({ query: { q, kind, on_server: onServer, pages } })
@@ -99,8 +115,17 @@ export default function Search() {
     }
 
     load()
-      .then((loaded) => active && setResult(loaded))
-      .catch(() => active && setResult(failed))
+      .catch(() => failed)
+      .then((loaded) => {
+        done = true
+        if (!active) return
+        // What the server had is still worth showing if the rest failed.
+        setResult(
+          loaded.error && early?.results
+            ? { ...early, partial: false, results: { ...early.results, indexers_searched: false } }
+            : loaded,
+        )
+      })
 
     return () => {
       active = false
@@ -313,6 +338,7 @@ export default function Search() {
         <ResultsView
           results={results}
           onServer={onServer}
+          partial={result?.partial ?? false}
           onAct={onAct}
           onShowEverything={() => setFilter({ on: null })}
           loadingMore={result?.pages !== pages}
@@ -335,6 +361,7 @@ export default function Search() {
 function ResultsView({
   results,
   onServer,
+  partial,
   onAct,
   onShowEverything,
   loadingMore,
@@ -342,6 +369,7 @@ function ResultsView({
 }: {
   results: SearchResults
   onServer: boolean
+  partial: boolean
   onAct: () => void
   onShowEverything: () => void
   loadingMore: boolean
@@ -352,7 +380,7 @@ function ResultsView({
   const nothing =
     !top && !genres.length && !groups.some((g) => g.items.length)
 
-  if (nothing && !results.has_more) {
+  if (nothing && !partial && !results.has_more) {
     return (
       <div className="px-[var(--gutter)] py-18 text-center text-muted">
         <h3 className="mb-1.5 font-display text-xl font-semibold text-fg">
@@ -383,6 +411,9 @@ function ResultsView({
       {genres.length > 0 && <GenreLinks genres={genres} />}
       {top && <TopResult item={top} onAct={onAct} />}
       <Groups groups={groups} onOpen={onAct} />
+      <p role="status" className="gutter-x text-center text-muted">
+        {partial && <span className="block py-12">Searching your indexers…</span>}
+      </p>
       {!results.indexers_searched && (
         <Notice>
           Your indexers couldn&rsquo;t be searched, so this only shows your server.

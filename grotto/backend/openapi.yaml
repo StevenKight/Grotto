@@ -1210,6 +1210,15 @@ paths:
           default: false
           title: On Server
         description: The "On my server only" switch.
+      - name: indexers
+        in: query
+        required: false
+        schema:
+          type: boolean
+          description: False answers from the server alone, without waiting on Prowlarr.
+          default: true
+          title: Indexers
+        description: False answers from the server alone, without waiting on Prowlarr.
       - name: pages
         in: query
         required: false

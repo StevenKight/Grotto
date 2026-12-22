@@ -41,6 +41,10 @@ async def search(
         default=False,
         description='The "On my server only" switch.',
     ),
+    indexers: bool = Query(
+        default=True,
+        description="False answers from the server alone, without waiting on Prowlarr.",
+    ),
     pages: int = Query(
         default=1,
         ge=1,
@@ -59,7 +63,13 @@ async def search(
     """
     try:
         return await service.search(
-            db, q, kind=kind, on_server=on_server, pages=pages, user_id=current_user.id
+            db,
+            q,
+            kind=kind,
+            on_server=on_server,
+            indexers=indexers,
+            pages=pages,
+            user_id=current_user.id,
         )
     except LibraryUnavailableError as e:
         raise HTTPException(

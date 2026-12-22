@@ -157,6 +157,7 @@ class SearchService:
         *,
         kind: TitleKind | None = None,
         on_server: bool = False,
+        indexers: bool = True,
         pages: int = 1,
         user_id: int | None = None,
     ) -> SearchResults:
@@ -167,6 +168,7 @@ class SearchService:
             kind: Narrow the titles to one category page. The counts are taken
                 before this, so the type chips still say what they would show.
             on_server: Only what the server has, which asks no indexer.
+            indexers: False leaves the indexers out, for a first quick answer.
             pages: How many pages to return, from the first. All of them come
                 back each time, so grouping and counts cover the whole list.
             user_id: Whose list and ratings the cards report.
@@ -185,7 +187,7 @@ class SearchService:
         has_more = False
         indexers_searched = True
 
-        if not on_server and len(term) >= MIN_INDEXER_TERM_LENGTH:
+        if indexers and not on_server and len(term) >= MIN_INDEXER_TERM_LENGTH:
             releases = _releases(term)
             count = pages * PAGE_SIZE
             try:

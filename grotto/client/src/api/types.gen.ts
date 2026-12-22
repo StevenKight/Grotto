@@ -2892,6 +2892,12 @@ export type SearchApiSearchGetData = {
          */
         on_server?: boolean;
         /**
+         * Indexers
+         *
+         * False answers from the server alone, without waiting on Prowlarr.
+         */
+        indexers?: boolean;
+        /**
          * Pages
          *
          * How many pages of results to return, from the first.

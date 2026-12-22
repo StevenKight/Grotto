@@ -201,6 +201,17 @@ class TestResults:
         assert shown(movies) == ["The Matrix"]
         assert movies["counts"] == {"all": 2, "movie": 1, "show": 1, "anime": 0}
 
+    async def test_the_server_can_answer_first(
+        self, client, user_headers, fake_sonarr, fake_radarr, fake_prowlarr
+    ):
+        """With what is on its way too, and without asking an indexer."""
+        fake_sonarr(library=[sonarr_series(2, 5, "Matrix Makers")])
+        fake_radarr(library=[radarr_movie(1, 603, "The Matrix", has_file=False)])
+        mock = fake_prowlarr([release("The.Matrix.Reloaded.2003.1080p")])
+        payload = await search(client, user_headers, q="matrix", indexers=False)
+        assert sorted(shown(payload)) == ["Matrix Makers", "The Matrix"]
+        assert prowlarr_calls(mock) == 0
+
     async def test_a_popular_film_beats_an_obscure_exact_name(
         self, client, user_headers, fake_sonarr, fake_radarr, fake_prowlarr
     ):
