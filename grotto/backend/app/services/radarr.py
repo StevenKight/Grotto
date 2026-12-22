@@ -180,15 +180,16 @@ class RadarrClient:
             return None
         return self._to_search_result(data)
 
-    def get_library_movies(self) -> list[MovieResult]:
+    def get_library_movies(self, tmdb_id: int | None = None) -> list[MovieResult]:
         """Return all movies currently in the Radarr library, with their current download status."""
-        data = self._request("GET", "/movie")
+        # Left out of the query when it is None.
+        data = self._request("GET", "/movie", params={"tmdbId": tmdb_id})
         download_statuses = self._download_status_by_movie_id()
         return [self._to_movie_result(item, download_statuses.get(item.get("id", 0))) for item in data]
 
     def find_in_library_by_tmdb_id(self, tmdb_id: int) -> MovieResult | None:
         """Return the library entry for a given TMDB id, or None if not added yet."""
-        for movie in self.get_library_movies():
+        for movie in self.get_library_movies(tmdb_id):
             if movie.tmdb_id == tmdb_id:
                 return movie
         return None

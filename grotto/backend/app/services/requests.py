@@ -279,6 +279,9 @@ class RequestService:
         Returns whether it went through. A failure is recorded on the row with
         a backoff time rather than raised: the user's request still stands, and
         the dispatch loop will come back to it.
+
+        The library now holds a title the cached copy of it doesn't, so callers
+        invalidate that, once however many they send.
         """
         request.attempts += 1
         now = utcnow()
@@ -308,8 +311,6 @@ class RequestService:
         request.next_attempt_at = None
         request.last_error = None
         await db.flush()
-        # The library now holds a title the cached copy of it doesn't.
-        self.library.invalidate()
         return True
 
     def _send(self, request: Request) -> None:
@@ -419,6 +420,8 @@ class RequestService:
         for request in due:
             if await self.dispatch(db, request):
                 sent += 1
+        if sent:
+            self.library.invalidate()
         await db.commit()
         return sent
 

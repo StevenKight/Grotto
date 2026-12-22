@@ -864,3 +864,19 @@ class TestRequestsThatGoAway:
         await db.refresh(request)
         assert request.status == REQUEST_CANCELLED
 
+
+
+async def test_request_all_reads_each_library_once(
+    client, admin_headers, fake_sonarr, fake_radarr, mock_requests
+):
+    fake_sonarr(library=[])
+    fake_radarr(library=[])
+    titles = [{"title_id": f"movie-{n}"} for n in range(1, 6)]
+    response = await client.post(
+        "/api/requests/batch", json={"titles": titles}, headers=admin_headers
+    )
+    assert len(response.json()["requested"]) == 5
+
+    reads = [c.request for c in mock_requests.calls if c.request.method == "GET"]
+    whole = [r.url for r in reads if r.url.endswith(("/movie", "/series"))]
+    assert len(whole) == 2

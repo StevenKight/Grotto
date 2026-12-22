@@ -93,6 +93,7 @@ async def create_request(
         )
 
     await db.commit()
+    service.library.invalidate()
     return _to_response(result)
 
 
@@ -124,6 +125,7 @@ async def create_requests(
         db, current_user, [title_key(ref.title_id) for ref in body.titles]
     )
     await db.commit()
+    service.library.invalidate()
 
     return BatchRequestResponse(
         requested=[_to_response(r) for r in result.created],

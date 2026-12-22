@@ -179,15 +179,16 @@ class SonarrClient:
                 return self._to_search_result(item)
         return None
 
-    def get_library_series(self) -> list[SeriesResult]:
+    def get_library_series(self, tvdb_id: int | None = None) -> list[SeriesResult]:
         """Return all series currently in the Sonarr library, with their current download status."""
-        data = self._request("GET", "/series")
+        # Left out of the query when it is None.
+        data = self._request("GET", "/series", params={"tvdbId": tvdb_id})
         download_statuses = self._download_status_by_series_id()
         return [self._to_series_result(item, download_statuses.get(item.get("id", 0))) for item in data]
 
     def find_in_library_by_tvdb_id(self, tvdb_id: int) -> SeriesResult | None:
         """Return the library entry for a given TVDB id, or None if not added yet."""
-        for series in self.get_library_series():
+        for series in self.get_library_series(tvdb_id):
             if series.tvdb_id == tvdb_id:
                 return series
         return None
