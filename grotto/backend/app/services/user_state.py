@@ -269,26 +269,16 @@ class ListService:
 
         library = await self.library.snapshot()
         requested = await RequestService.open_by_title(db)
+        titles = await self.library.saved_titles(items)
 
         async def saved(item: ListItem) -> _Saved:
             key = item.title_key
             entry = library.entries.get(key)
             snapshot = library.availability(key)
-            if entry is None:
-                # shortcut: no poster for titles in neither library, store its URL when the list needs it
-                title = Title(
-                    namespace=item.namespace,
-                    external_id=item.external_id,
-                    kind=item.kind,
-                    title=item.title,
-                    year=item.year,
-                )
-            else:
-                title = entry.title
-                if snapshot.is_on_server:
-                    detail = await self.library.with_episodes(entry)
-                    snapshot = replace(snapshot, available_at=detail.available_at)
-            return item, title, with_request(snapshot, requested.get(key))
+            if entry is not None and snapshot.is_on_server:
+                detail = await self.library.with_episodes(entry)
+                snapshot = replace(snapshot, available_at=detail.available_at)
+            return item, titles[key], with_request(snapshot, requested.get(key))
 
         return list(await asyncio.gather(*(saved(item) for item in items)))
 

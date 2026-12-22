@@ -44,7 +44,6 @@ from app.services.library import (
     LibraryEntry,
     LibrarySnapshot,
     ServerLibrary,
-    Title,
     TitleKey,
     with_request,
 )
@@ -265,16 +264,8 @@ class BrowseService:
 
         requested = await RequestService.open_by_title(db)
         cards: list[TitleCard] = []
-        for key, request in list(by_title.items())[:ROW_LIMIT]:
-            entry = library.entries.get(key)
-            # shortcut: no poster until Sonarr/Radarr has the title, store its URL when the row needs it
-            title = entry.title if entry else Title(
-                namespace=request.namespace,
-                external_id=request.external_id,
-                kind=request.kind,
-                title=request.title,
-                year=request.year,
-            )
+        titles = await self.library.saved_titles(list(by_title.values())[:ROW_LIMIT])
+        for key, title in titles.items():
             snapshot = with_request(library.availability(key), requested.get(key))
             cards.append(TitleCard(**TitleService.card_fields(title, snapshot, state)))
         return cards

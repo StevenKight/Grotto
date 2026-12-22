@@ -24,7 +24,7 @@ import pytest
 from sqlalchemy import select
 
 from app.db.models import ListItem, Rating, utcnow
-from app.services.library import snapshot_cache
+from app.services.library import lookup_cache, snapshot_cache
 from tests.conftest import (
     RADARR_URL,
     UNKNOWN_ID,
@@ -173,6 +173,37 @@ class TestSaving:
         assert [item["title"] for item in page["items"]] == ["Inception"]
         response = await client.delete("/api/me/list/movie-999", headers=user_headers)
         assert response.status_code == 200
+
+    async def test_a_title_in_neither_library_has_its_poster_looked_up_once(
+        self, client, user_headers, fake_sonarr, fake_radarr, mock_requests
+    ):
+        poster = "https://image.example/poster.jpg"
+        lookup = {
+            "title": "Renamed Since",
+            "year": 2010,
+            "images": [{"coverType": "poster", "remoteUrl": poster}],
+        }
+        fake_radarr(library=[], lookup=lookup)
+        fake_sonarr(library=[])
+        await save(client, user_headers, 999)
+        lookup_cache.clear()
+        mock_requests.calls.reset()
+
+        for _ in range(2):
+            page = await my_list(client, user_headers)
+            assert page["items"][0]["poster_path"] == poster
+        lookups = [c for c in mock_requests.calls if "/movie/lookup/tmdb" in c.request.url]
+        assert len(lookups) == 1
+
+    async def test_a_failed_lookup_leaves_the_saved_name(
+        self, client, user_headers, library, mock_requests
+    ):
+        await save(client, user_headers, 999)
+        lookup_cache.clear()
+        mock_requests.replace("GET", f"{RADARR_URL}/movie/lookup/tmdb", status=500)
+
+        item = (await my_list(client, user_headers))["items"][0]
+        assert (item["title"], item["poster_path"]) == ("Inception", None)
 
 
 class TestIsolation:

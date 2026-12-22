@@ -39,6 +39,8 @@ from app.db.models import (
     NAMESPACE_MOVIE,
     NAMESPACE_TV,
     REQUEST_PENDING,
+    ListItem,
+    Request,
 )
 from app.services.availability import (
     AvailabilitySnapshot,
@@ -84,6 +86,11 @@ PARTIAL_TTL_SECONDS = 30
 
 # How long a release name stays matched to its title, or to nothing.
 RELEASE_MATCH_TTL_SECONDS = 86400
+# How long a page waits for the details of saved titles in neither library, how
+# long those are kept, and how long until a failed lookup is tried again.
+SAVED_WAIT_SECONDS = 5
+SAVED_TTL_SECONDS = 86400
+SAVED_RETRY_SECONDS = 600
 # How many releases are looked up at once. Sonarr can take seconds over each.
 LOOKUPS_AT_ONCE = 10
 
@@ -477,6 +484,56 @@ class ServerLibrary:
             return title_from_movie(movie) if movie else None
         series = self.sonarr.lookup_by_tvdb_id(external_id)
         return title_from_series(series) if series else None
+
+    async def saved_titles(
+        self, rows: list[ListItem] | list[Request]
+    ) -> dict[TitleKey, Title]:
+        """
+        The titles that saved rows or requests name, in the library or not.
+
+        A row only knows its name and year, so the poster and the rest are
+        looked up. A title that can't be, or not in time, has just the former;
+        a lookup that is only slow finishes on its own, ready for next time.
+        """
+        library = await self.snapshot()
+        slots = asyncio.Semaphore(LOOKUPS_AT_ONCE)
+
+        async def look_up(key: TitleKey) -> None:
+            async with slots:
+                try:
+                    found, ttl = await self.title(key), SAVED_TTL_SECONDS
+                except (TitleNotFoundError, LibraryUnavailableError):
+                    found, ttl = False, SAVED_RETRY_SECONDS
+                lookup_cache.set(("saved", key), found, ttl)
+
+        unknown = {
+            row.title_key
+            for row in rows
+            if row.title_key not in library.entries
+            # An app that is down would only be waited for.
+            and library.was_read(row.namespace)
+            and lookup_cache.get(("saved", row.title_key)) is None
+        }
+        if unknown:
+            await asyncio.wait(
+                [asyncio.create_task(look_up(key)) for key in unknown],
+                timeout=SAVED_WAIT_SECONDS,
+            )
+
+        titles: dict[TitleKey, Title] = {}
+        for row in rows:
+            key = row.title_key
+            if key in library.entries:
+                titles[key] = library.entries[key].title
+                continue
+            named = {"kind": row.kind, "title": row.title, "year": row.year}
+            found = lookup_cache.get(("saved", key))
+            titles[key] = (
+                replace(found, **named)
+                if found
+                else Title(namespace=row.namespace, external_id=row.external_id, **named)
+            )
+        return titles
 
     async def titles_for_releases(
         self, releases: list[ReleaseName]
