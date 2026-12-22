@@ -158,6 +158,17 @@ def release_name(release: dict[str, Any]) -> ReleaseName | None:
     )
 
 
+def is_named(release: ReleaseName, term: str) -> bool:
+    """
+    Whether a release's title has every word of the search in it.
+
+    Indexers match the whole release name, so "the dark knight" also finds an
+    episode of The Simpsons called that.
+    """
+    name = normal_name(f"{release.name} {release.year or ''}")
+    return all(normal_name(word) in name for word in term.split())
+
+
 # ---------------------------------------------------------------------------
 # One search
 # ---------------------------------------------------------------------------
@@ -218,6 +229,11 @@ class ReleaseNames:
         self._more = self._batches < MAX_BATCHES and any(
             n >= RELEASE_LIMIT for n in per_indexer.values()
         )
+        # Each title costs a lookup, so ones the term doesn't name are dropped,
+        # unless that is all of them: "severance s02" names a season too.
+        named = {k: found for k, found in batch.items() if is_named(found, self.term)}
+        batch = named or batch
+
         # Ranked within a batch only, so a later one never reorders the page.
         for key, found in sorted(
             batch.items(), key=lambda kv: self._rank(kv[1]) if self._rank else 0

@@ -163,6 +163,29 @@ class TestResults:
         assert sorted(shown(payload)) == ["Matrix Makers", "The Matrix"]
         assert payload["top_result"]["availability"]["status"] == "ready"
 
+    async def test_an_episode_with_that_name_is_not_a_result(
+        self, client, user_headers, fake_sonarr, fake_radarr, fake_prowlarr
+    ):
+        """Nor looked up, which is the slowest part of a search."""
+        fake_sonarr(library=[], search=[{"tvdbId": 5, "title": "The Simpsons"}])
+        fake_radarr(library=[], search=[THE_MATRIX])
+        mock = fake_prowlarr(
+            [
+                release("The.Simpsons.S30E01.The.Matrix.1080p", category=5000),
+                release("The.Matrix.1999.1080p"),
+            ]
+        )
+        assert shown(await search(client, user_headers, q="matrix 1999")) == ["The Matrix"]
+        assert not [c for c in mock.calls if "/series/lookup" in c.request.url]
+
+    async def test_a_season_in_the_search_still_finds_the_show(
+        self, client, user_headers, fake_sonarr, fake_radarr, fake_prowlarr
+    ):
+        fake_sonarr(library=[], search=[{"tvdbId": 5, "title": "Severance"}])
+        fake_radarr(library=[])
+        fake_prowlarr([release("Severance.S02E01.1080p", category=5000)])
+        assert shown(await search(client, user_headers, q="severance s02")) == ["Severance"]
+
     async def test_filters_and_counts(
         self, client, user_headers, fake_sonarr, fake_radarr, fake_prowlarr
     ):

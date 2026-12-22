@@ -50,8 +50,8 @@ logger = setup_logger(__name__)
 
 # Indexer titles per page, and so the most lookups one page can cost.
 PAGE_SIZE = 24
-# How many of those lookups run at once.
-LOOKUPS_AT_ONCE = 6
+# How many of those lookups run at once. Sonarr can take seconds over each.
+LOOKUPS_AT_ONCE = 10
 # How long one search's releases are reused.
 SEARCH_TTL_SECONDS = 900
 # One letter matches everything an indexer has.
