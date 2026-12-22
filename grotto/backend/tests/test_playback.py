@@ -11,6 +11,9 @@ installed, which is the point of keeping the parsing separate from the
 subprocess that feeds it.
 """
 
+import asyncio
+import subprocess
+import threading
 import time
 from pathlib import Path
 
@@ -37,7 +40,9 @@ from app.services.stream import (
     MediaFile,
     SignatureError,
     StreamError,
+    StreamService,
     build_playlist,
+    encoder_probe,
     open_files,
     parse_range,
     resolve_media_path,
@@ -559,6 +564,46 @@ class TestSegmentCommand:
         assert command[command.index("-pix_fmt") + 1] == "yuv420p"
 
 
+class TestSegmentsMadeTogether:
+    """Every request gets its own HlsService, so what they share is module-wide."""
+
+    @pytest.fixture
+    def ffmpeg(self, monkeypatch, tmp_path):
+        """A fake that writes its output, counting how many run at once."""
+        monkeypatch.setattr(get_settings(), "HLS_CACHE_DIR", str(tmp_path))
+        monkeypatch.setattr(encoder_probe, "_encoder", "libx264")
+        lock, seen = threading.Lock(), {"runs": 0, "now": 0, "most": 0}
+
+        def run(command, **_):
+            with lock:
+                seen["runs"] += 1
+                seen["now"] += 1
+                seen["most"] = max(seen["most"], seen["now"])
+            time.sleep(0.05)
+            Path(command[-1]).write_bytes(b"segment")
+            with lock:
+                seen["now"] -= 1
+            return subprocess.CompletedProcess(command, 0, "", "")
+
+        monkeypatch.setattr(subprocess, "run", run)
+        return seen
+
+    @staticmethod
+    async def make(indexes):
+        probe = ProbeResult(container="mp4", video_codec="h264", duration_s=600.0)
+        file = MediaFile(FileId("movie", 1, 0, 0, 1), "/media/x.mp4", probe)
+        await asyncio.gather(*(HlsService().segment(file, "720p", i, None) for i in indexes))
+
+    async def test_one_segment_is_made_once(self, ffmpeg):
+        await self.make([3] * 5)
+        assert ffmpeg["runs"] == 1
+
+    async def test_only_a_few_are_made_at_once(self, ffmpeg):
+        await self.make(range(24))
+        assert ffmpeg["runs"] == 24
+        assert 1 < ffmpeg["most"] <= 8
+
+
 class TestToneMapping:
     """
     HDR has to be tone-mapped, not merely converted.
@@ -687,6 +732,11 @@ class TestSubtitleConversion:
         assert "00:00:01.500 --> 00:00:04.000" in vtt
         assert "Hello there" in vtt
         assert "{" not in vtt
+
+    def test_a_line_of_open_braces_is_read_quickly(self):
+        started = time.perf_counter()
+        ass_to_vtt("Dialogue: 0,0:00:01.50,0:00:04.00,Default,,0,0,0,," + "{" * 100_000)
+        assert time.perf_counter() - started < 0.5
 
     def test_ass_line_breaks_become_real_ones(self):
         ass = (
@@ -1883,6 +1933,28 @@ class TestFileId:
         open_files.clear()
         response = await client.get(payload["url"], headers={"Range": "bytes=0-9"})
         assert response.status_code == 206
+
+    async def test_a_slow_file_holds_up_only_itself(self, monkeypatch):
+        opened, release = [], asyncio.Event()
+
+        async def slow_first(self, namespace, external_id, season, episode):
+            opened.append(external_id)
+            if external_id == 1:
+                await release.wait()
+            file = MediaFile(
+                FileId(namespace, external_id, season, episode, 7), __file__, ProbeResult()
+            )
+            open_files[str(file.id)] = file
+            return file
+
+        monkeypatch.setattr(StreamService, "_open", slow_first)
+        slow = [asyncio.create_task(StreamService().file("movie-1-7")) for _ in range(3)]
+        await asyncio.sleep(0)
+        async with asyncio.timeout(5):
+            await StreamService().file("movie-2-7")
+            release.set()
+            await asyncio.gather(*slow)
+        assert opened == [1, 2]
 
     async def test_an_old_url_never_serves_the_replacement(
         self, client, user_headers, movie_server, mock_requests

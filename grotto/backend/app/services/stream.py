@@ -45,6 +45,7 @@ import time
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import Any
+from weakref import WeakValueDictionary
 
 from app.config import get_settings
 from app.db.models import (
@@ -461,7 +462,17 @@ class MediaFile:
 # The files somebody has played since this process started, by id. Shared
 # across requests, and cleared between tests.
 open_files: dict[str, MediaFile] = {}
-_open_lock = asyncio.Lock()
+
+# One lock for each thing being made, gone once nobody holds or awaits it.
+_locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
+# How many ffmpeg runs there are at once, across every viewer. Each takes a
+# thread, and a machine can't encode many at a useful speed anyway.
+converting = asyncio.Semaphore(8)
+
+
+def lock_for(name: str) -> asyncio.Lock:
+    """The lock everyone making the same thing shares, so it is made once."""
+    return _locks.setdefault(name, asyncio.Lock())
 
 
 # ---------------------------------------------------------------------------
@@ -833,7 +844,6 @@ class HlsService:
         settings = get_settings()
         self.cache_dir = Path(settings.HLS_CACHE_DIR)
         self.segment_seconds = settings.HLS_SEGMENT_SECONDS
-        self._locks: dict[str, asyncio.Lock] = {}
 
     def segment_dir(self, file_id: str, quality: str) -> Path:
         return self.cache_dir / str(file_id) / quality
@@ -865,15 +875,12 @@ class HlsService:
         if path.exists() and path.stat().st_size > 0:
             return path
 
-        key = str(path)
-        lock = self._locks.setdefault(key, asyncio.Lock())
-        async with lock:
+        async with lock_for(str(path)):
             # Another request may have produced it while this one waited.
             if path.exists() and path.stat().st_size > 0:
                 return path
             start = sum(lengths[:index])
             await self._transcode(file, path, quality, start, lengths[index], audio_index)
-        self._locks.pop(key, None)
         return path
 
     async def _transcode(
@@ -910,7 +917,8 @@ class HlsService:
             )
 
         try:
-            completed = await asyncio.to_thread(_run)
+            async with converting:
+                completed = await asyncio.to_thread(_run)
         except FileNotFoundError as e:
             raise StreamError(f"ffmpeg isn't installed or isn't on PATH: {e}") from e
         except subprocess.TimeoutExpired as e:
@@ -1231,7 +1239,7 @@ class StreamService:
 
         # After a restart the player asks for several things at once, and one
         # probe should answer them all.
-        async with _open_lock:
+        async with lock_for(file_id):
             if (found := _still_open(file_id)) is not None:
                 return found
             found = await self._open(

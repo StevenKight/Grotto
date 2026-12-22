@@ -31,7 +31,13 @@ from typing import Any
 
 from app.config import get_settings
 from app.db.models import SUBTITLE_EXTERNAL
-from app.services.stream import MediaFile, StreamError, within_media_root
+from app.services.stream import (
+    MediaFile,
+    StreamError,
+    converting,
+    lock_for,
+    within_media_root,
+)
 from app.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
@@ -57,8 +63,9 @@ ASS_DIALOGUE_FIELDS = 9
 
 # ASS inline override codes, e.g. `{\i1}`. Stripped rather than translated:
 # WebVTT has no equivalent for most of them and leaving them in puts literal
-# braces on screen.
-ASS_OVERRIDE = re.compile(r"\{[^}]*\}")
+# braces on screen. `{` is excluded inside too, or a line full of them takes
+# quadratic time.
+ASS_OVERRIDE = re.compile(r"\{[^{}]*\}")
 
 
 class SubtitleError(Exception):
@@ -171,7 +178,6 @@ class SubtitleService:
         # Beside the HLS segments rather than next to the media, because the
         # media root is mounted read-only and this is derived data anyway.
         self.cache_dir = Path(settings.HLS_CACHE_DIR) / "subtitles"
-        self._locks: dict[str, asyncio.Lock] = {}
 
     @staticmethod
     def track_for(file: MediaFile, track_index: int) -> dict[str, Any]:
@@ -204,9 +210,7 @@ class SubtitleService:
         if cached is not None:
             return cached
 
-        key = str(cache_path)
-        lock = self._locks.setdefault(key, asyncio.Lock())
-        async with lock:
+        async with lock_for(str(cache_path)):
             cached = await asyncio.to_thread(_read_if_present, cache_path)
             if cached is not None:
                 return cached
@@ -217,7 +221,6 @@ class SubtitleService:
                 vtt = await self._from_container(file, track)
 
             await asyncio.to_thread(_write, cache_path, vtt)
-        self._locks.pop(key, None)
         return vtt
 
     async def _from_sidecar(self, track: dict[str, Any]) -> str:
@@ -281,7 +284,8 @@ class SubtitleService:
             )
 
         try:
-            completed = await asyncio.to_thread(_run)
+            async with converting:
+                completed = await asyncio.to_thread(_run)
         except FileNotFoundError as e:
             raise SubtitleError(f"ffmpeg isn't installed or isn't on PATH: {e}") from e
         except subprocess.TimeoutExpired as e:

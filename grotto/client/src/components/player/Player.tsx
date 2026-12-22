@@ -480,9 +480,6 @@ function Stage({ target }: { target: PlayerTarget }) {
           for (let i = 0; i < tracks.length; i++) {
             const track = tracks[i];
             
-            // Force the track to load cues immediately by listening to change
-            track.mode = track.mode === 'disabled' ? 'hidden' : track.mode;
-            
             // When cues load, loop through them and change their layout baseline
             track.addEventListener('cuechange', () => {
               const activeCues = track.activeCues;
