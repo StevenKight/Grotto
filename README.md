@@ -47,7 +47,7 @@ pip install -r requirements.txt
 pytest -q
 ```
 
-Tests cover auth, browse, search, titles, availability, requests, lists, playback and media roles. They run against an in-memory SQLite database with strict fakes for Sonarr, Radarr, Prowlarr, Shoko and TMDB, so no test can reach a live service. CI runs them, lints and builds the client, and builds both Docker images on every pull request and every push to `main`. The migration tests need a throwaway Postgres (`MIGRATION_TEST_DATABASE_URL`) and are skipped without one.
+Tests cover auth, browse, search, titles, availability, requests, lists, playback and media roles. They run against an in-memory SQLite database with strict fakes for Sonarr, Radarr, Prowlarr, Shoko and TMDB, so no test can reach a live service. CI runs them, lints and builds the client, and builds both Docker images on every pull request and every push to `main`. The migration tests need a throwaway Postgres (`MIGRATION_TEST_DATABASE_URL`), which CI has, and are skipped without one.
 
 ## Running it
 
@@ -299,6 +299,14 @@ docker compose pull && docker compose up -d
 
 # Check resource usage across containers
 docker stats
+```
+
+### Upgrading Grotto
+
+The API container updates its database when it starts, and an update can remove tables for good. Back it up first:
+
+```bash
+docker compose exec grotto-db sh -c 'pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB"' > grotto-backup.sql
 ```
 
 ---

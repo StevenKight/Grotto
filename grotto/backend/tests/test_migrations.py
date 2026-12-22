@@ -167,3 +167,16 @@ def test_the_migrations_end_at_the_models(migrated):
     # `media_files` was only a cache, so this one can be undone.
     alembic("downgrade", DROPPED)
     alembic("upgrade", "head")
+
+
+def test_a_refusal_on_the_way_to_head_can_be_put_right(migrated):
+    rows, _ = migrated
+    rows("DROP SCHEMA public CASCADE; CREATE SCHEMA public")
+    alembic("upgrade", BEFORE)
+    rows(SEED)
+
+    error = alembic("upgrade", "head", fails=True)
+    assert "DELETE FROM <table> WHERE external_id IS NULL" in error
+    for table in ("list_items", "requests"):
+        rows(f"DELETE FROM {table} WHERE external_id IS NULL")
+    alembic("upgrade", "head")

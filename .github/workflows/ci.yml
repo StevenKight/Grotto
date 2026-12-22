@@ -8,6 +8,14 @@ on:
 jobs:
   backend:
     runs-on: ubuntu-latest
+    services:
+      postgres:  # for the migration tests
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: test
+          POSTGRES_DB: grotto_test
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
     defaults:
       run:
         working-directory: grotto/backend
@@ -21,6 +29,8 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y libpq-dev  # psycopg2 builds from source
       - run: pip install -r requirements.txt
       - run: python -m pytest -q  # puts the backend dir on the import path so "app" imports
+        env:
+          MIGRATION_TEST_DATABASE_URL: postgresql://postgres:test@localhost/grotto_test
 
   client:
     runs-on: ubuntu-latest

@@ -32,7 +32,13 @@ def do_run_migrations(connection):
     """
     Configure and run migrations synchronously on the provided connection.
     """
-    context.configure(connection=connection, target_metadata=target_metadata)
+    # One transaction each, so a migration that refuses to run doesn't undo the
+    # ones before it, which its instructions may rely on.
+    context.configure(
+        connection=connection,
+        target_metadata=target_metadata,
+        transaction_per_migration=True,
+    )
     with context.begin_transaction():
         context.run_migrations()
 
