@@ -38,6 +38,7 @@ from app.schemas.titles import (
     TitleId,
     title_key,
 )
+from app.services.library import anime_cache
 from app.services.titles import TitleService
 
 router = APIRouter(prefix="/titles", tags=["titles"])
@@ -113,8 +114,11 @@ async def get_title_anime(
     Raises:
         HTTPException: 404 if there is no such title.
     """
+    key = title_key(title_id)
+    if (cached := anime_cache.get(key)) is not None:
+        return cached[0]
     async with in_turn(request, "anime", current_user.id):
-        return await service.get_anime(title_key(title_id))
+        return await service.get_anime(key)
 
 
 @router.get("/{title_id}/recommended", response_model=list[TitleCard])

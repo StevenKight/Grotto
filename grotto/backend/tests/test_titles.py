@@ -121,7 +121,7 @@ class TestAnimeDetail:
         return response.json()
 
     async def test_the_one_of_that_year_is_downloaded_once(
-        self, client, user_headers, shoko
+        self, client, user_headers, shoko, monkeypatch
     ):
         shoko.add("GET", f"{SHOKO_URL}/Series/AniDB/1", json=_anidb(1, AirDate="2001-07-05"))
         shoko.add("GET", f"{SHOKO_URL}/Series/AniDB/2", status=404)
@@ -154,6 +154,8 @@ class TestAnimeDetail:
         refresh = next(c for c in shoko.calls if c.request.method == "POST")
         assert refresh.request.params["createSeriesEntry"] == "false"
 
+        # Kept, so it doesn't wait for a turn either.
+        monkeypatch.setattr("app.routes.titles.in_turn", None)
         assert await self.get(client, user_headers) == anime
         assert backend_calls(shoko, "/Series/AniDB/Search") == 1
 
