@@ -72,6 +72,78 @@ class TestQueue:
         assert (await checks.states([("movie", 1)]))[("movie", 1)] == "unknown"
 
 
+class TestSharing:
+    """What one user may have waiting, and that the others get their turn."""
+
+    async def test_a_new_term_and_open_title_replace_the_old_ones(self, searches):
+        one, two = movie(1, "One"), movie(2, "Two")
+        await checks.ask([one], term="first", opened=one.key, user_id=1)
+        await checks.ask([two], term="second", opened=two.key, user_id=1)
+        await finish()
+        assert searches == ["Two", "second"]
+
+    async def test_a_title_another_user_wants_stays(self, searches):
+        one, two = movie(1, "One"), movie(2, "Two")
+        await checks.ask([one], opened=one.key, user_id=1)
+        await checks.ask([one], user_id=2)
+        await checks.ask([two], opened=two.key, user_id=1)
+        await finish()
+        assert sorted(searches) == ["One", "Two"]
+
+    async def test_one_user_has_only_so_many_waiting(self, searches):
+        for first in (0, 100):
+            await checks.ask([movie(first + i, f"{first + i}") for i in range(18)], user_id=1)
+        await finish()
+        assert searches == [str(i) for i in range(100, 118)]
+
+    async def test_a_constantly_replaced_term_does_not_starve_others(
+        self, searches, monkeypatch
+    ):
+        search_term = checks._search_term
+        again = []
+
+        async def and_search_again(term):
+            await search_term(term)
+            if len(again) < 5:
+                again.append(f"again {len(again)}")
+                await checks.ask([movie(1, "One")], term=again[-1], user_id=1)
+
+        monkeypatch.setattr(checks, "_search_term", and_search_again)
+        await checks.ask([movie(1, "One")], term="start", user_id=1)
+        await checks.ask([movie(2, "Two"), movie(3, "Three")], user_id=2)
+        await finish()
+        assert searches[:4] == ["start", "Two", "again 0", "Three"]
+
+
+def unrelated(count: int = 100) -> list[dict]:
+    """A full page from one indexer, none of it the title asked for."""
+    return [release(f"Other.{i}.2020.1080p") for i in range(count)]
+
+
+class TestShortNames:
+    """Names so common that other titles can fill every indexer's page."""
+
+    async def check(self, title: Title) -> str:
+        await checks.ask([title])
+        await finish()
+        return (await checks.states([title.key]))[title.key]
+
+    async def test_still_full_with_the_year_is_unknown(self, searches):
+        searches.found = {"It": unrelated(), "It 2020": unrelated()}
+        assert await self.check(movie(1, "It")) == "unknown"
+        assert searches == ["It", "It 2020"]
+
+    async def test_found_with_the_year(self, searches):
+        searches.found = {"Up": unrelated(), "Up 2020": [release("Up.2020.1080p")]}
+        assert await self.check(movie(1, "Up")) == "available"
+
+    async def test_a_show_is_narrowed_by_its_first_season(self, searches):
+        searches.found = {"Her": unrelated()}
+        show = Title(namespace="tv", external_id=1, kind="show", title="Her", year=2020)
+        assert await self.check(show) == "not_found"
+        assert searches == ["Her", "Her S01"]
+
+
 class TestAnswers:
     async def state(self, title: Title) -> str:
         return (await checks.states([title.key]))[title.key]

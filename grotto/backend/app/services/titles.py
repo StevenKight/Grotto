@@ -299,6 +299,7 @@ class TitleService:
         self,
         db: AsyncSession,
         keys: list[TitleKey],
+        user_id: int,
         term: str | None = None,
         opened: TitleKey | None = None,
     ) -> list[IndexerCheckEntry]:
@@ -321,7 +322,9 @@ class TitleService:
             is AvailabilityStatus.MISSING
         ]
         titles = await self._titles(library, wanted)
-        states = await checks.ask([titles[k] for k in wanted if k in titles], term, opened)
+        states = await checks.ask(
+            [titles[k] for k in wanted if k in titles], term, opened, user_id
+        )
         return [
             IndexerCheckEntry(
                 title_id="-".join(map(str, key)),

@@ -108,7 +108,7 @@ async def check_indexers(
     keys = [title_key(ref.title_id) for ref in body.titles]
     opened = title_key(body.open) if body.open else None
     return IndexerCheckPage(
-        items=await service.indexer_check(db, keys, body.term, opened)
+        items=await service.indexer_check(db, keys, current_user.id, body.term, opened)
     )
 
 
