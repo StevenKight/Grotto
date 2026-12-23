@@ -589,9 +589,10 @@ class TestSegmentCommand:
     @pytest.mark.parametrize(
         ("defaults", "asked", "played", "mode"),
         [
-            ((False, True), None, "0:2", PLAY_DIRECT),
-            ((False, True), 2, "0:2", PLAY_DIRECT),
-            ((False, True), 1, "0:1", PLAY_HLS),
+            # Firefox would play the first one if it got the file as it is.
+            ((False, True), None, "0:2", PLAY_HLS),
+            ((True, False), 1, "0:1", PLAY_DIRECT),
+            ((True, False), 2, "0:2", PLAY_HLS),
             ((True, True), None, "0:1", PLAY_DIRECT),
             ((False, False), 1, "0:1", PLAY_DIRECT),
         ],

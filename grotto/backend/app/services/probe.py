@@ -245,18 +245,21 @@ class ProbeResult:
 
         All three have to hold: the container, the video codec, and the audio
         track that plays by default. A file that fails any of them goes
-        through ffmpeg.
+        through ffmpeg. That track has to be the first too, because Firefox
+        plays the first one whichever is the default.
         """
         if not _container_is_direct(self.container):
             return False
         if self.needs_transcode:
             return False
-        codec = (self.default_audio or {}).get("codec") or ""
-        return codec.casefold() in DIRECT_AUDIO_CODECS
+        track = self.default_audio
+        if track is None or track is not self.audio_tracks[0]:
+            return False
+        return (track.get("codec") or "").casefold() in DIRECT_AUDIO_CODECS
 
     @property
     def default_audio(self) -> dict[str, Any] | None:
-        """The audio track that plays until another is chosen, as in a browser."""
+        """The audio track that plays until another is chosen."""
         marked = [track for track in self.audio_tracks if track.get("default")]
         return next(iter(marked or self.audio_tracks), None)
 
