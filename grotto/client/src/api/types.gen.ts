@@ -457,6 +457,10 @@ export type HeroSlide = {
     rating?: number | null;
     availability: Availability;
     /**
+     * Filled in by search, recommendations and title details only.
+     */
+    indexer_state?: IndexerState | null;
+    /**
      * In My List
      */
     in_my_list?: boolean;
@@ -491,6 +495,60 @@ export type HeroSlide = {
      */
     season_count?: number | null;
 };
+
+/**
+ * IndexerCheckBody
+ *
+ * Which titles the caller wants to know the indexers have.
+ */
+export type IndexerCheckBody = {
+    /**
+     * Titles
+     *
+     * In the order they are on screen, at most 18.
+     */
+    titles?: Array<TitleRef>;
+    /**
+     * Term
+     *
+     * The search these are the results of.
+     */
+    term?: string | null;
+    /**
+     * Open
+     *
+     * The title whose page is open.
+     */
+    open?: string | null;
+};
+
+/**
+ * IndexerCheckEntry
+ */
+export type IndexerCheckEntry = {
+    /**
+     * Title Id
+     */
+    title_id: string;
+    state: IndexerState;
+};
+
+/**
+ * IndexerCheckPage
+ */
+export type IndexerCheckPage = {
+    /**
+     * Items
+     */
+    items: Array<IndexerCheckEntry>;
+};
+
+/**
+ * IndexerState
+ *
+ * Whether the indexers have a title the server doesn't.
+ */
+export type IndexerState = 'available' | 'not_found' | 'checking' | 'unknown';
 
 /**
  * KindCounts
@@ -624,6 +682,10 @@ export type MyListEntry = {
      */
     rating?: number | null;
     availability: Availability;
+    /**
+     * Filled in by search, recommendations and title details only.
+     */
+    indexer_state?: IndexerState | null;
     /**
      * In My List
      */
@@ -1256,6 +1318,10 @@ export type SearchTopResult = {
     rating?: number | null;
     availability: Availability;
     /**
+     * Filled in by search, recommendations and title details only.
+     */
+    indexer_state?: IndexerState | null;
+    /**
      * In My List
      */
     in_my_list?: boolean;
@@ -1410,6 +1476,10 @@ export type TitleCard = {
     rating?: number | null;
     availability: Availability;
     /**
+     * Filled in by search, recommendations and title details only.
+     */
+    indexer_state?: IndexerState | null;
+    /**
      * In My List
      */
     in_my_list?: boolean;
@@ -1461,6 +1531,10 @@ export type TitleDetail = {
      */
     rating?: number | null;
     availability: Availability;
+    /**
+     * Filled in by search, recommendations and title details only.
+     */
+    indexer_state?: IndexerState | null;
     /**
      * In My List
      */
@@ -2631,6 +2705,31 @@ export type GetAvailabilityApiTitlesAvailabilityPostResponses = {
 };
 
 export type GetAvailabilityApiTitlesAvailabilityPostResponse = GetAvailabilityApiTitlesAvailabilityPostResponses[keyof GetAvailabilityApiTitlesAvailabilityPostResponses];
+
+export type CheckIndexersApiTitlesIndexerCheckPostData = {
+    body: IndexerCheckBody;
+    path?: never;
+    query?: never;
+    url: '/api/titles/indexer-check';
+};
+
+export type CheckIndexersApiTitlesIndexerCheckPostErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type CheckIndexersApiTitlesIndexerCheckPostError = CheckIndexersApiTitlesIndexerCheckPostErrors[keyof CheckIndexersApiTitlesIndexerCheckPostErrors];
+
+export type CheckIndexersApiTitlesIndexerCheckPostResponses = {
+    /**
+     * Successful Response
+     */
+    200: IndexerCheckPage;
+};
+
+export type CheckIndexersApiTitlesIndexerCheckPostResponse = CheckIndexersApiTitlesIndexerCheckPostResponses[keyof CheckIndexersApiTitlesIndexerCheckPostResponses];
 
 export type GetTitleApiTitlesTitleIdGetData = {
     body?: never;

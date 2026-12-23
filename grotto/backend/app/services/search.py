@@ -32,6 +32,7 @@ from app.services import known_titles
 # rather than restated: a search group that disagreed with a browse chip about
 # what "on the way" means would be a bug nobody would think to look for.
 from app.services.browse import ROW_LIMIT
+from app.services.indexer_check import checks
 from app.services.library import (
     BACKEND_ERRORS,
     LibrarySnapshot,
@@ -225,13 +226,15 @@ class SearchService:
             titles.values(),
             key=lambda t: (name_tier(t, typed), -peers.get(t.key, 0), order[t.key]),
         )
+        states = await checks.states([t.key for t in ranked])
         cards = {
             t.key: TitleCard(
                 **TitleService.card_fields(
                     t,
                     with_request(library.availability(t.key), requested.get(t.key)),
                     state,
-                )
+                ),
+                indexer_state=states[t.key],
             )
             for t in ranked
         }

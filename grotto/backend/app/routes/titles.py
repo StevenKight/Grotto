@@ -10,6 +10,7 @@ Endpoints:
     GET  /titles/{title_id}/recommended      - Similar titles that can be had
     GET  /titles/{title_id}/seasons/{number} - One season's episodes
     POST /titles/availability               - Current availability for a batch
+    POST /titles/indexer-check              - Whether the indexers have a batch
 
 Titles are named by the id on their card, e.g. "movie-603" or "tv-81189".
 
@@ -32,6 +33,8 @@ from app.schemas.titles import (
     AnimeDetail,
     AvailabilityBody,
     AvailabilityPage,
+    IndexerCheckBody,
+    IndexerCheckPage,
     SeasonDetail,
     TitleCard,
     TitleDetail,
@@ -42,6 +45,9 @@ from app.services.library import anime_cache
 from app.services.titles import TitleService
 
 router = APIRouter(prefix="/titles", tags=["titles"])
+
+# As many as search puts on screen; more would outlast anyone's patience.
+INDEXER_CHECK_BATCH_LIMIT = 18
 
 def get_title_service() -> TitleService:
     return TitleService()
@@ -77,6 +83,34 @@ async def get_availability(
 
     keys = [title_key(ref.title_id) for ref in body.titles]
     return AvailabilityPage(items=await service.availability_for(db, keys))
+
+
+@router.post("/indexer-check", response_model=IndexerCheckPage)
+async def check_indexers(
+    body: IndexerCheckBody,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+    service: TitleService = Depends(get_title_service),
+):
+    """
+    Return whether the indexers have each of the named titles, and queue a
+    check of those nobody knows about. Ask again while any are "checking": one
+    nobody asks about leaves the queue.
+
+    Raises:
+        HTTPException: 413 if the batch is over INDEXER_CHECK_BATCH_LIMIT.
+    """
+    if len(body.titles) > INDEXER_CHECK_BATCH_LIMIT:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail=f"Ask about at most {INDEXER_CHECK_BATCH_LIMIT} titles at a time",
+        )
+
+    keys = [title_key(ref.title_id) for ref in body.titles]
+    opened = title_key(body.open) if body.open else None
+    return IndexerCheckPage(
+        items=await service.indexer_check(db, keys, body.term, opened)
+    )
 
 
 @router.get("/{title_id}", response_model=TitleDetail)

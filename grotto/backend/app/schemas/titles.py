@@ -64,6 +64,16 @@ class Availability(BaseModel):
     )
 
 
+class IndexerState(StrEnum):
+    """Whether the indexers have a title the server doesn't."""
+
+    AVAILABLE = "available"
+    NOT_FOUND = "not_found"
+    CHECKING = "checking"
+    # Couldn't be asked, or nobody has.
+    UNKNOWN = "unknown"
+
+
 class TitleProgress(BaseModel):
     """
     Where the signed-in viewer is in a title.
@@ -124,6 +134,10 @@ class TitleCard(BaseModel):
     genres: list[str]
     rating: float | None = Field(default=None, description="0-10.")
     availability: Availability
+    indexer_state: IndexerState | None = Field(
+        default=None,
+        description="Filled in by search, recommendations and title details only.",
+    )
     in_my_list: bool = False
     my_rating: int | None = None
     progress: TitleProgress | None = None
@@ -228,6 +242,26 @@ class AvailabilityBody(BaseModel):
         default_factory=list,
         description="The titles to re-read, at most AVAILABILITY_BATCH_LIMIT of them.",
     )
+
+
+class IndexerCheckBody(BaseModel):
+    """Which titles the caller wants to know the indexers have."""
+
+    titles: list[TitleRef] = Field(
+        default_factory=list, description="In the order they are on screen, at most 18."
+    )
+    term: str | None = Field(
+        default=None, max_length=100, description="The search these are the results of."
+    )
+    open: TitleId | None = Field(default=None, description="The title whose page is open.")
+
+
+class IndexerCheckEntry(TitleRef):
+    state: IndexerState
+
+
+class IndexerCheckPage(BaseModel):
+    items: list[IndexerCheckEntry]
 
 
 class AvailabilityEntry(TitleRef):

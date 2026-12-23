@@ -17,15 +17,15 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 from sqlalchemy import delete, or_, select, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.database import AsyncSessionLocal
 from app.db.models import KnownTitle, utcnow
-from app.services.library import Title
-from app.services.prowlarr import normal_name
+from app.services.library import Title, TitleKey, is_release_of
+from app.services.prowlarr import ReleaseName, normal_name
 from app.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
@@ -90,6 +90,68 @@ async def find(words: list[str]) -> list[tuple[Title, int]]:
     )
 
 
+async def get(keys: list[TitleKey]) -> dict[TitleKey, Title]:
+    query = select(KnownTitle).where(_among(keys))
+    return await _read(
+        lambda db: db.scalars(query),
+        lambda rows: {(r.namespace, r.external_id): _title(r) for r in rows},
+        {},
+    )
+
+
+async def dates(keys: list[TitleKey]) -> dict[TitleKey, tuple]:
+    """(seen_at, missing_at) for each of these that is known."""
+    query = select(
+        KnownTitle.namespace,
+        KnownTitle.external_id,
+        KnownTitle.seen_at,
+        KnownTitle.missing_at,
+    ).where(_among(keys))
+    return await _read(
+        lambda db: db.execute(query),
+        lambda rows: {(r[0], r[1]): (r[2], r[3]) for r in rows},
+        {},
+    )
+
+
+async def mark(key: TitleKey, *, seen: bool, at: datetime) -> None:
+    """What a check of one title found."""
+    values = {"seen_at": at} if seen else {"missing_at": at}
+    change = update(KnownTitle).where(_among([key])).values(**values)
+    await _write(lambda db: db.execute(change))
+
+
+async def note_releases(releases: list[ReleaseName]) -> None:
+    """Mark every known title that any of these releases is of as seen."""
+    by_name: dict[str, list[ReleaseName]] = {}
+    for release in releases:
+        by_name.setdefault(normal_name(release.name), []).append(release)
+    names = list(by_name)
+
+    async def write(db: AsyncSession) -> None:
+        seen = []
+        # A few at a time: a database only takes so long an OR.
+        for start in range(0, len(names), 200):
+            some = names[start : start + 200]
+            rows = await db.scalars(
+                select(KnownTitle).where(or_(*(KnownTitle.names.contains(n) for n in some)))
+            )
+            seen += [
+                (row.namespace, row.external_id)
+                for row in rows
+                if any(
+                    is_release_of(_title(row), release)
+                    for name in (row.title, *row.aliases)
+                    for release in by_name.get(normal_name(name), ())
+                )
+            ]
+        if seen:
+            await db.execute(update(KnownTitle).where(_among(seen)).values(seen_at=utcnow()))
+
+    if names:
+        await _write(write)
+
+
 async def prune() -> None:
     """Drop what has gone unused. The popular list stays however old it is."""
     cutoff = utcnow() - KEPT_FOR
@@ -103,11 +165,8 @@ async def prune() -> None:
 
 async def _rows(db: AsyncSession, titles: list[Title]) -> dict[tuple, KnownTitle]:
     """The row for each title, added or brought up to date."""
-    keys = [title.key for title in titles]
     found = await db.scalars(
-        select(KnownTitle).where(
-            tuple_(KnownTitle.namespace, KnownTitle.external_id).in_(keys)
-        )
+        select(KnownTitle).where(_among([title.key for title in titles]))
     )
     rows = {(row.namespace, row.external_id): row for row in found}
     now = utcnow()
@@ -126,6 +185,11 @@ async def _rows(db: AsyncSession, titles: list[Title]) -> dict[tuple, KnownTitle
         row.rating, row.overview = title.rating, title.overview
         row.updated_at = now
     return rows
+
+
+def _among(keys: list[TitleKey]):
+    """The rows of these titles."""
+    return tuple_(KnownTitle.namespace, KnownTitle.external_id).in_(keys)
 
 
 def _title(row: KnownTitle) -> Title:

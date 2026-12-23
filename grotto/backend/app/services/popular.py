@@ -124,6 +124,7 @@ async def _build(library: ServerLibrary) -> list[Title]:
         complete = False
 
     names.sort(key=lambda r: -r.popularity)
+    await known_titles.note_releases(names)
     named: list[tuple[Title, int]] = []
     try:
         named = await library.titles_for_releases(names)

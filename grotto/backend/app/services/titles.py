@@ -40,19 +40,24 @@ from app.schemas.titles import (
     CastMember,
     CrewCredit,
     EpisodeDetail,
+    IndexerCheckEntry,
+    IndexerState,
     SeasonDetail,
     SeasonSummary,
     TitleCard,
     TitleDetail,
     TitleKind,
 )
+from app.services import known_titles
 from app.services.availability import (
     AvailabilitySnapshot,
     AvailabilityStatus,
     EpisodeAvailability,
     EpisodeStatus,
 )
+from app.services.indexer_check import checks
 from app.services.library import (
+    LibrarySnapshot,
     LibraryUnavailableError,
     ServerLibrary,
     Title,
@@ -142,6 +147,7 @@ class TitleService:
 
         return TitleDetail(
             **self.card_fields(title, with_request(snapshot, requested.get(key)), state),
+            indexer_state=(await checks.states([key]))[key],
             imdb_id=title.imdb_id,
             overview=title.overview or tmdb.get("overview") or None,
             certification=title.certification,
@@ -233,11 +239,13 @@ class TitleService:
         titles = {t.key: t for t in found if t is not None and t.key != key}
         requested = await RequestService.open_by_title(db)
         state = await self.user_state(db, user_id)
+        states = await checks.states(list(titles))
         return [
             TitleCard(
                 **self.card_fields(
                     title, with_request(library.availability(k), requested.get(k)), state
-                )
+                ),
+                indexer_state=states[k],
             )
             for k, title in titles.items()
         ]
@@ -308,6 +316,61 @@ class TitleService:
             )
             for key, snapshot in snapshots.items()
         ]
+
+    async def indexer_check(
+        self,
+        db: AsyncSession,
+        keys: list[TitleKey],
+        term: str | None = None,
+        opened: TitleKey | None = None,
+    ) -> list[IndexerCheckEntry]:
+        """
+        Whether the indexers have these titles, queueing the ones nobody knows.
+
+        Ones the server has, is downloading or was asked for are never checked,
+        and report as unknown.
+        """
+        from app.services.requests import RequestService
+
+        library = await self.library.snapshot()
+        requested = await RequestService.open_by_title(db)
+        await db.commit()
+
+        wanted = [
+            key
+            for key in dict.fromkeys(keys)
+            if with_request(library.availability(key), requested.get(key)).status
+            is AvailabilityStatus.MISSING
+        ]
+        titles = await self._titles(library, wanted)
+        states = await checks.ask([titles[k] for k in wanted if k in titles], term, opened)
+        return [
+            IndexerCheckEntry(
+                title_id="-".join(map(str, key)),
+                state=states.get(key, IndexerState.UNKNOWN),
+            )
+            for key in keys
+        ]
+
+    async def _titles(
+        self, library: LibrarySnapshot, keys: list[TitleKey]
+    ) -> dict[TitleKey, Title]:
+        """Each title's names, from wherever is quickest. Ones nothing knows are left out."""
+        titles = {t.key: t for t in popular_so_far()}
+        titles |= await known_titles.get(keys)
+        titles |= {k: library.entries[k].title for k in keys if k in library.entries}
+
+        async def look_up(key: TitleKey) -> Title | None:
+            try:
+                return await self.library.title(key)
+            except (TitleNotFoundError, LibraryUnavailableError):
+                return None
+
+        looked_up = await asyncio.gather(*(look_up(k) for k in keys if k not in titles))
+        found = [title for title in looked_up if title]
+        # So that what the check says has somewhere to go.
+        await known_titles.save(found)
+        return titles | {t.key: t for t in found}
 
     async def get_season(
         self,
