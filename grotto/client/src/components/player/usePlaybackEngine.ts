@@ -211,6 +211,8 @@ export function usePlaybackEngine(
           // A fatal media error is often recoverable by re-attaching, which
           // is cheaper than making the viewer press Play again.
           if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
+            // Re-attaching loads the metadata again, which seeks to this.
+            resumeRef.current = positionRef.current
             hls.recoverMediaError()
             return
           }
@@ -246,9 +248,6 @@ export function usePlaybackEngine(
     const video = videoRef.current
     if (!video || !payload) return
 
-    // Set by the effect above, which runs first.
-    const resume = resumeRef.current
-
     // A fresh source - a new episode, or the same one at another quality -
     // starts over from the resume point with nothing buffered. Done on the
     // element's own event rather than in the attaching effect's body, so the
@@ -256,7 +255,7 @@ export function usePlaybackEngine(
     const onLoadStart = () =>
       setState((current) => ({
         ...current,
-        position: resume,
+        position: resumeRef.current,
         duration: payload.duration_s ?? 0,
         playing: false,
         loading: true,
@@ -265,6 +264,7 @@ export function usePlaybackEngine(
       }))
 
     const onLoadedMetadata = () => {
+      const resume = resumeRef.current
       // Seeking to the resume point has to wait for metadata: before that the
       // element has no duration and the seek is silently dropped.
       if (resume > 0 && Math.abs(video.currentTime - resume) > 1) {
