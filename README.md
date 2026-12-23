@@ -10,7 +10,7 @@ A self-hosted streaming app for a home media library, plus the Docker stack that
 
 ## What it does
 
-- **Browse and search** movies, TV and anime, by category and genre, limited to what your server has or your indexers can find, with recent searches
+- **Browse and search** movies, TV and anime. Browsing by category and genre shows what your server has or your indexers can find; search finds any title and shows whether your indexers have it, and keeps your recent searches
 - **Title pages** that show what's on the server, what's downloading (live progress), and what can be requested, with cast, trailers, episodes and recommendations
 - **Requests** with a per-user daily quota, sent on to Sonarr and Radarr
 - **Playback** in the browser with continue-watching and resume, subtitles, and audio track selection
