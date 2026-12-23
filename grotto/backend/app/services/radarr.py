@@ -50,8 +50,6 @@ class MovieSearchResult:
     year: int | None
     overview: str | None
     status: str | None
-    studio: str | None
-    already_in_library: bool
     poster_url: str | None
     fanart_url: str | None
     genres: list[str]
@@ -80,7 +78,6 @@ class MovieResult:
     monitored: bool
     year: int | None
     overview: str | None
-    studio: str | None
     poster_url: str | None
     fanart_url: str | None
     genres: list[str]
@@ -98,7 +95,6 @@ class RadarrClient:
         host: str | None = None,
         port: int | None = None,
         api_key: str | None = None,
-        use_ssl: bool = False,
         timeout: float = 30.0,
     ) -> None:
         settings = get_settings()
@@ -107,8 +103,7 @@ class RadarrClient:
         api_key = api_key or settings.RADARR_API_KEY
         if not api_key:
             raise ValueError("Radarr API key is required (set RADARR_API_KEY in .env)")
-        scheme = "https" if use_ssl else "http"
-        self.base_url = f"{scheme}://{host}:{port}/api/v3"
+        self.base_url = f"http://{host}:{port}/api/v3"
         self.timeout = timeout
         self._session = requests.Session()
         self._session.headers.update({"X-Api-Key": api_key})
@@ -134,8 +129,7 @@ class RadarrClient:
             term: Movie title (or partial title) to search for.
 
         Returns:
-            Matching movies, ordered by Radarr's relevance ranking. Movies
-            already in your library are included with already_in_library=True.
+            Matching movies, ordered by Radarr's relevance ranking.
         """
         data = self._request("GET", "/movie/lookup", params={"term": term})
         return [self._to_search_result(item) for item in data]
@@ -359,8 +353,6 @@ class RadarrClient:
             year=item.get("year"),
             overview=item.get("overview"),
             status=item.get("status"),
-            studio=item.get("studio"),
-            already_in_library=bool(item.get("id")),
             poster_url=RadarrClient._extract_image_url(item, "poster"),
             fanart_url=RadarrClient._extract_image_url(item, "fanart"),
             genres=item.get("genres") or [],
@@ -387,7 +379,6 @@ class RadarrClient:
             monitored=item.get("monitored", False),
             year=item.get("year"),
             overview=item.get("overview"),
-            studio=item.get("studio"),
             poster_url=RadarrClient._extract_image_url(item, "poster"),
             fanart_url=RadarrClient._extract_image_url(item, "fanart"),
             genres=item.get("genres") or [],

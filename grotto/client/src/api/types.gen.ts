@@ -199,9 +199,8 @@ export type AvailabilityPage = {
  * REQUESTED: Someone asked for it and it hasn't been sent on yet.
  * SEARCHING: Monitored, with nothing found to grab yet.
  * MISSING: Not on the server, but it could be requested.
- * UNAVAILABLE: Not on the server and it can't be requested.
  */
-export type AvailabilityStatus = 'ready' | 'partial' | 'downloading' | 'requested' | 'searching' | 'missing' | 'unavailable';
+export type AvailabilityStatus = 'ready' | 'partial' | 'downloading' | 'requested' | 'searching' | 'missing';
 
 /**
  * BatchRequestBody
@@ -727,9 +726,10 @@ export type NextEpisode = {
  *
  * What to play.
  *
- * `season` and `episode` are required together for a series and ignored for
- * a film. `quality` names one of the presets the settings panel offers;
- * "original" means direct play where the browser can manage it.
+ * `season` and `episode` go together. Without them a series plays where the
+ * viewer is up to, and a film ignores them. `quality` names one of the
+ * presets the settings panel offers; "original" means direct play where the
+ * browser can manage it.
  */
 export type PlayRequest = {
     /**
@@ -783,7 +783,7 @@ export type PlayStart = {
     /**
      * Expires At
      *
-     * Unix seconds at which the signature lapses, so a long film can re-sign before it does rather than finding out mid-playback.
+     * Unix seconds at which the signature lapses.
      */
     expires_at: number;
     /**
@@ -879,8 +879,6 @@ export type Preferences = {
     audio_lang?: string | null;
     /**
      * Subtitle Lang
-     *
-     * A language code, or "off" for no subtitles.
      */
     subtitle_lang?: string | null;
     /**
@@ -1053,9 +1051,8 @@ export type RequestResponse = {
  *
  * What a request asks for.
  *
- * `title` is the whole thing and needs nothing else. `season` takes the
- * season numbers. `episodes` takes explicit (season, number) pairs, which is
- * the detail page's "Request missing" button.
+ * `title` is the whole thing and needs nothing else. `episodes` takes explicit
+ * (season, number) pairs, which is the detail page's "Request missing" button.
  */
 export type RequestScope = {
     /**
@@ -1065,13 +1062,9 @@ export type RequestScope = {
     /**
      * Scope
      *
-     * title, season, or episodes.
+     * title or episodes.
      */
     scope?: string;
-    /**
-     * Seasons
-     */
-    seasons?: Array<number>;
     /**
      * Episodes
      *

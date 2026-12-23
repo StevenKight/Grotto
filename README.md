@@ -316,6 +316,16 @@ The API container updates its database when it starts, and an update can remove 
 docker compose exec grotto-db sh -c 'pg_dump -U "$POSTGRES_USER" "$POSTGRES_DB"' > grotto-backup.sql
 ```
 
+Then get the new version and rebuild. Without `--build` the old one keeps running:
+
+```bash
+git pull && docker compose up -d --build
+```
+
+### Converting video on an NVIDIA card
+
+Grotto converts video on the processor unless its container can use a graphics card. Install the [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html), then uncomment the NVIDIA lines under `grotto-api` in `docker-compose.yaml`.
+
 ---
 
 ## License

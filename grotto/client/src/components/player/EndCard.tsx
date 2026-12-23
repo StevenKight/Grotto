@@ -196,7 +196,7 @@ function RequestNext({ payload }: { payload: PlayStart }) {
             status: state.status,
           },
           [[next.season, next.number]],
-        )
+        ).catch(() => setRequested(false))
       }}
       className={PRIMARY}
     >

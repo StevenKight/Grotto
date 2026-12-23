@@ -82,7 +82,6 @@ QUALITY_ORDER = ("original", "1080p", "720p", "480p")
 # without a class of files that simply won't play.
 HARDWARE_ENCODERS = {
     "nvenc": "h264_nvenc",
-    "vaapi": "h264_vaapi",
     "qsv": "h264_qsv",
 }
 
@@ -245,9 +244,7 @@ def sign_for(user_id: int, file_id: str, resource: str) -> tuple[str, int]:
     Mint a signature for a resource, and say when it expires.
 
     Returns ``(signature, expires_at)``. The expiry goes in the URL too: it is
-    part of the signed payload, so a client can't extend it, and having it
-    in the clear is what lets the player re-sign before it lapses rather than
-    discovering it mid-film.
+    part of the signed payload, so a client can't extend it.
     """
     expires_at = int(time.time()) + get_settings().STREAM_URL_TTL_SECONDS
     grant = StreamGrant(
@@ -1049,8 +1046,6 @@ class HlsService:
             args += ["-preset", "veryfast", "-crf", "20"]
         elif encoder == "h264_nvenc":
             args += ["-preset", "p4", "-rc", "vbr", "-cq", "23"]
-        elif encoder == "h264_vaapi":
-            args += ["-qp", "23"]
         elif encoder == "h264_qsv":
             args += ["-global_quality", "23"]
 

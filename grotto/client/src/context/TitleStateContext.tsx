@@ -187,6 +187,7 @@ export function TitleStateProvider({ children }: { children: ReactNode }) {
                 addToList({
                   path: { title_id: item.title_id },
                   query: { added_at: savedAt ?? undefined },
+                  throwOnError: true,
                 }).catch(() => merge(key, { in_my_list: false }))
               },
             },
@@ -234,7 +235,6 @@ export function TitleStateProvider({ children }: { children: ReactNode }) {
           body: {
             title_id: item.title_id,
             scope: body.scope,
-            seasons: [],
             episodes: body.episodes ?? [],
           },
           throwOnError: true,
@@ -270,7 +270,7 @@ export function TitleStateProvider({ children }: { children: ReactNode }) {
         <>
           Requested the missing episodes of <strong>{item.title}</strong>.
         </>,
-      ).catch(() => {}),
+      ),
     [send],
   )
 
@@ -348,10 +348,8 @@ const TRANSIENT_STATUSES: AvailabilityStatus[] = ['downloading', 'requested', 's
 /**
  * How often the watched titles are re-read.
  *
- * Fast enough that a progress bar reads as movement, slow enough that one
- * open page isn't hammering Sonarr and Radarr. The server also won't re-read
- * the libraries more than once every LIBRARY_POLL_MIN_SECONDS however often
- * it is asked, so a tighter interval here would buy nothing.
+ * The server reads Sonarr and Radarr again at most once every
+ * LIBRARY_POLL_MIN_SECONDS, so this only decides how soon a new read shows.
  */
 const POLL_MS = 8000
 

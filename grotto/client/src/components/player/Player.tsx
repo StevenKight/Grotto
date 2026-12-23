@@ -119,6 +119,10 @@ function Stage({ target }: { target: PlayerTarget }) {
   const payload = answered ? (result?.payload ?? null) : null
   const loadError = (answered && result?.error) || null
 
+  // The episode the first answer opened. A quality change asks for that one,
+  // or finishing it meanwhile would switch to the next.
+  const opened = useRef({ season: target.season, episode: target.episode })
+
   useEffect(() => {
     let active = true
     const key = requestKey
@@ -126,14 +130,15 @@ function Stage({ target }: { target: PlayerTarget }) {
     startPlay({
       body: {
         title_id: target.titleId,
-        season: target.season ?? null,
-        episode: target.episode ?? null,
+        season: opened.current.season ?? null,
+        episode: opened.current.episode ?? null,
         quality,
         audio_track: audioIndex,
       },
     })
       .then(({ data, response }) => {
         if (!active) return
+        if (data) opened.current = { season: data.season, episode: data.episode }
         setResult(
           data
             ? { key, payload: data }
@@ -155,7 +160,7 @@ function Stage({ target }: { target: PlayerTarget }) {
     return () => {
       active = false
     }
-  }, [requestKey, target.titleId, target.season, target.episode, quality, audioIndex])
+  }, [requestKey, target.titleId, quality, audioIndex])
 
   // Stored preferences, once per open. Applied as the starting point rather
   // than enforced: a choice made during this film wins over them.
@@ -633,9 +638,17 @@ function Stage({ target }: { target: PlayerTarget }) {
           captionBox={captionBox}
           onAudio={(index) => {
             setAudioIndex(index)
+            const track = payload.audio_tracks.find((t) => t.index === index)
+            savePreference({ audio_lang: track?.language })
             showToast('Switching audio track…')
           }}
-          onSubtitle={setSubtitleChoice}
+          onSubtitle={(id) => {
+            setSubtitleChoice(id)
+            const track = payload.subtitle_tracks.find((t) => t.id === id)
+            // Only a language is saved, which means full subtitles. Off and forced
+            // clear it, so what plays next follows its own file.
+            savePreference({ subtitle_lang: track && !track.forced ? track.language : null })
+          }}
           onCaptionSize={(size) => {
             setCaptionSize(size)
             savePreference({ subtitle_size: size })

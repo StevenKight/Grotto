@@ -15,11 +15,12 @@ import BrowseFilters, { type BrowseFilterState } from '@/components/BrowseFilter
 import BrowseGrid from '@/components/BrowseGrid'
 import CategoryBar, { type CategoryView } from '@/components/CategoryBar'
 import HeroCarousel from '@/components/HeroCarousel'
+import Notice from '@/components/Notice'
 import RowsStatus from '@/components/RowsStatus'
 import TitleRow from '@/components/TitleRow'
 import { usePlayer } from '@/context/PlayerContext'
 import { loadServerFirst } from '@/lib/serverFirst'
-import { cn } from '@/lib/utils'
+import { cn, pick } from '@/lib/utils'
 
 /**
  * Movies, Shows, and Anime - one page, three kinds.
@@ -311,13 +312,4 @@ function seeAllTo(
   if (genre) params.set('genre', genre)
   if (availability && availability !== 'all') params.set('availability', availability)
   return `?${params}`
-}
-
-function Notice({ children }: { children: React.ReactNode }) {
-  return <p className="gutter-x py-24 text-center text-muted">{children}</p>
-}
-
-/** Keep an unknown URL value from reaching the API as a 422. */
-function pick<T extends string>(value: string | null, allowed: T[], fallback: T): T {
-  return allowed.includes(value as T) ? (value as T) : fallback
 }

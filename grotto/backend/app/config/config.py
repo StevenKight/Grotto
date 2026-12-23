@@ -92,7 +92,7 @@ class Settings(BaseSettings):
     # The floor between two forced library reads. The availability poll asks
     # for a fresh snapshot rather than a cached one, and this is what stops
     # several open tabs from each triggering their own read seconds apart.
-    LIBRARY_POLL_MIN_SECONDS: int = 5
+    LIBRARY_POLL_MIN_SECONDS: int = 30
     # How many titles one availability poll may ask about. The client only
     # polls what is both on screen and mid-flight, so this is a ceiling on a
     # misbehaving caller rather than a limit anybody should reach.
@@ -118,20 +118,20 @@ class Settings(BaseSettings):
     # ffmpeg and ffprobe. Names rather than paths by default, so PATH decides.
     FFMPEG_PATH: str = "ffmpeg"
     FFPROBE_PATH: str = "ffprobe"
-    # Which hardware encoder the HLS fallback should try: "nvenc", "vaapi",
-    # "qsv", or "none" for software only. Grotto probes the encoder once at
-    # first use and falls back to libx264 if it isn't actually usable, so a
-    # box that loses its GPU degrades rather than stops playing.
+    # Which hardware encoder the HLS fallback should try: "nvenc", "qsv", or
+    # "none" for software only. Grotto probes the encoder once at first use
+    # and falls back to libx264 if it isn't actually usable, so a box that
+    # loses its GPU degrades rather than stops playing.
     TRANSCODE_HARDWARE: str = "nvenc"
     # Seconds per HLS segment. Short enough that seeking lands quickly,
     # long enough that a 2-hour film isn't thousands of files.
     HLS_SEGMENT_SECONDS: int = 6
     # How long a converted segment is kept after somebody last asked for it.
     HLS_IDLE_TIMEOUT_SECONDS: int = 120
-    # How long a signed stream URL stays valid. The plan's 6 hours: long
-    # enough to cover a film without re-signing, short enough that a URL
-    # leaking out of a browser history is not a permanent grant.
-    STREAM_URL_TTL_SECONDS: int = 21600
+    # How long a signed stream URL stays valid. A day: long enough for a film
+    # paused overnight, short enough that a URL leaking out of a browser
+    # history is not a permanent grant.
+    STREAM_URL_TTL_SECONDS: int = 86400
     # Past this percentage a title counts as watched: it leaves Continue
     # watching, and a show advances to the next episode.
     PROGRESS_COMPLETE_PCT: int = 90

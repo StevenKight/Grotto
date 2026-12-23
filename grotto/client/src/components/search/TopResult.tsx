@@ -100,8 +100,6 @@ export default function TopResult({
                 onAct()
                 play({
                   titleId: item.title_id,
-                  season: isSeries ? (item.progress?.season ?? 1) : null,
-                  episode: isSeries ? (item.progress?.episode ?? 1) : null,
                   title: item.title,
                   backdropPath: item.backdrop_path,
                 })

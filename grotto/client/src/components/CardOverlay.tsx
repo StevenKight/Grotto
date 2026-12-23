@@ -51,12 +51,6 @@ export default function CardOverlay({
             onClick={() =>
               play({
                 titleId: item.title_id,
-                // A show needs an episode: where the viewer is, or the first
-                // one. A card has no season list to consult, so an untouched
-                // series starts at S1E1 - which is what Play means on
-                // something you've never watched.
-                season: isSeries ? (item.progress?.season ?? 1) : null,
-                episode: isSeries ? (item.progress?.episode ?? 1) : null,
                 title: item.title,
                 backdropPath: item.backdrop_path,
               })
@@ -162,8 +156,6 @@ function overlayNote(availability: Availability): string | null {
     case 'requested':
     case 'searching':
       return 'Requested'
-    case 'unavailable':
-      return "Can't be requested yet"
     default:
       return null
   }

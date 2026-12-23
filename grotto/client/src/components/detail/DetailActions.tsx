@@ -58,7 +58,6 @@ export default function DetailActions({
   title: TitleDetail
   onPlayTrailer: () => void
   hasTrailer: boolean
-  /** Decides whether playing needs an episode picked for it. */
   isSeries: boolean
 }) {
   const { resolve, toggleList, request } = useTitleState()
@@ -67,13 +66,6 @@ export default function DetailActions({
 
   const playable = isPlayable(state.availability)
   const progress = title.progress
-
-  // A series needs an episode. The viewer's progress says which: the one they
-  // are partway through, or the one after the one they finished. With no
-  // progress at all it is the first episode of the first season - which is
-  // what Play means on a show you have never watched.
-  const season = isSeries ? (progress?.season ?? title.seasons[0]?.season_number ?? 1) : null
-  const episode = isSeries ? (progress?.episode ?? 1) : null
 
   const label = playLabel(progress, isSeries)
 
@@ -85,8 +77,6 @@ export default function DetailActions({
           onClick={() =>
             play({
               titleId: title.title_id,
-              season,
-              episode,
               title: title.title,
               backdropPath: title.backdrop_path,
             })
@@ -106,8 +96,8 @@ export default function DetailActions({
           Request
         </button>
       ) : (
-        // Downloading, requested, searching, unavailable: there is nothing
-        // to press, so this is a label rather than a button.
+        // Downloading, requested, searching: there is nothing to press, so
+        // this is a label rather than a button.
         <span className="inline-flex h-11.5 items-center gap-2 rounded-card bg-white/12 px-6 font-semibold text-fg-2">
           {state.status === 'downloading' && (
             <>
@@ -121,7 +111,6 @@ export default function DetailActions({
               Requested
             </>
           )}
-          {state.status === 'unavailable' && 'Unavailable'}
         </span>
       )}
 

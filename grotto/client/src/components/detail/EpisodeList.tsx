@@ -139,7 +139,7 @@ function RequestMissing({
         requestEpisodes(
           { ...title, status },
           missing.map((episode) => [episode.season, episode.number] as [number, number]),
-        )
+        ).catch(() => setRequested(null))
       }}
       className="inline-flex h-7.5 items-center rounded-full border border-white/25 px-3 text-[12.5px] font-semibold text-fg transition-colors hover:border-white/60 hover:bg-white/8"
     >

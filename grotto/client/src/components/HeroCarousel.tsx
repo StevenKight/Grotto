@@ -179,8 +179,6 @@ function Slide({
               onClick={() =>
                 play({
                   titleId: slide.title_id,
-                  season: isSeries ? (slide.progress?.season ?? 1) : null,
-                  episode: isSeries ? (slide.progress?.episode ?? 1) : null,
                   title: slide.title,
                   backdropPath: slide.backdrop_path,
                 })

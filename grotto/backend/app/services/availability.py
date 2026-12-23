@@ -44,7 +44,6 @@ class AvailabilityStatus(StrEnum):
         REQUESTED: Someone asked for it and it hasn't been sent on yet.
         SEARCHING: Monitored, with nothing found to grab yet.
         MISSING: Not on the server, but it could be requested.
-        UNAVAILABLE: Not on the server and it can't be requested.
     """
 
     READY = "ready"
@@ -53,7 +52,6 @@ class AvailabilityStatus(StrEnum):
     REQUESTED = "requested"
     SEARCHING = "searching"
     MISSING = "missing"
-    UNAVAILABLE = "unavailable"
 
 
 class EpisodeStatus(StrEnum):
@@ -136,10 +134,7 @@ class AvailabilitySnapshot:
         Deliberately not `not is_on_server`: a download in progress is neither,
         and an unreachable backend is an unknown rather than an absence.
         """
-        return self.reachable and self.status in (
-            AvailabilityStatus.MISSING,
-            AvailabilityStatus.UNAVAILABLE,
-        )
+        return self.reachable and self.status is AvailabilityStatus.MISSING
 
 
 # ---------------------------------------------------------------------------

@@ -1790,14 +1790,53 @@ class TestPlayEpisode:
         assert payload["episode"] == 1
         assert payload["duration_s"] == pytest.approx(2820.0)
 
-    async def test_a_series_without_an_episode_is_refused(
+    async def test_a_series_without_an_episode_plays_where_the_viewer_is(
         self, client, user_headers, show_server
     ):
-        response = await client.post(
-            "/api/play", json={"title_id": "tv-81189"}, headers=user_headers
+        async def play():
+            response = await client.post(
+                "/api/play", json={"title_id": "tv-81189"}, headers=user_headers
+            )
+            assert response.status_code == 200, response.text
+            return response.json()
+
+        async def watch_to(position):
+            body = {"file_id": payload["file_id"], "position_s": position, "duration_s": 2820}
+            await client.put("/api/me/progress", json=body, headers=user_headers)
+
+        payload = await play()
+        assert payload["episode"] == 1
+        await watch_to(1410)
+        assert (await play())["episode"] == 1
+        await watch_to(2700)
+        payload = await play()
+        assert payload["episode"] == 2
+        # Episode 3 isn't here, so the last one watched plays again.
+        await watch_to(2700)
+        assert (await play())["episode"] == 2
+
+    async def test_a_series_starts_at_the_first_episode_on_the_server(
+        self, client, user_headers, fake_sonarr, fake_radarr, media_root, fake_probe
+    ):
+        """Neither a special nor an episode that isn't here."""
+        media_root.write("tvshows/Show/S03E02.mkv", size=2048)
+        here = "/media/tvshows/Show/S03E02.mkv"
+        fake_sonarr(
+            library=[sonarr_series(12, 81189, "Show", have=2, total=4)],
+            episodes=[
+                sonarr_episode(1, season=0, file_path=here),
+                sonarr_episode(1, season=1, has_file=False),
+                sonarr_episode(2, season=3, file_path=here),
+            ],
         )
-        assert response.status_code == 409
-        assert "season and an episode" in response.json()["detail"]
+        fake_radarr(library=[])
+        fake_probe()
+        payload = (
+            await client.post(
+                "/api/play", json={"title_id": "tv-81189"}, headers=user_headers
+            )
+        ).json()
+        assert (payload["season"], payload["episode"]) == (3, 2)
 
     async def test_an_episode_sonarr_has_no_file_for_is_a_conflict(
         self, client, user_headers, show_server
@@ -2046,12 +2085,43 @@ class TestPreferences:
         body = (await client.get("/api/me/preferences", headers=user_headers)).json()
         assert body["audio_lang"] is None
 
-    async def test_subtitles_off_is_a_stored_choice(self, client, user_headers):
-        await client.put(
-            "/api/me/preferences", json={"subtitle_lang": "off"}, headers=user_headers
+    @pytest.mark.parametrize(
+        "audio,subtitles,playing,shown",
+        [
+            (None, None, [1], [0]),
+            ("ja", "en", [2], [2]),
+            ("ja", None, [2], [0]),
+            # Nothing in that language, so the file's own defaults.
+            ("fr", "fr", [1], [0]),
+        ],
+    )
+    async def test_a_play_opens_in_the_preferred_languages(
+        self, client, user_headers, show_server, audio, subtitles, playing, shown
+    ):
+        show_server(
+            audio_tracks=[
+                {"index": 1, "codec": "aac", "language": "en", "default": True},
+                {"index": 2, "codec": "aac", "language": "ja"},
+            ],
+            subtitle_tracks=[
+                {"language": "es", "default": True},
+                {"language": "en", "forced": True},
+                {"language": "en"},
+            ],
         )
-        body = (await client.get("/api/me/preferences", headers=user_headers)).json()
-        assert body["subtitle_lang"] == "off"
+        await client.put(
+            "/api/me/preferences",
+            json={"audio_lang": audio, "subtitle_lang": subtitles},
+            headers=user_headers,
+        )
+        payload = (
+            await client.post(
+                "/api/play", json={"title_id": "tv-81189"}, headers=user_headers
+            )
+        ).json()
+        assert [t["index"] for t in payload["audio_tracks"] if t["default"]] == playing
+        assert [t["id"] for t in payload["subtitle_tracks"] if t["default"]] == shown
+        assert ("&audio=2" in payload["url"]) == (audio == "ja")
 
     async def test_preferences_are_per_user(
         self, client, user_headers, make_user, auth_headers

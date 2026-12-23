@@ -66,7 +66,6 @@ NAMESPACE_TV = "tv"
 
 # How much of a title a request asks for.
 SCOPE_TITLE = "title"
-SCOPE_SEASON = "season"
 SCOPE_EPISODES = "episodes"
 
 # Where a request stands. PENDING has not reached Sonarr/Radarr yet, which is
@@ -87,8 +86,9 @@ REQUEST_CANCELLED = "cancelled"
 # "somebody has asked for this".
 REQUEST_OPEN_STATUSES = (REQUEST_PENDING, REQUEST_SENT)
 
-# How many dispatch attempts a request gets before it is given up on.
-REQUEST_MAX_ATTEMPTS = 3
+# How many dispatch attempts a request gets before it is given up on. With the
+# backoff in services/requests.py, a little over four hours.
+REQUEST_MAX_ATTEMPTS = 20
 
 # Which transport the player was handed. Stored nowhere - it is recomputed on
 # every /play - but named here because both the stream route and the client
@@ -323,8 +323,7 @@ class UserPreferences(Base):
         id: Primary key.
         user_id: Whose preferences.
         audio_lang: Preferred audio language, as a track's language tag.
-        subtitle_lang: Preferred subtitle language, or "off" for none. Stored
-            rather than derived because "off" is a choice, not an absence.
+        subtitle_lang: Preferred subtitle language, the same way.
         subtitle_size: "S", "M", or "L".
         subtitle_bg: Whether captions are drawn on a box rather than a shadow.
         autoplay_next: Whether the end card counts down into the next episode.
@@ -359,9 +358,8 @@ class Request(StoredTitleMixin, Base):
     rule 3 of the availability order.
 
     Scope is what the user pressed. ``title`` is the whole thing (every season
-    of a show); ``season`` is one season; ``episodes`` is the "Request missing
-    episodes" button, which monitors specific episodes and searches for them
-    rather than adding anything.
+    of a show); ``episodes`` is the "Request missing episodes" button, which
+    monitors specific episodes and searches for them rather than adding anything.
 
     Attributes:
         id: Primary key.
@@ -369,8 +367,8 @@ class Request(StoredTitleMixin, Base):
             shared, because the quota and the arrival notification are per-user.
         namespace / external_id: What was asked for.
         title / year / kind: What it is called, for when neither library has it.
-        scope: One of SCOPE_TITLE, SCOPE_SEASON, SCOPE_EPISODES.
-        seasons: Season numbers, for the season and episodes scopes.
+        scope: One of SCOPE_TITLE, SCOPE_EPISODES.
+        seasons: Unused, and always empty on new requests.
         episodes: ``[[season, number], ...]`` for the episodes scope.
         status: One of the REQUEST_* values.
         attempts: How many times dispatch has been tried. At

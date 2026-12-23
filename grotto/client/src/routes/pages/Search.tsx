@@ -13,6 +13,7 @@ import type {
   TitleRow,
 } from '@/api'
 import LoadMore from '@/components/LoadMore'
+import Notice from '@/components/Notice'
 import PosterCard from '@/components/PosterCard'
 import SearchStart from '@/components/search/SearchStart'
 import TopResult from '@/components/search/TopResult'
@@ -26,7 +27,7 @@ import {
   recentSearches,
   rememberSearch,
 } from '@/lib/recentSearches'
-import { cn } from '@/lib/utils'
+import { cn, pick } from '@/lib/utils'
 
 /**
  * Search: one box, grouped by what the server has.
@@ -499,17 +500,4 @@ function GenreLinks({ genres }: { genres: SearchGenre[] }) {
       ))}
     </div>
   )
-}
-
-function Notice({ children }: { children: React.ReactNode }) {
-  return <p className="gutter-x py-24 text-center text-muted">{children}</p>
-}
-
-/** Keep an unknown URL value from reaching the API as a 422. */
-function pick<T extends string>(
-  value: string | null,
-  allowed: readonly T[],
-  fallback: T,
-): T {
-  return allowed.includes(value as T) ? (value as T) : fallback
 }

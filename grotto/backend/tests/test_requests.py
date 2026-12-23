@@ -97,7 +97,6 @@ class TestAccess:
     @pytest.mark.parametrize(
         "asked",
         [
-            {"scope": "season", "seasons": [1] * 2_001},
             {"scope": "episodes", "episodes": [[1, 1]] * 2_001},
             {"scope": "episodes", "episodes": [[1, 10**4000]]},
         ],
@@ -283,12 +282,12 @@ class TestRequestingAShow:
         )
         assert monitor["episodeIds"] == [502]
 
-    async def test_a_season_request_adds_the_show_unmonitored(
+    async def test_an_episode_request_adds_the_show_unmonitored(
         self, client, user_headers, mock_requests
     ):
         """
         Asking for season 2 shouldn't quietly pull all nine seasons, so the
-        show goes in with monitoring off and only that season's episodes are
+        show goes in with monitoring off and only the episodes asked for are
         monitored afterwards.
         """
         self.sonarr(
@@ -303,8 +302,8 @@ class TestRequestingAShow:
             "/api/requests",
             json={
                 "title_id": f"tv-{GOT_TVDB}",
-                "scope": "season",
-                "seasons": [2],
+                "scope": "episodes",
+                "episodes": [[2, 1], [2, 2]],
             },
             headers=user_headers,
         )
@@ -317,6 +316,18 @@ class TestRequestingAShow:
             calls_to(mock_requests, "PUT", "/episode/monitor")[0].request.body
         )
         assert sorted(monitor["episodeIds"]) == [601, 602]
+
+    async def test_a_show_whose_episodes_are_not_read_yet_is_tried_again(
+        self, client, user_headers
+    ):
+        """Sonarr has none for a moment after an add."""
+        self.sonarr(episodes=[])
+        response = await client.post(
+            "/api/requests",
+            json={"title_id": f"tv-{GOT_TVDB}", "scope": "episodes", "episodes": [[1, 1]]},
+            headers=user_headers,
+        )
+        assert response.json()["status"] == REQUEST_PENDING
 
 
 class TestAnimeRootFolder:
@@ -425,11 +436,8 @@ class TestStoppedTitles:
 
 
 @pytest.mark.parametrize("here,status", [(False, "sent"), (True, "available")])
-@pytest.mark.parametrize(
-    "asked", [{"scope": "episodes", "episodes": [[1, 2]]}, {"scope": "season", "seasons": [1]}]
-)
 async def test_part_of_a_show_arrives_when_that_part_is_here(
-    client, user_headers, db, fake_sonarr, fake_radarr, here, status, asked
+    client, user_headers, db, fake_sonarr, fake_radarr, here, status
 ):
     fake_radarr()
     fake_sonarr(
@@ -441,7 +449,9 @@ async def test_part_of_a_show_arrives_when_that_part_is_here(
         ],
     )
     await client.post(
-        "/api/requests", json={"title_id": "tv-81189", **asked}, headers=user_headers
+        "/api/requests",
+        json={"title_id": "tv-81189", "scope": "episodes", "episodes": [[1, 2]]},
+        headers=user_headers,
     )
     assert (await client.get("/api/home", headers=user_headers)).status_code == 200
     assert (await db.scalar(select(Request))).status == status
@@ -474,6 +484,21 @@ async def test_a_request_is_dated_after_it_was_sent(
     await client.post("/api/requests", json={"title_id": "movie-27205"}, headers=user_headers)
     row = await db.scalar(select(Request))
     assert row.dispatched_at.replace(tzinfo=None) >= done[0].replace(tzinfo=None)
+
+
+async def test_a_failed_request_closes_when_the_title_arrives(
+    client, user_headers, db, fake_sonarr, fake_radarr
+):
+    fake_sonarr()
+    fake_radarr(add_status=500, added={"message": "no root folder"})
+    await client.post("/api/requests", json={"title_id": "movie-27205"}, headers=user_headers)
+    row = await db.scalar(select(Request))
+    row.status = REQUEST_FAILED
+    await db.commit()
+
+    here = AvailabilitySnapshot(AvailabilityStatus.READY)
+    await RequestService.mark_available(db, {("movie", 27205): here})
+    assert row.status == "available"
 
 
 async def test_a_waiting_request_is_not_closed_by_a_partial_show(

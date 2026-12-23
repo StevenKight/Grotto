@@ -25,8 +25,10 @@ from app.services.browse import BrowseService
 from app.services.library import (
     LOOKUPS_AT_ONCE,
     LibraryEntry,
+    LibrarySnapshot,
     ServerLibrary,
     _reading,
+    _SnapshotCache,
     episode_cache,
     release_cache,
     title_from_series,
@@ -666,3 +668,23 @@ class TestPopular:
         assert titles_in(row(home, "new")) == ["The Matrix"]
         assert row(home, "popular-movie")["items"] == []
         assert not [c for c in indexers.calls if c.request.url.startswith(PROWLARR_URL)]
+
+
+async def test_a_page_does_not_wait_for_a_polls_library_read():
+    cache = _SnapshotCache()
+    poll_may_finish = asyncio.Event()
+
+    async def read():
+        return LibrarySnapshot(radarr_read=True, sonarr_read=True)
+
+    async def slow_read():
+        await poll_may_finish.wait()
+        return await read()
+
+    first = await cache.get(read, 300)
+    poll = asyncio.create_task(cache.get(slow_read, 300, 0))
+    await asyncio.sleep(0)
+    assert await asyncio.wait_for(cache.get(read, 300), 1) is first
+
+    poll_may_finish.set()
+    assert await poll is not first

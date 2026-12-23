@@ -25,6 +25,7 @@ app/services/stream.py for the signing itself.
 """
 
 import os
+from typing import Any
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
 from fastapi.responses import (
@@ -53,7 +54,12 @@ from app.schemas.titles import TitleKind, title_key
 from app.services.availability import EpisodeAvailability, EpisodeStatus
 from app.services.library import ServerLibrary, TitleKey
 from app.services.probe import ProbeResult
-from app.services.progress import WatchProgressService, find_episode, next_episode
+from app.services.progress import (
+    PreferencesService,
+    WatchProgressService,
+    find_episode,
+    next_episode,
+)
 from app.services.stream import (
     QUALITY_PRESETS,
     ByteRange,
@@ -172,8 +178,19 @@ async def start_play(
             playable on the server, 503 if streaming isn't configured.
     """
     key = title_key(body.title_id)
+    season, episode = body.season, body.episode
+    if season is None and episode is None:
+        entry = (await library.snapshot()).entries.get(key)
+        if entry is not None and entry.title.is_series:
+            episodes = (await library.with_episodes(entry)).episodes
+            chosen = await progress.episode_to_play(db, current_user.id, key, episodes)
+            if chosen is not None:
+                season, episode = chosen.season, chosen.number
+    preferences = await PreferencesService.get(db, current_user.id)
+    await db.commit()  # Not held while the file is found and probed.
+
     try:
-        media_file = await service.play(key, body.season, body.episode)
+        media_file = await service.play(key, season, episode)
     except StreamError as e:
         # 409 rather than 404: the title exists and the request is well formed;
         # the server just hasn't got the file. That is the difference the
@@ -181,7 +198,11 @@ async def start_play(
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e))
 
     quality = body.quality if body.quality in QUALITY_PRESETS else "original"
-    mode = choose_mode(media_file, quality, body.audio_track)
+    audio_track = body.audio_track
+    if audio_track is None and preferences is not None:
+        preferred = _in_language(media_file.probe.audio_tracks, preferences.audio_lang)
+        audio_track = preferred["index"] if preferred else None
+    mode = choose_mode(media_file, quality, audio_track)
 
     try:
         payload = await _play_start(
@@ -193,9 +214,10 @@ async def start_play(
             media_file,
             quality,
             mode,
-            body.season,
-            body.episode,
-            body.audio_track,
+            season,
+            episode,
+            audio_track,
+            preferences.subtitle_lang if preferences else None,
         )
     except StreamError as e:
         raise HTTPException(
@@ -218,6 +240,7 @@ async def _play_start(
     season: int | None,
     episode: int | None,
     audio_track: int | None,
+    subtitle_lang: str | None,
 ) -> PlayStart:
     """Assemble the PlayStart payload. Split out to keep the route readable."""
     settings = get_settings()
@@ -268,8 +291,10 @@ async def _play_start(
         quality=quality,
         qualities=[QualityOption(**option) for option in available_qualities(media_file)],
         source_quality=snapshot.quality,
-        audio_tracks=_audio_tracks(probe),
-        subtitle_tracks=_subtitle_tracks(probe, file_id, prefix, sub_auth),
+        audio_tracks=_audio_tracks(probe, audio_track),
+        subtitle_tracks=_subtitle_tracks(
+            probe, file_id, prefix, sub_auth, subtitle_lang
+        ),
         markers=Markers(
             intro_start_s=probe.intro_start_s,
             intro_end_s=probe.intro_end_s,
@@ -288,8 +313,25 @@ async def _play_start(
     )
 
 
-def _audio_tracks(probe: ProbeResult) -> list[AudioTrack]:
-    """The file's audio tracks, as the captions panel lists them."""
+def _in_language(
+    tracks: list[dict[str, Any]], language: str | None
+) -> dict[str, Any] | None:
+    """The track to use for a preferred language, the file's own default first."""
+    matches = [
+        t
+        for t in tracks
+        if language and t.get("language") == language and not t.get("forced")
+    ]
+    return next((t for t in matches if t.get("default")), matches[0] if matches else None)
+
+
+def _audio_tracks(probe: ProbeResult, playing: int | None = None) -> list[AudioTrack]:
+    """
+    The file's audio tracks, as the captions panel lists them. The default is
+    the one playing, which is the file's own unless another was chosen.
+    """
+    if playing is None:
+        playing = (probe.default_audio or {}).get("index")
     return [
         AudioTrack(
             index=track["index"],
@@ -297,7 +339,7 @@ def _audio_tracks(probe: ProbeResult) -> list[AudioTrack]:
             language=track.get("language"),
             codec=track.get("codec"),
             channels=track.get("channels"),
-            default=track is probe.default_audio,
+            default=track["index"] == playing,
         )
         for track in probe.audio_tracks
         if track.get("index") is not None
@@ -305,14 +347,18 @@ def _audio_tracks(probe: ProbeResult) -> list[AudioTrack]:
 
 
 def _subtitle_tracks(
-    probe: ProbeResult, file_id: str, prefix: str, auth: str
+    probe: ProbeResult, file_id: str, prefix: str, auth: str, language: str | None
 ) -> list[SubtitleTrack]:
     """
     The file's subtitle tracks, each with its own signed WebVTT URL.
 
     Identified by position in the list rather than by stream index, because
     the external Bazarr files in here have no stream index at all.
+
+    The default is the track in the preferred language, or the file's own when
+    there is no such track.
     """
+    preferred = _in_language(probe.subtitle_tracks, language)
     return [
         SubtitleTrack(
             id=index,
@@ -321,7 +367,7 @@ def _subtitle_tracks(
             url=f"{prefix}/subtitles/{file_id}/{index}.vtt?{auth}",
             forced=bool(track.get("forced")),
             sdh=bool(track.get("sdh")),
-            default=bool(track.get("default")),
+            default=track is preferred if preferred else bool(track.get("default")),
         )
         for index, track in enumerate(probe.subtitle_tracks)
     ]
@@ -351,7 +397,6 @@ def _next_episode(upcoming: EpisodeAvailability | None) -> NextEpisode | None:
 @router.get("/stream/{file_id}")
 async def stream_file(
     file_id: str,
-    request: Request,
     signature: str = SignatureQuery,
     expires_at: int = ExpiryQuery,
     user_id: int = UserQuery,
@@ -396,15 +441,6 @@ async def stream_file(
             media_file.path,
             media_type=content_type,
             headers={"Accept-Ranges": "bytes", "Cache-Control": "private, max-age=0"},
-        )
-
-    # HEAD gets the headers and none of the body, which is how some players
-    # discover the length before they start.
-    if request.method == "HEAD":
-        return Response(
-            status_code=status.HTTP_206_PARTIAL_CONTENT,
-            media_type=content_type,
-            headers=_range_headers(byte_range, size),
         )
 
     return StreamingResponse(
