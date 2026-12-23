@@ -1788,7 +1788,7 @@ class TestPlayEpisode:
     ):
         """
         The end card has something to say either way: a countdown when it is
-        ready, Request or Notify me when it isn't. Silence is not useful.
+        ready, the reason when it isn't. Silence is not useful.
         """
         payload = (
             await client.post(

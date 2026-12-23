@@ -91,28 +91,28 @@ export function playerSubheading(payload: PlayStart): string {
 /**
  * Why the next episode can't be played, in words that say what happens next.
  *
- * Returned alongside which action to offer, because the two always agree: a
+ * Returned alongside whether to offer Request, because the two always agree: a
  * missing episode can be requested, and one that is coming can only be waited
  * for.
  */
 export function blockedNextReason(
   next: NonNullable<PlayStart['next_episode']>,
-): { reason: string; action: 'request' | 'notify' } {
+): { reason: string; canRequest: boolean } {
   switch (next.status) {
     case 'downloading':
       return {
         reason: `It's still downloading (${next.progress_pct ?? 0}%). We'll have it shortly.`,
-        action: 'notify',
+        canRequest: false,
       }
     case 'upcoming':
       return {
         reason: next.air_date
           ? `It airs ${formatShortDate(next.air_date)}. We'll grab it as soon as it's out.`
           : "It hasn't aired yet. We'll grab it as soon as it's out.",
-        action: 'notify',
+        canRequest: false,
       }
     default:
-      return { reason: "It isn't on your server yet.", action: 'request' }
+      return { reason: "It isn't on your server yet.", canRequest: true }
   }
 }
 

@@ -274,7 +274,7 @@ function Body({
             <p className="mt-3.5 border-l-2 border-accent pl-2.5 text-[13px] text-muted">
               {isSeries
                 ? 'Requesting adds every season to your server and grabs new episodes as they air.'
-                : "Requesting downloads it to your server. You'll get a notification when it's ready."}
+                : 'Requesting downloads it to your server.'}
             </p>
           )}
         </div>

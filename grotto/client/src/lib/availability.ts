@@ -81,7 +81,7 @@ export function availabilityLine(
         ? `Downloading · ${episodes_have ?? 0} of ${episodes_total} episodes ready`
         : `Downloading · ${progress_pct ?? 0}%`
     case 'requested':
-      return "Requested · we'll let you know when it's ready"
+      return 'Requested'
     case 'searching':
       return 'Requested · searching for a release'
     case 'unavailable':

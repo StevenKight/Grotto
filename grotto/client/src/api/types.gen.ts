@@ -684,8 +684,7 @@ export type MyListPage = {
  * What follows the episode being played.
  *
  * Returned even when it isn't playable, because the end card has something
- * to say either way: a countdown when it's ready, and Request or Notify me
- * when it isn't.
+ * to say either way: a countdown when it's ready, and why not when it isn't.
  */
 export type NextEpisode = {
     /**

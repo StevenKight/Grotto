@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Bell, Check, Clock, Download, Play } from 'lucide-react'
+import { Clock, Download, Play } from 'lucide-react'
 import type { PlayStart } from '@/api'
 import Thumbs from '@/components/Thumbs'
 import { useToast } from '@/context/ToastContext'
@@ -17,9 +17,8 @@ import { cn } from '@/lib/utils'
  * - **Next episode**, with a countdown, when the following episode is on the
  *   server. This is the common case for a series and the only one that acts
  *   on its own.
- * - **Blocked**, when the next episode exists but isn't here: Request if the
- *   server could get it, Notify me if it is already coming. Both are better
- *   than a countdown that would fail.
+ * - **Blocked**, when the next episode exists but isn't here: why, and Request
+ *   if the server could get it. Better than a countdown that would fail.
  * - **Rate it**, for a film or a finale, because there is nothing to play and
  *   the one useful thing left to ask is what you thought.
  */
@@ -32,21 +31,16 @@ const SECONDARY = 'inline-flex h-9.5 items-center gap-2 rounded-card bg-white/12
 export default function EndCard({
   payload,
   autoplay,
-  notified,
   onPlayNext,
   onDismiss,
   onClose,
-  onNotify,
 }: {
   payload: PlayStart
   /** Whether the countdown should be running. */
   autoplay: boolean
-  /** Whether Notify me has already been pressed for this episode. */
-  notified: boolean
   onPlayNext: () => void
   onDismiss: () => void
   onClose: () => void
-  onNotify: () => void
 }) {
   const next = payload.next_episode
 
@@ -75,7 +69,7 @@ export default function EndCard({
   }
 
   if (next) {
-    const { reason, action } = blockedNextReason(next)
+    const { reason, canRequest } = blockedNextReason(next)
     return (
       <div className={CARD} role="region" aria-label="Up next">
         <h4 className={KICKER}>Up next</h4>
@@ -83,19 +77,7 @@ export default function EndCard({
           <p className="mt-1 text-[13px] leading-snug text-muted">{reason}</p>
         </NextRow>
         <div className="mt-3 flex flex-wrap gap-2">
-          {action === 'request' ? (
-            <RequestNext payload={payload} />
-          ) : notified ? (
-            <span className={cn(SECONDARY, 'cursor-default')}>
-              <Check className="size-4" aria-hidden="true" />
-              We&rsquo;ll notify you
-            </span>
-          ) : (
-            <button type="button" onClick={onNotify} className={SECONDARY}>
-              <Bell className="size-4" aria-hidden="true" />
-              Notify me
-            </button>
-          )}
+          {canRequest && <RequestNext payload={payload} />}
           <button type="button" onClick={onDismiss} className={SECONDARY}>
             Dismiss
           </button>

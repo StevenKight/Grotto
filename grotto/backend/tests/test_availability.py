@@ -239,7 +239,7 @@ class TestSeriesRules:
 
     def test_unaired_episode_is_upcoming_not_missing(self):
         """
-        An episode that hasn't aired gets "Notify me", not "Request".
+        An episode that hasn't aired doesn't get "Request".
         Counting it as missing would also drag a current show down to
         partial forever.
         """
