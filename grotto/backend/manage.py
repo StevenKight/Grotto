@@ -124,7 +124,10 @@ def createsuperuser(
 
 async def _set_password(db: AsyncSession, email: str, password: str) -> bool:
     """Set a password and end every session it had. False if nobody has the email."""
-    user = await db.scalar(select(User).where(User.email == email))
+    # Locked, so that a sign-in under way finishes first and is ended as well.
+    user = await db.scalar(
+        select(User).where(User.email == email).with_for_update(key_share=True)
+    )
     if user is None:
         return False
     user.set_password(password)

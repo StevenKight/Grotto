@@ -182,7 +182,13 @@ async def login(
     Raises:
         HTTPException: 401 Unauthorized if email/password combination is invalid.
     """
-    result = await db.execute(select(User).filter(User.email == login_data.email))
+    # Locked, or the old password could still sign in while it is being changed.
+    # key_share leaves refreshes free to run, which add rows that point here.
+    result = await db.execute(
+        select(User)
+        .filter(User.email == login_data.email)
+        .with_for_update(key_share=True)
+    )
     user = result.scalar_one_or_none()
 
     if not user or not user.verify_password(login_data.password):

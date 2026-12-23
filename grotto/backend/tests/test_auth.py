@@ -8,11 +8,16 @@ rotating refresh cookie, role assignment, and rate limiting.
 import asyncio
 from datetime import UTC, datetime, timedelta
 
+import pytest
+from fastapi import HTTPException, Response
 from jose import jwt
 from sqlalchemy import select
 
+import manage
 from app.config import get_settings
 from app.db.models import RefreshToken, User, utcnow
+from app.routes import auth as auth_routes
+from app.schemas.auth import LoginRequest
 from app.services.auth import (
     issue_refresh_token,
     revoke_user_refresh_tokens,
@@ -403,6 +408,58 @@ async def test_setting_a_password_ends_the_old_sessions(client, db, make_user):
     assert (await client.post("/api/auth/login", json=old)).status_code == 401
     new = {**old, "password": "a-new-password"}
     assert (await client.post("/api/auth/login", json=new)).status_code == 200
+
+
+@pytest.mark.parametrize("first", ["sign-in", "new password"])
+async def test_a_sign_in_doesnt_survive_a_password_set_meanwhile(
+    postgres_sessions, monkeypatch, first
+):
+    """On Postgres, because SQLite ignores the lock this is about."""
+    async with postgres_sessions() as session:
+        user = User(email="a@b.c", username="a")
+        user.set_password(PASSWORD)
+        session.add(user)
+        await session.commit()
+
+    async def sign_in():
+        # autoflush off, like the app's own sessions.
+        async with postgres_sessions(autoflush=False) as session:
+            data = LoginRequest(email="a@b.c", password=PASSWORD)
+            await auth_routes.login(data, Response(), session)
+
+    async def set_password():
+        async with postgres_sessions(autoflush=False) as session:
+            await _set_password(session, "a@b.c", "a-new-password")
+
+    # The second one starts when the first is about to commit.
+    if first == "sign-in":
+        module, step, running, other = (
+            auth_routes, "issue_refresh_token", sign_in, set_password
+        )
+    else:
+        module, step, running, other = (
+            manage, "revoke_user_refresh_tokens", set_password, sign_in
+        )
+    original = getattr(module, step)
+    started = []
+
+    async def then_the_other(*args):
+        result = await original(*args)
+        started.append(asyncio.create_task(other()))
+        await asyncio.sleep(0.3)
+        return result
+
+    monkeypatch.setattr(module, step, then_the_other)
+    await running()
+    if first == "sign-in":
+        await started[0]
+    else:
+        with pytest.raises(HTTPException) as refused:
+            await started[0]
+        assert refused.value.status_code == 401
+
+    async with postgres_sessions() as session:
+        assert (await session.execute(select(RefreshToken))).first() is None
 
 
 async def test_setting_a_password_needs_a_known_email(db):
