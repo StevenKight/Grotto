@@ -46,8 +46,9 @@ from app.schemas.me import (
     MyListPage,
     RequestableTitle,
 )
-from app.schemas.titles import TitleKind, TitleProgress
+from app.schemas.titles import IndexerState, TitleKind, TitleProgress
 from app.services.availability import AvailabilitySnapshot, AvailabilityStatus
+from app.services.indexer_check import checks
 from app.services.library import ServerLibrary, Title, TitleKey, with_request
 
 # How recently a title must have arrived to make the "Now on your server" rail.
@@ -203,9 +204,16 @@ class ListService:
 
         state = await load_user_state(db, user_id)
 
+        missing = [r for r in rows if r[2].status == AvailabilityStatus.MISSING]
+        # So that requesting one, or all, can warn. Nothing is queued from here.
+        states = await checks.states([title.key for _, title, _ in missing])
+
         of_kind = [row for row in rows if kind is None or row[1].kind == kind.value]
         shown = [row for row in of_kind if _chip_matches(row[2].status, availability)]
-        entries = [_entry(item, title, row, state) for item, title, row in shown]
+        entries = [
+            _entry(item, title, row, state, states.get(title.key))
+            for item, title, row in shown
+        ]
 
         cutoff = utcnow() - timedelta(days=ARRIVALS_WINDOW_DAYS)
         arrivals = [
@@ -236,9 +244,9 @@ class ListService:
                     title_id=title.title_id,
                     title=title.title,
                     poster_path=title.poster_path,
+                    indexer_state=states[title.key],
                 )
-                for _, title, row in rows
-                if row.status == AvailabilityStatus.MISSING
+                for _, title, _ in missing
             ],
         )
 
@@ -341,7 +349,11 @@ def _arrived_at(item: ListItem, row: AvailabilitySnapshot) -> datetime | None:
 
 
 def _entry(
-    item: ListItem, title: Title, row: AvailabilitySnapshot, state: UserTitleState
+    item: ListItem,
+    title: Title,
+    row: AvailabilitySnapshot,
+    state: UserTitleState,
+    indexer_state: IndexerState | None = None,
 ) -> MyListEntry:
     """One saved title as a card, with its two dates."""
     # Imported here rather than at module scope: TitleService imports the
@@ -353,6 +365,7 @@ def _entry(
         **TitleService.card_fields(title, row, state),
         added_at=item.added_at,
         arrived_at=_arrived_at(item, row),
+        indexer_state=indexer_state,
     )
 
 

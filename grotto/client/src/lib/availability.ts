@@ -1,4 +1,4 @@
-import type { Availability, AvailabilityStatus } from '@/api'
+import type { Availability, AvailabilityStatus, IndexerState } from '@/api'
 
 /**
  * How each availability status reads on screen.
@@ -49,6 +49,53 @@ export function badgeLabel(availability: Availability): string {
     default:
       return 'Not on server'
   }
+}
+
+/**
+ * What the indexers say about a title the server hasn't got, or null when
+ * there is nothing to add to its server status.
+ */
+export function indexerBadge(
+  status: AvailabilityStatus,
+  indexer: IndexerState | null | undefined,
+): { label: string; dot: string } | null {
+  if (status !== 'missing') return null
+  switch (indexer) {
+    case 'checking':
+      return { label: 'Checking…', dot: 'bg-st-requested motion-safe:animate-pulse' }
+    case 'available':
+      return { label: 'Available', dot: 'bg-fg' }
+    case 'not_found':
+      return { label: 'Not found yet', dot: 'bg-st-missing' }
+    default:
+      return null
+  }
+}
+
+/**
+ * What to say the indexers have, from a card's own state and the one stored
+ * since. A card with an answer may be newer than the stored one, so it wins.
+ */
+export function indexerState(
+  card: IndexerState | null | undefined,
+  stored: IndexerState | undefined,
+): IndexerState | null {
+  if (card === 'available' || card === 'not_found') return card
+  // A card that arrived "checking" is only said to be while something here is
+  // asking, or the pill would pulse for ever.
+  return stored ?? (card === 'checking' ? null : (card ?? null))
+}
+
+/** Whether a card still needs the indexers asked about it. */
+export function needsCheck(item: {
+  availability: Availability
+  indexer_state?: IndexerState | null
+}): boolean {
+  return (
+    item.availability.status === 'missing' &&
+    item.indexer_state !== 'available' &&
+    item.indexer_state !== 'not_found'
+  )
 }
 
 /**

@@ -457,6 +457,10 @@ export type HeroSlide = {
     rating?: number | null;
     availability: Availability;
     /**
+     * Filled in by search, recommendations and title details only.
+     */
+    indexer_state?: IndexerState | null;
+    /**
      * In My List
      */
     in_my_list?: boolean;
@@ -491,6 +495,60 @@ export type HeroSlide = {
      */
     season_count?: number | null;
 };
+
+/**
+ * IndexerCheckBody
+ *
+ * Which titles the caller wants to know the indexers have.
+ */
+export type IndexerCheckBody = {
+    /**
+     * Titles
+     *
+     * In the order they are on screen, at most 18.
+     */
+    titles?: Array<TitleRef>;
+    /**
+     * Term
+     *
+     * The search these are the results of.
+     */
+    term?: string | null;
+    /**
+     * Open
+     *
+     * The title whose page is open.
+     */
+    open?: string | null;
+};
+
+/**
+ * IndexerCheckEntry
+ */
+export type IndexerCheckEntry = {
+    /**
+     * Title Id
+     */
+    title_id: string;
+    state: IndexerState;
+};
+
+/**
+ * IndexerCheckPage
+ */
+export type IndexerCheckPage = {
+    /**
+     * Items
+     */
+    items: Array<IndexerCheckEntry>;
+};
+
+/**
+ * IndexerState
+ *
+ * Whether the indexers have a title the server doesn't.
+ */
+export type IndexerState = 'available' | 'not_found' | 'checking' | 'unknown';
 
 /**
  * KindCounts
@@ -624,6 +682,10 @@ export type MyListEntry = {
      */
     rating?: number | null;
     availability: Availability;
+    /**
+     * Filled in by search, recommendations and title details only.
+     */
+    indexer_state?: IndexerState | null;
     /**
      * In My List
      */
@@ -1099,6 +1161,7 @@ export type RequestableTitle = {
      * Poster Path
      */
     poster_path?: string | null;
+    indexer_state: IndexerState;
 };
 
 /**
@@ -1187,17 +1250,11 @@ export type SearchResults = {
     groups: Array<TitleRow>;
     counts: SearchCounts;
     /**
-     * Has More
+     * Incomplete
      *
-     * Whether asking for another page would add any.
+     * True when Radarr or Sonarr hasn't answered, or couldn't.
      */
-    has_more: boolean;
-    /**
-     * Indexers Searched
-     *
-     * False when Prowlarr couldn't be asked, so only the server was.
-     */
-    indexers_searched: boolean;
+    incomplete: boolean;
 };
 
 /**
@@ -1261,6 +1318,10 @@ export type SearchTopResult = {
      */
     rating?: number | null;
     availability: Availability;
+    /**
+     * Filled in by search, recommendations and title details only.
+     */
+    indexer_state?: IndexerState | null;
     /**
      * In My List
      */
@@ -1416,6 +1477,10 @@ export type TitleCard = {
     rating?: number | null;
     availability: Availability;
     /**
+     * Filled in by search, recommendations and title details only.
+     */
+    indexer_state?: IndexerState | null;
+    /**
      * In My List
      */
     in_my_list?: boolean;
@@ -1467,6 +1532,10 @@ export type TitleDetail = {
      */
     rating?: number | null;
     availability: Availability;
+    /**
+     * Filled in by search, recommendations and title details only.
+     */
+    indexer_state?: IndexerState | null;
     /**
      * In My List
      */
@@ -2566,15 +2635,15 @@ export type SearchApiSearchGetData = {
         /**
          * Indexers
          *
-         * False answers from the server alone, without waiting on Prowlarr.
+         * False answers at once from what is already known, without waiting on Radarr and Sonarr.
          */
         indexers?: boolean;
         /**
-         * Pages
+         * Films First
          *
-         * How many pages of results to return, from the first.
+         * Answer as soon as the films are in, without waiting for shows.
          */
-        pages?: number;
+        films_first?: boolean;
     };
     url: '/api/search';
 };
@@ -2637,6 +2706,31 @@ export type GetAvailabilityApiTitlesAvailabilityPostResponses = {
 };
 
 export type GetAvailabilityApiTitlesAvailabilityPostResponse = GetAvailabilityApiTitlesAvailabilityPostResponses[keyof GetAvailabilityApiTitlesAvailabilityPostResponses];
+
+export type CheckIndexersApiTitlesIndexerCheckPostData = {
+    body: IndexerCheckBody;
+    path?: never;
+    query?: never;
+    url: '/api/titles/indexer-check';
+};
+
+export type CheckIndexersApiTitlesIndexerCheckPostErrors = {
+    /**
+     * Validation Error
+     */
+    422: HttpValidationError;
+};
+
+export type CheckIndexersApiTitlesIndexerCheckPostError = CheckIndexersApiTitlesIndexerCheckPostErrors[keyof CheckIndexersApiTitlesIndexerCheckPostErrors];
+
+export type CheckIndexersApiTitlesIndexerCheckPostResponses = {
+    /**
+     * Successful Response
+     */
+    200: IndexerCheckPage;
+};
+
+export type CheckIndexersApiTitlesIndexerCheckPostResponse = CheckIndexersApiTitlesIndexerCheckPostResponses[keyof CheckIndexersApiTitlesIndexerCheckPostResponses];
 
 export type GetTitleApiTitlesTitleIdGetData = {
     body?: never;
@@ -2708,12 +2802,7 @@ export type GetRecommendedTitlesApiTitlesTitleIdRecommendedGetData = {
          */
         title_id: string;
     };
-    query?: {
-        /**
-         * Indexers
-         */
-        indexers?: boolean;
-    };
+    query?: never;
     url: '/api/titles/{title_id}/recommended';
 };
 

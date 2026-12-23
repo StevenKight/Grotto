@@ -50,7 +50,7 @@ export default function PosterCard({
   // copies of it on screen, so availability comes from the shared store - which
   // is also where a download's progress stays current.
   const { resolve } = useTitleState()
-  const { availability, status } = resolve(item)
+  const { availability, status, indexer } = resolve(item)
   useAvailabilityWatch(item)
   const { open } = useTitleModal()
 
@@ -87,6 +87,8 @@ export default function PosterCard({
             className={cn(
               'size-full object-cover transition-[filter] duration-200',
               dimmed && 'saturate-[0.55] brightness-[0.72]',
+              // No indexer had it: fainter still, but left where it is.
+              dimmed && indexer === 'not_found' && 'opacity-45',
             )}
           />
         ) : (
@@ -104,7 +106,11 @@ export default function PosterCard({
           className="absolute inset-0 z-1 rounded-card focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
         />
 
-        <StatusBadge availability={availability} className="absolute left-1.5 top-1.5 z-2" />
+        <StatusBadge
+          availability={availability}
+          indexer={indexer}
+          className="absolute left-1.5 top-1.5 z-2"
+        />
 
         {/* Two different bars that never both apply: how much of the file the
             *server* has, and how much of it *you* have watched. Download

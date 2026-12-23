@@ -11,7 +11,8 @@ dozens for one title. ``release_name`` reads the name and year out of one, and
 Example:
     from app.services.prowlarr import ReleaseNames
 
-    names = await ReleaseNames("matrix").first(24)
+    search = ReleaseNames("2026", categories=[CATEGORY_MOVIES])
+    names = await search.first(24)
     print([n.name for n in names])
 """
 
@@ -20,7 +21,6 @@ from __future__ import annotations
 import asyncio
 import re
 import unicodedata
-from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import lru_cache
@@ -41,7 +41,7 @@ CATEGORY_ANIME = 5070
 
 # Releases to ask each indexer for at a time.
 RELEASE_LIMIT = 100
-# The most batches one search will ask for, however far somebody pages.
+# The most batches one search will ask for, however many titles are wanted.
 MAX_BATCHES = 5
 
 
@@ -188,55 +188,20 @@ def release_name(release: dict[str, Any]) -> ReleaseName | None:
     )
 
 
-def is_named(release: ReleaseName, term: str) -> bool:
-    """
-    Whether a release's title has every word of the search in it.
-
-    Indexers match the whole release name, so "the dark knight" also finds an
-    episode of The Simpsons called that.
-    """
-    name = normal_name(f"{release.name} {release.year or ''}")
-    return all(normal_name(word) in name for word in term.split())
-
-
 # ---------------------------------------------------------------------------
 # One search
 # ---------------------------------------------------------------------------
 
 
-# How many searches may ask the indexers at once. The rest wait their turn, so
-# that they can't use up the threads everything else needs.
-_searching = asyncio.Semaphore(4)
-
-
 class ReleaseNames:
-    """
-    The distinct titles one search term finds, fetched as they are needed.
+    """The distinct titles one search term finds, fetched as they are needed."""
 
-    Kept between requests, so paging through a batch asks Prowlarr nothing.
-    """
-
-    def __init__(
-        self,
-        term: str,
-        rank: Callable[[ReleaseName], Any] | None = None,
-        categories: list[int] | None = None,
-        by_name: bool = True,
-    ) -> None:
-        """
-        Args:
-            categories: Films and television unless given.
-            by_name: Whether the term is a title, so only titles with it count.
-        """
+    def __init__(self, term: str, categories: list[int]) -> None:
         self.term = term
-        self._categories = categories or [CATEGORY_MOVIES, CATEGORY_TV]
-        self._by_name = by_name
-        self._rank = rank
+        self._categories = categories
         self._names: dict[tuple[str, str, int | None], ReleaseName] = {}
         self._batches = 0
         self._more = True
-        # Two requests for one term wait for one search.
-        self._lock = asyncio.Lock()
 
     async def first(self, count: int) -> list[ReleaseName]:
         """
@@ -245,30 +210,25 @@ class ReleaseNames:
         Raises one of PROWLARR_ERRORS if Prowlarr can't be asked. Once it has
         found something a failure only ends the list early, until next time.
         """
-        async with self._lock:
-            while self._more and len(self._names) <= count:
-                try:
-                    await self._fetch()
-                except PROWLARR_ERRORS as e:
-                    if not self._names:
-                        raise
-                    logger.warning(f"No more results from Prowlarr: {e}")
-                    break
-            return list(self._names.values())[:count]
-
-    def has_more_than(self, count: int) -> bool:
-        return len(self._names) > count
+        while self._more and len(self._names) <= count:
+            try:
+                await self._fetch()
+            except PROWLARR_ERRORS as e:
+                if not self._names:
+                    raise
+                logger.warning(f"No more results from Prowlarr: {e}")
+                break
+        return list(self._names.values())[:count]
 
     async def _fetch(self) -> None:
-        async with _searching:
-            releases = await asyncio.to_thread(
-                lambda: ProwlarrClient().search(
-                    self.term,
-                    self._categories,
-                    RELEASE_LIMIT,
-                    self._batches * RELEASE_LIMIT,
-                )
+        releases = await asyncio.to_thread(
+            lambda: ProwlarrClient().search(
+                self.term,
+                self._categories,
+                RELEASE_LIMIT,
+                self._batches * RELEASE_LIMIT,
             )
+        )
         self._batches += 1
 
         # Only an indexer that filled its limit can have another batch.
@@ -289,14 +249,6 @@ class ReleaseNames:
         self._more = self._batches < MAX_BATCHES and any(
             n >= RELEASE_LIMIT for n in per_indexer.values()
         )
-        # Each title costs a lookup, so ones the term doesn't name are dropped,
-        # unless that is all of them: "severance s02" names a season too.
-        if self._by_name:
-            named = {k: r for k, r in batch.items() if is_named(r, self.term)}
-            batch = named or batch
-
-        # Ranked within a batch only, so a later one never reorders the page.
-        for key, found in sorted(
-            batch.items(), key=lambda kv: self._rank(kv[1]) if self._rank else 0
-        ):
+        # Ranked within a batch only, so a later one never reorders what came before.
+        for key, found in sorted(batch.items(), key=lambda kv: -kv[1].popularity):
             self._names.setdefault(key, found)

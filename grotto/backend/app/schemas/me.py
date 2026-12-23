@@ -25,7 +25,7 @@ from app.db.models import (
     SCOPE_EPISODES,
     SCOPE_TITLE,
 )
-from app.schemas.titles import TitleCard, TitleId, TitleRef
+from app.schemas.titles import IndexerState, TitleCard, TitleId, TitleRef
 from app.services.availability import AvailabilityStatus
 
 
@@ -41,6 +41,7 @@ class RequestableTitle(TitleRef):
 
     title: str
     poster_path: str | None = None
+    indexer_state: IndexerState
 
 
 class MyListEntry(TitleCard):

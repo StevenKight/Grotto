@@ -2,7 +2,7 @@
 
 import type { Client, Options as Options2, TDataShape } from './client';
 import { client } from './client.gen';
-import type { AddToMyListApiMeListTitleIdPutData, AddToMyListApiMeListTitleIdPutErrors, AddToMyListApiMeListTitleIdPutResponses, BrowseTitlesApiBrowseKindGetData, BrowseTitlesApiBrowseKindGetErrors, BrowseTitlesApiBrowseKindGetResponses, ClearProgressApiMeProgressFileIdDeleteData, ClearProgressApiMeProgressFileIdDeleteErrors, ClearProgressApiMeProgressFileIdDeleteResponses, ClearRatingApiMeRatingsTitleIdDeleteData, ClearRatingApiMeRatingsTitleIdDeleteErrors, ClearRatingApiMeRatingsTitleIdDeleteResponses, CreateRequestApiRequestsPostData, CreateRequestApiRequestsPostErrors, CreateRequestApiRequestsPostResponses, CreateRequestsApiRequestsBatchPostData, CreateRequestsApiRequestsBatchPostErrors, CreateRequestsApiRequestsBatchPostResponses, GetAvailabilityApiTitlesAvailabilityPostData, GetAvailabilityApiTitlesAvailabilityPostErrors, GetAvailabilityApiTitlesAvailabilityPostResponses, GetFeaturedApiBrowseKindFeaturedGetData, GetFeaturedApiBrowseKindFeaturedGetErrors, GetFeaturedApiBrowseKindFeaturedGetResponses, GetHomeApiHomeGetData, GetHomeApiHomeGetErrors, GetHomeApiHomeGetResponses, GetMyListApiMeListGetData, GetMyListApiMeListGetErrors, GetMyListApiMeListGetResponses, GetPreferencesApiMePreferencesGetData, GetPreferencesApiMePreferencesGetResponses, GetRecommendedTitlesApiTitlesTitleIdRecommendedGetData, GetRecommendedTitlesApiTitlesTitleIdRecommendedGetErrors, GetRecommendedTitlesApiTitlesTitleIdRecommendedGetResponses, GetTitleAnimeApiTitlesTitleIdAnimeGetData, GetTitleAnimeApiTitlesTitleIdAnimeGetErrors, GetTitleAnimeApiTitlesTitleIdAnimeGetResponses, GetTitleApiTitlesTitleIdGetData, GetTitleApiTitlesTitleIdGetErrors, GetTitleApiTitlesTitleIdGetResponses, GetTitleSeasonApiTitlesTitleIdSeasonsSeasonNumberGetData, GetTitleSeasonApiTitlesTitleIdSeasonsSeasonNumberGetErrors, GetTitleSeasonApiTitlesTitleIdSeasonsSeasonNumberGetResponses, HealthCheckApiHealthGetData, HealthCheckApiHealthGetResponses, HlsPlaylistApiHlsFileIdQualityIndexM3U8GetData, HlsPlaylistApiHlsFileIdQualityIndexM3U8GetErrors, HlsPlaylistApiHlsFileIdQualityIndexM3U8GetResponses, HlsSegmentApiHlsFileIdQualityIndexTsGetData, HlsSegmentApiHlsFileIdQualityIndexTsGetErrors, HlsSegmentApiHlsFileIdQualityIndexTsGetResponses, LoginApiAuthLoginPostData, LoginApiAuthLoginPostErrors, LoginApiAuthLoginPostResponses, LogoutApiAuthLogoutPostData, LogoutApiAuthLogoutPostResponses, RateTitleApiMeRatingsTitleIdPutData, RateTitleApiMeRatingsTitleIdPutErrors, RateTitleApiMeRatingsTitleIdPutResponses, ReadUsersMeApiAuthMeGetData, ReadUsersMeApiAuthMeGetResponses, RefreshApiAuthRefreshPostData, RefreshApiAuthRefreshPostResponses, RegisterApiAuthRegisterPostData, RegisterApiAuthRegisterPostErrors, RegisterApiAuthRegisterPostResponses, RemoveFromMyListApiMeListTitleIdDeleteData, RemoveFromMyListApiMeListTitleIdDeleteErrors, RemoveFromMyListApiMeListTitleIdDeleteResponses, SaveProgressApiMeProgressPutData, SaveProgressApiMeProgressPutErrors, SaveProgressApiMeProgressPutResponses, SearchApiSearchGetData, SearchApiSearchGetErrors, SearchApiSearchGetResponses, SearchSuggestionsApiSearchSuggestionsGetData, SearchSuggestionsApiSearchSuggestionsGetResponses, StartPlayApiPlayPostData, StartPlayApiPlayPostErrors, StartPlayApiPlayPostResponses, StreamFileApiStreamFileIdGetData, StreamFileApiStreamFileIdGetErrors, StreamFileApiStreamFileIdGetResponses, SubtitleTrackApiSubtitlesFileIdTrackIdVttGetData, SubtitleTrackApiSubtitlesFileIdTrackIdVttGetErrors, SubtitleTrackApiSubtitlesFileIdTrackIdVttGetResponses, UpdatePreferencesApiMePreferencesPutData, UpdatePreferencesApiMePreferencesPutErrors, UpdatePreferencesApiMePreferencesPutResponses } from './types.gen';
+import type { AddToMyListApiMeListTitleIdPutData, AddToMyListApiMeListTitleIdPutErrors, AddToMyListApiMeListTitleIdPutResponses, BrowseTitlesApiBrowseKindGetData, BrowseTitlesApiBrowseKindGetErrors, BrowseTitlesApiBrowseKindGetResponses, CheckIndexersApiTitlesIndexerCheckPostData, CheckIndexersApiTitlesIndexerCheckPostErrors, CheckIndexersApiTitlesIndexerCheckPostResponses, ClearProgressApiMeProgressFileIdDeleteData, ClearProgressApiMeProgressFileIdDeleteErrors, ClearProgressApiMeProgressFileIdDeleteResponses, ClearRatingApiMeRatingsTitleIdDeleteData, ClearRatingApiMeRatingsTitleIdDeleteErrors, ClearRatingApiMeRatingsTitleIdDeleteResponses, CreateRequestApiRequestsPostData, CreateRequestApiRequestsPostErrors, CreateRequestApiRequestsPostResponses, CreateRequestsApiRequestsBatchPostData, CreateRequestsApiRequestsBatchPostErrors, CreateRequestsApiRequestsBatchPostResponses, GetAvailabilityApiTitlesAvailabilityPostData, GetAvailabilityApiTitlesAvailabilityPostErrors, GetAvailabilityApiTitlesAvailabilityPostResponses, GetFeaturedApiBrowseKindFeaturedGetData, GetFeaturedApiBrowseKindFeaturedGetErrors, GetFeaturedApiBrowseKindFeaturedGetResponses, GetHomeApiHomeGetData, GetHomeApiHomeGetErrors, GetHomeApiHomeGetResponses, GetMyListApiMeListGetData, GetMyListApiMeListGetErrors, GetMyListApiMeListGetResponses, GetPreferencesApiMePreferencesGetData, GetPreferencesApiMePreferencesGetResponses, GetRecommendedTitlesApiTitlesTitleIdRecommendedGetData, GetRecommendedTitlesApiTitlesTitleIdRecommendedGetErrors, GetRecommendedTitlesApiTitlesTitleIdRecommendedGetResponses, GetTitleAnimeApiTitlesTitleIdAnimeGetData, GetTitleAnimeApiTitlesTitleIdAnimeGetErrors, GetTitleAnimeApiTitlesTitleIdAnimeGetResponses, GetTitleApiTitlesTitleIdGetData, GetTitleApiTitlesTitleIdGetErrors, GetTitleApiTitlesTitleIdGetResponses, GetTitleSeasonApiTitlesTitleIdSeasonsSeasonNumberGetData, GetTitleSeasonApiTitlesTitleIdSeasonsSeasonNumberGetErrors, GetTitleSeasonApiTitlesTitleIdSeasonsSeasonNumberGetResponses, HealthCheckApiHealthGetData, HealthCheckApiHealthGetResponses, HlsPlaylistApiHlsFileIdQualityIndexM3U8GetData, HlsPlaylistApiHlsFileIdQualityIndexM3U8GetErrors, HlsPlaylistApiHlsFileIdQualityIndexM3U8GetResponses, HlsSegmentApiHlsFileIdQualityIndexTsGetData, HlsSegmentApiHlsFileIdQualityIndexTsGetErrors, HlsSegmentApiHlsFileIdQualityIndexTsGetResponses, LoginApiAuthLoginPostData, LoginApiAuthLoginPostErrors, LoginApiAuthLoginPostResponses, LogoutApiAuthLogoutPostData, LogoutApiAuthLogoutPostResponses, RateTitleApiMeRatingsTitleIdPutData, RateTitleApiMeRatingsTitleIdPutErrors, RateTitleApiMeRatingsTitleIdPutResponses, ReadUsersMeApiAuthMeGetData, ReadUsersMeApiAuthMeGetResponses, RefreshApiAuthRefreshPostData, RefreshApiAuthRefreshPostResponses, RegisterApiAuthRegisterPostData, RegisterApiAuthRegisterPostErrors, RegisterApiAuthRegisterPostResponses, RemoveFromMyListApiMeListTitleIdDeleteData, RemoveFromMyListApiMeListTitleIdDeleteErrors, RemoveFromMyListApiMeListTitleIdDeleteResponses, SaveProgressApiMeProgressPutData, SaveProgressApiMeProgressPutErrors, SaveProgressApiMeProgressPutResponses, SearchApiSearchGetData, SearchApiSearchGetErrors, SearchApiSearchGetResponses, SearchSuggestionsApiSearchSuggestionsGetData, SearchSuggestionsApiSearchSuggestionsGetResponses, StartPlayApiPlayPostData, StartPlayApiPlayPostErrors, StartPlayApiPlayPostResponses, StreamFileApiStreamFileIdGetData, StreamFileApiStreamFileIdGetErrors, StreamFileApiStreamFileIdGetResponses, SubtitleTrackApiSubtitlesFileIdTrackIdVttGetData, SubtitleTrackApiSubtitlesFileIdTrackIdVttGetErrors, SubtitleTrackApiSubtitlesFileIdTrackIdVttGetResponses, UpdatePreferencesApiMePreferencesPutData, UpdatePreferencesApiMePreferencesPutErrors, UpdatePreferencesApiMePreferencesPutResponses } from './types.gen';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -474,10 +474,7 @@ export const createRequestsApiRequestsBatchPost = <ThrowOnError extends boolean 
 /**
  * Search
  *
- * Search the server and Prowlarr's indexers for titles, and the genres here.
- *
- * Raises:
- * HTTPException: 503 if Sonarr and Radarr couldn't name what was found.
+ * Find titles by name, on the server and beyond it, and the genres here.
  */
 export const searchApiSearchGet = <ThrowOnError extends boolean = false>(options: Options<SearchApiSearchGetData, ThrowOnError>) => (options.client ?? client).get<SearchApiSearchGetResponses, SearchApiSearchGetErrors, ThrowOnError>({
     security: [{ scheme: 'bearer', type: 'http' }],
@@ -523,6 +520,26 @@ export const getAvailabilityApiTitlesAvailabilityPost = <ThrowOnError extends bo
 });
 
 /**
+ * Check Indexers
+ *
+ * Return whether the indexers have each of the named titles, and queue a
+ * check of those nobody knows about. Ask again while any are "checking": one
+ * nobody asks about leaves the queue.
+ *
+ * Raises:
+ * HTTPException: 413 if the batch is over INDEXER_CHECK_BATCH_LIMIT.
+ */
+export const checkIndexersApiTitlesIndexerCheckPost = <ThrowOnError extends boolean = false>(options: Options<CheckIndexersApiTitlesIndexerCheckPostData, ThrowOnError>) => (options.client ?? client).post<CheckIndexersApiTitlesIndexerCheckPostResponses, CheckIndexersApiTitlesIndexerCheckPostErrors, ThrowOnError>({
+    security: [{ scheme: 'bearer', type: 'http' }],
+    url: '/api/titles/indexer-check',
+    ...options,
+    headers: {
+        'Content-Type': 'application/json',
+        ...options.headers
+    }
+});
+
+/**
  * Get Title
  *
  * Return everything the detail page shows for one title.
@@ -559,11 +576,8 @@ export const getTitleAnimeApiTitlesTitleIdAnimeGet = <ThrowOnError extends boole
 /**
  * Get Recommended Titles
  *
- * Return what TMDB recommends to people who liked this title, leaving out
- * anything that neither the server nor an indexer has.
- *
- * Slow the first time, because the indexers are searched for each one.
- * ``indexers=false`` answers at once with those already known to be had.
+ * Return what TMDB recommends to people who liked this title, with what is
+ * known of each on the indexers. No indexer is asked.
  *
  * Raises:
  * HTTPException: 404 if there is no such title.

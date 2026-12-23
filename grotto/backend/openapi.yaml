@@ -1002,9 +1002,8 @@ paths:
       tags:
       - search
       summary: Search
-      description: "Search the server and Prowlarr's indexers for titles, and the\
-        \ genres here.\n\nRaises:\n    HTTPException: 503 if Sonarr and Radarr couldn't\
-        \ name what was found."
+      description: Find titles by name, on the server and beyond it, and the genres
+        here.
       operationId: search_api_search_get
       security:
       - OAuth2PasswordBearer: []
@@ -1043,21 +1042,21 @@ paths:
         required: false
         schema:
           type: boolean
-          description: False answers from the server alone, without waiting on Prowlarr.
+          description: False answers at once from what is already known, without waiting
+            on Radarr and Sonarr.
           default: true
           title: Indexers
-        description: False answers from the server alone, without waiting on Prowlarr.
-      - name: pages
+        description: False answers at once from what is already known, without waiting
+          on Radarr and Sonarr.
+      - name: films_first
         in: query
         required: false
         schema:
-          type: integer
-          maximum: 20
-          minimum: 1
-          description: How many pages of results to return, from the first.
-          default: 1
-          title: Pages
-        description: How many pages of results to return, from the first.
+          type: boolean
+          description: Answer as soon as the films are in, without waiting for shows.
+          default: false
+          title: Films First
+        description: Answer as soon as the films are in, without waiting for shows.
       responses:
         '200':
           description: Successful Response
@@ -1115,6 +1114,37 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/AvailabilityPage'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+      security:
+      - OAuth2PasswordBearer: []
+  /api/titles/indexer-check:
+    post:
+      tags:
+      - titles
+      summary: Check Indexers
+      description: "Return whether the indexers have each of the named titles, and\
+        \ queue a\ncheck of those nobody knows about. Ask again while any are \"checking\"\
+        : one\nnobody asks about leaves the queue.\n\nRaises:\n    HTTPException:\
+        \ 413 if the batch is over INDEXER_CHECK_BATCH_LIMIT."
+      operationId: check_indexers_api_titles_indexer_check_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/IndexerCheckBody'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/IndexerCheckPage'
         '422':
           description: Validation Error
           content:
@@ -1197,11 +1227,9 @@ paths:
       tags:
       - titles
       summary: Get Recommended Titles
-      description: "Return what TMDB recommends to people who liked this title, leaving\
-        \ out\nanything that neither the server nor an indexer has.\n\nSlow the first\
-        \ time, because the indexers are searched for each one.\n``indexers=false``\
-        \ answers at once with those already known to be had.\n\nRaises:\n    HTTPException:\
-        \ 404 if there is no such title."
+      description: "Return what TMDB recommends to people who liked this title, with\
+        \ what is\nknown of each on the indexers. No indexer is asked.\n\nRaises:\n\
+        \    HTTPException: 404 if there is no such title."
       operationId: get_recommended_titles_api_titles__title_id__recommended_get
       security:
       - OAuth2PasswordBearer: []
@@ -1213,13 +1241,6 @@ paths:
           type: string
           pattern: ^(movie|tv)-[1-9][0-9]{0,8}$
           title: Title Id
-      - name: indexers
-        in: query
-        required: false
-        schema:
-          type: boolean
-          default: true
-          title: Indexers
       responses:
         '200':
           description: Successful Response
@@ -1765,6 +1786,11 @@ components:
           description: 0-10.
         availability:
           $ref: '#/components/schemas/Availability'
+        indexer_state:
+          anyOf:
+          - $ref: '#/components/schemas/IndexerState'
+          - type: 'null'
+          description: Filled in by search, recommendations and title details only.
         in_my_list:
           type: boolean
           title: In My List
@@ -1821,6 +1847,64 @@ components:
         A superset of TitleCard, so the hero and the cards below it can never
 
         disagree about a title''s availability.'
+    IndexerCheckBody:
+      properties:
+        titles:
+          items:
+            $ref: '#/components/schemas/TitleRef'
+          type: array
+          title: Titles
+          description: In the order they are on screen, at most 18.
+        term:
+          anyOf:
+          - type: string
+            maxLength: 100
+          - type: 'null'
+          title: Term
+          description: The search these are the results of.
+        open:
+          anyOf:
+          - type: string
+            pattern: ^(movie|tv)-[1-9][0-9]{0,8}$
+          - type: 'null'
+          title: Open
+          description: The title whose page is open.
+      type: object
+      title: IndexerCheckBody
+      description: Which titles the caller wants to know the indexers have.
+    IndexerCheckEntry:
+      properties:
+        title_id:
+          type: string
+          pattern: ^(movie|tv)-[1-9][0-9]{0,8}$
+          title: Title Id
+        state:
+          $ref: '#/components/schemas/IndexerState'
+      type: object
+      required:
+      - title_id
+      - state
+      title: IndexerCheckEntry
+    IndexerCheckPage:
+      properties:
+        items:
+          items:
+            $ref: '#/components/schemas/IndexerCheckEntry'
+          type: array
+          title: Items
+      type: object
+      required:
+      - items
+      title: IndexerCheckPage
+    IndexerState:
+      type: string
+      enum:
+      - available
+      - not_found
+      - checking
+      - unknown
+      title: IndexerState
+      description: Whether the indexers have a title the server doesn't.
     KindCounts:
       properties:
         movie:
@@ -1951,6 +2035,11 @@ components:
           description: 0-10.
         availability:
           $ref: '#/components/schemas/Availability'
+        indexer_state:
+          anyOf:
+          - $ref: '#/components/schemas/IndexerState'
+          - type: 'null'
+          description: Filled in by search, recommendations and title details only.
         in_my_list:
           type: boolean
           title: In My List
@@ -2498,10 +2587,13 @@ components:
           - type: string
           - type: 'null'
           title: Poster Path
+        indexer_state:
+          $ref: '#/components/schemas/IndexerState'
       type: object
       required:
       - title_id
       - title
+      - indexer_state
       title: RequestableTitle
       description: 'One saved title the server hasn''t got, for the request-all banner.
 
@@ -2600,22 +2692,17 @@ components:
           description: On your server, on the way, and not on your server yet.
         counts:
           $ref: '#/components/schemas/SearchCounts'
-        has_more:
+        incomplete:
           type: boolean
-          title: Has More
-          description: Whether asking for another page would add any.
-        indexers_searched:
-          type: boolean
-          title: Indexers Searched
-          description: False when Prowlarr couldn't be asked, so only the server was.
+          title: Incomplete
+          description: True when Radarr or Sonarr hasn't answered, or couldn't.
       type: object
       required:
       - query
       - genres
       - groups
       - counts
-      - has_more
-      - indexers_searched
+      - incomplete
       title: SearchResults
       description: 'One search: the best answer, the genres, and everything else grouped
         by
@@ -2677,6 +2764,11 @@ components:
           description: 0-10.
         availability:
           $ref: '#/components/schemas/Availability'
+        indexer_state:
+          anyOf:
+          - $ref: '#/components/schemas/IndexerState'
+          - type: 'null'
+          description: Filled in by search, recommendations and title details only.
         in_my_list:
           type: boolean
           title: In My List
@@ -2848,6 +2940,11 @@ components:
           description: 0-10.
         availability:
           $ref: '#/components/schemas/Availability'
+        indexer_state:
+          anyOf:
+          - $ref: '#/components/schemas/IndexerState'
+          - type: 'null'
+          description: Filled in by search, recommendations and title details only.
         in_my_list:
           type: boolean
           title: In My List
@@ -2918,6 +3015,11 @@ components:
           description: 0-10.
         availability:
           $ref: '#/components/schemas/Availability'
+        indexer_state:
+          anyOf:
+          - $ref: '#/components/schemas/IndexerState'
+          - type: 'null'
+          description: Filled in by search, recommendations and title details only.
         in_my_list:
           type: boolean
           title: In My List

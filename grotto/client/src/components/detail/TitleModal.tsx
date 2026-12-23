@@ -13,9 +13,12 @@ import EpisodeList from '@/components/detail/EpisodeList'
 import TrailerEmbed from '@/components/detail/TrailerEmbed'
 import PosterCard from '@/components/PosterCard'
 import { useTitleModal } from '@/context/TitleModalContext'
-import { useAvailabilityWatch, useTitleState } from '@/context/TitleStateContext'
+import {
+  useAvailabilityWatch,
+  useIndexerCheck,
+  useTitleState,
+} from '@/context/TitleStateContext'
 import { artUrl, formatRuntime, formatScore } from '@/lib/format'
-import { loadServerFirst } from '@/lib/serverFirst'
 
 // How long an anime waits for AniDB's details. They usually take about a second,
 // but the first download of one can take half a minute.
@@ -236,8 +239,10 @@ function Body({
   // line without a refetch, and a download in progress keeps its percentage
   // current, so both read the shared store rather than the payload.
   const { resolve } = useTitleState()
-  const { availability, status } = resolve(title)
+  const { availability, status, indexer } = resolve(title)
   useAvailabilityWatch(title)
+  // Being looked at, so it goes to the front of the queue.
+  useIndexerCheck([title], { limit: 1, opened: title.title_id })
 
   return (
     <>
@@ -248,7 +253,11 @@ function Body({
         <div className="absolute inset-0 bg-linear-to-t from-surface via-surface/72 to-transparent" />
 
         <div className="relative z-2 w-full px-9 pb-7 max-nav:px-4 max-nav:pb-4">
-          <AvailabilityLine availability={availability} isSeries={isSeries} />
+          <AvailabilityLine
+            availability={availability}
+            indexer={indexer}
+            isSeries={isSeries}
+          />
           <h2
             id="detail-title"
             className="mb-4 font-display text-[clamp(30px,4.4vw,50px)] font-bold leading-none tracking-[-0.01em]"
@@ -289,38 +298,27 @@ function Body({
 }
 
 /**
- * "More like this": what TMDB recommends that can actually be had.
+ * "More like this": what TMDB recommends.
  *
- * Last on the page and not waited for: the first time, the indexers are
- * searched for each one, and here they can arrive without moving anything.
+ * Last on the page and not waited for, so it can arrive without moving
+ * anything. What the indexers have of it is filled in as they are asked.
  */
 function Recommended({ titleId }: { titleId: string }) {
   const [items, setItems] = useState<TitleCard[]>([])
-  const [checking, setChecking] = useState(true)
+  useIndexerCheck(items, { limit: 10 })
 
   useEffect(() => {
-    // Closing the title tells the server to stop searching for it.
     const controller = new AbortController()
-    const cancel = loadServerFirst<TitleCard[]>(
-      (indexers) =>
-        getRecommended({
-          path: { title_id: titleId },
-          query: { indexers },
-          signal: controller.signal,
-        }),
-      (data, partial) => {
-        setItems(data)
-        if (!partial) setChecking(false)
-      },
-      () => setChecking(false),
-    )
-    return () => {
-      cancel()
-      controller.abort()
-    }
+    getRecommended({ path: { title_id: titleId }, signal: controller.signal })
+      .then(({ data }) => {
+        if (data && !controller.signal.aborted) setItems(data)
+      })
+      // The page is complete without it.
+      .catch(() => {})
+    return () => controller.abort()
   }, [titleId])
 
-  if (!items.length && !checking) return null
+  if (!items.length) return null
 
   return (
     <section aria-label="More like this" className="px-9 pb-7 pt-1.5 max-nav:px-4">
@@ -330,11 +328,6 @@ function Recommended({ titleId }: { titleId: string }) {
           <PosterCard key={item.title_id} item={item} size="compact" />
         ))}
       </div>
-      {checking && (
-        <p role="status" className="mt-3.5 text-sm text-muted">
-          Checking your indexers for more…
-        </p>
-      )}
     </section>
   )
 }

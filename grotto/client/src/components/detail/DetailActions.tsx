@@ -89,7 +89,7 @@ export default function DetailActions({
       ) : state.status === 'missing' ? (
         <button
           type="button"
-          onClick={() => request({ ...title, status: state.status })}
+          onClick={() => request({ ...title, status: state.status, indexer: state.indexer })}
           className="inline-flex h-11.5 items-center gap-2 rounded-card bg-fg px-6 font-semibold text-bg transition-colors hover:bg-white/85"
         >
           <Download className="size-5" aria-hidden="true" />

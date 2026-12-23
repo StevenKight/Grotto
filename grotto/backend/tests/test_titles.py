@@ -20,6 +20,8 @@ import requests
 from sqlalchemy import event
 
 from app.config import get_settings
+from app.db.models import utcnow
+from app.services import known_titles
 from app.services.library import episode_cache, lookup_cache, snapshot_cache
 from app.services.titles import TitleService
 from tests.conftest import (
@@ -30,7 +32,6 @@ from tests.conftest import (
     TMDB_URL,
     UNKNOWN_ID,
     radarr_movie,
-    release,
     sonarr_episode,
     sonarr_queue_entry,
     sonarr_series,
@@ -278,27 +279,29 @@ class TestTmdb:
     async def test_a_season_number_has_a_limit(self, client, user_headers):
         await self.get(client, user_headers, "tv-1399/seasons/10000", status=422)
 
-    async def test_recommendations_must_be_on_the_server_or_an_indexer(
+    async def test_ten_recommendations_without_asking_an_indexer(
         self, client, user_headers, fake_radarr, fake_prowlarr, tmdb
     ):
         fake_radarr(library=[radarr_movie(1, 603, "The Matrix"), radarr_movie(2, 11, "Owned")])
-        fake_prowlarr([release("Findable.Film.2020.1080p")])
+        fake_prowlarr([])
         results = [
-            {"id": 12, "title": "Lost Film", "release_date": "2020-01-01"},
-            {"id": 13, "title": "Findable: Film", "release_date": "2020-01-01"},
-            {"id": 11, "title": "Owned", "release_date": "1999-01-01"},
+            {"id": number, "title": f"Film {number}", "release_date": "2020-01-01"}
+            for number in range(11, 25)
         ]
         tmdb.add(
             "GET", f"{TMDB_URL}/movie/603", json={"recommendations": {"results": results}}
         )
         path = "movie-603/recommended"
-        at_once = await self.get(client, user_headers, path, indexers=False)
-        assert [c["title_id"] for c in at_once] == ["movie-11"]
-        for _ in range(2):
-            cards = await self.get(client, user_headers, path)
-            assert [c["title_id"] for c in cards] == ["movie-13", "movie-11"]
-        searches = [c for c in tmdb.calls if c.request.url.startswith(PROWLARR_URL)]
-        assert len(searches) == 2
+        cards = await self.get(client, user_headers, path)
+        assert [c["title_id"] for c in cards] == [f"movie-{n}" for n in range(11, 21)]
+        assert {c["indexer_state"] for c in cards} == {"unknown"}
+        assert not [c for c in tmdb.calls if c.request.url.startswith(PROWLARR_URL)]
+
+        # One no indexer had goes to the end.
+        await known_titles.mark(("movie", 12), seen=False, at=utcnow())
+        cards = await self.get(client, user_headers, path)
+        assert cards[-1]["title_id"] == "movie-12"
+        assert cards[-1]["indexer_state"] == "not_found"
 
     @pytest.mark.parametrize(
         "path, body",

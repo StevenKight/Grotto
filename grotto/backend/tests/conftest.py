@@ -16,6 +16,7 @@ Three things are set up here:
   test can ever talk to a live service.
 """
 
+import asyncio
 import json
 import os
 
@@ -80,6 +81,8 @@ from app.config import get_settings  # noqa: E402
 from app.db.database import Base, get_db  # noqa: E402
 from app.db.models import ROLE_ADMIN, User  # noqa: E402
 from app.main import app  # noqa: E402
+from app.services import known_titles  # noqa: E402
+from app.services.indexer_check import checks  # noqa: E402
 from app.services.library import (  # noqa: E402
     anime_cache,
     episode_cache,
@@ -167,8 +170,19 @@ async def postgres_sessions():
         await engine.dispose()
 
 
+@pytest.fixture(autouse=True)
+def no_known_titles(monkeypatch):
+    """
+    Keep `known_titles` off the app's own engine, whose connections nothing
+    closes. `client` points it at the test database instead.
+    """
+    monkeypatch.setattr(known_titles, "AsyncSessionLocal", None)
+    # A lock belongs to one event loop, and every test has its own.
+    monkeypatch.setattr(known_titles, "_writing", asyncio.Lock())
+
+
 @pytest.fixture
-async def client(session_factory):
+async def client(session_factory, monkeypatch):
     """
     An HTTP client bound to the app, with the database dependency overridden.
 
@@ -181,6 +195,7 @@ async def client(session_factory):
             yield session
 
     app.dependency_overrides[get_db] = override_get_db
+    monkeypatch.setattr(known_titles, "AsyncSessionLocal", session_factory)
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url=BASE_URL) as c:
         yield c
@@ -466,6 +481,7 @@ def clear_caches():
         release_cache,
         search_cache,
         anime_cache,
+        checks,
         tmdb_cache,
         open_files,
         _downloads,

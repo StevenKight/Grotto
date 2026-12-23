@@ -23,7 +23,6 @@ Example:
 from __future__ import annotations
 
 import asyncio
-import re
 import time
 from dataclasses import dataclass, field, replace
 from datetime import datetime
@@ -51,15 +50,7 @@ from app.services.availability import (
     resolve_movie,
     resolve_series,
 )
-from app.services.prowlarr import (
-    CATEGORY_MOVIES,
-    CATEGORY_TV,
-    RELEASE_LIMIT,
-    ProwlarrClient,
-    ReleaseName,
-    normal_name,
-    release_name,
-)
+from app.services.prowlarr import ReleaseName, normal_name
 from app.services.radarr import (
     MovieResult,
     MovieSearchResult,
@@ -361,6 +352,8 @@ class _SnapshotCache:
     def clear(self) -> None:
         self._value = None
         self._expires_at = 0.0
+        # A lock stays with the event loop that first waited for it.
+        self._lock = asyncio.Lock()
 
 
 class _KeyedCache:
@@ -577,10 +570,10 @@ class ServerLibrary:
 
     async def titles_for_releases(
         self, releases: list[ReleaseName]
-    ) -> list[tuple[Title, int]]:
+    ) -> tuple[list[tuple[Title, int]], list[ReleaseName]]:
         """
-        The title each release is of, with its popularity. Ones that match
-        nothing are dropped.
+        The title each release is of, with its popularity, and the releases that
+        couldn't be read. Ones that match nothing are dropped.
 
         Raises:
             LibraryUnavailableError: Every lookup failed.
@@ -613,7 +606,12 @@ class ServerLibrary:
             raise LibraryUnavailableError(
                 "Sonarr and Radarr couldn't look these up. Try again shortly."
             )
-        return titles
+        unread_releases = [
+            release
+            for title, release in zip(found, releases, strict=True)
+            if isinstance(title, BaseException)
+        ]
+        return titles, unread_releases
 
     async def title_for_release(self, release: ReleaseName) -> Title | None:
         """
@@ -652,37 +650,30 @@ class ServerLibrary:
             titles = [title_from_movie(movie) for movie in found]
             return _first_match(titles, [release])
 
-        title = None if release.unsure else self._match_series(release.name, [release])
+        title = None
+        if not release.unsure:
+            title, _ = self._match_series(release.name, [release])
         if title is None:
             names = ShokoClient().anime_titles(release.name)
             if names:
                 known_as = [replace(release, name=name) for name in names]
-                title = self._match_series(names[0], known_as)
+                title, only = self._match_series(names[0], known_as)
+                # Kept, so the release still matches while Shoko is down. Not when
+                # another show fits too: the name would be stuck on a guess.
+                if title is not None and only and normal_name(release.name) not in map(
+                    normal_name, (title.title, *title.aliases)
+                ):
+                    title.aliases.append(release.name)
         return title
 
-    def _match_series(self, term: str, releases: list[ReleaseName]) -> Title | None:
-        found = self.sonarr.search_series(term)
-        return _first_match([title_from_series(s) for s in found], releases)
-
-    async def on_indexers(self, title: Title) -> bool:
-        """
-        Whether an indexer has a release of this title. Remembered for a day.
-
-        Raises one of PROWLARR_ERRORS if Prowlarr can't be asked.
-        """
-        key = "on indexers", title.namespace, normal_name(title.title), title.year
-        found = release_cache.get(key)
-        if found is None:
-            # Release names have no punctuation, and some indexers read it as syntax.
-            term = " ".join(re.sub(r"[^\w\s']", " ", title.title).split())
-            category = CATEGORY_TV if title.is_series else CATEGORY_MOVIES
-            releases = await asyncio.to_thread(
-                lambda: ProwlarrClient().search(term, [category], RELEASE_LIMIT)
-            )
-            names = [name for r in releases if (name := release_name(r))]
-            found = any(is_release_of(title, name) for name in names)
-            release_cache.set(key, found, RELEASE_MATCH_TTL_SECONDS)
-        return found
+    def _match_series(
+        self, term: str, releases: list[ReleaseName]
+    ) -> tuple[Title | None, bool]:
+        """The first show these releases name, and whether no other one does."""
+        titles = [title_from_series(s) for s in self.sonarr.search_series(term)]
+        first = _first_match(titles, releases)
+        others = [t for t in titles if first and t.key != first.key]
+        return first, _first_match(others, releases) is None
 
     async def with_episodes(self, entry: LibraryEntry) -> AvailabilitySnapshot:
         """

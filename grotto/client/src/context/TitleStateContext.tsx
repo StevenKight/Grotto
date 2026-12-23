@@ -10,14 +10,17 @@ import {
 } from 'react'
 import {
   addToMyListApiMeListTitleIdPut as addToList,
+  checkIndexersApiTitlesIndexerCheckPost as checkIndexers,
   clearRatingApiMeRatingsTitleIdDelete as clearRatingCall,
   createRequestApiRequestsPost as createRequest,
   getAvailabilityApiTitlesAvailabilityPost as getAvailability,
   rateTitleApiMeRatingsTitleIdPut as rateTitle,
   removeFromMyListApiMeListTitleIdDelete as removeFromList,
 } from '@/api'
-import type { Availability, AvailabilityStatus, TitleCard } from '@/api'
+import type { Availability, AvailabilityStatus, IndexerState, TitleCard } from '@/api'
+import ConfirmRequest from '@/components/ConfirmRequest'
 import { useToast } from '@/context/ToastContext'
+import { indexerState, needsCheck } from '@/lib/availability'
 
 /**
  * What the viewer has done to a title, for every copy of it on screen.
@@ -56,6 +59,8 @@ interface TitleOverride {
    * because a request knows the new status and nothing else.
    */
   availability?: Partial<Availability>
+  /** What the indexers said when last asked. */
+  indexer_state?: IndexerState
   /** The save date, kept so Undo can restore it rather than inventing now. */
   added_at?: string | null
 }
@@ -72,11 +77,25 @@ export interface ResolvedTitle {
   availability: Availability
   /** `availability.status`, which is all most callers want. */
   status: AvailabilityStatus
+  /** Whether the indexers have it, or null when nothing is known. */
+  indexer: IndexerState | null
 }
 
 interface TitleStateContextValue {
   /** A card's fields with anything changed since page load applied. */
-  resolve: (item: Pick<TitleCard, 'title_id' | 'in_my_list' | 'my_rating' | 'availability'>) => ResolvedTitle
+  resolve: (
+    item: Pick<
+      TitleCard,
+      'title_id' | 'in_my_list' | 'my_rating' | 'availability' | 'indexer_state'
+    >,
+  ) => ResolvedTitle
+  /** `resolve(item).indexer`, for what isn't a whole card. */
+  indexerOf: (item: Pick<TitleCard, 'title_id' | 'indexer_state'>) => IndexerState | null
+  /**
+   * Asks before requesting something no indexer had. Resolves false if the
+   * viewer thought better of it.
+   */
+  confirmUnavailable: (message: ReactNode) => Promise<boolean>
   toggleList: (item: ListTarget) => Promise<void>
   request: (item: RequestTarget) => Promise<void>
   requestEpisodes: (item: RequestTarget, episodes: [number, number][]) => Promise<void>
@@ -104,6 +123,8 @@ interface RequestTarget {
   title: string
   /** The badge's current status, so a failed request can put it back. */
   status: AvailabilityStatus
+  /** What the indexers say, which decides whether to ask first. */
+  indexer: IndexerState | null
 }
 
 interface RateTarget {
@@ -139,6 +160,11 @@ export function TitleStateProvider({ children }: { children: ReactNode }) {
     [merge],
   )
 
+  const indexerOf = useCallback<TitleStateContextValue['indexerOf']>(
+    (item) => indexerState(item.indexer_state, overrides[item.title_id]?.indexer_state),
+    [overrides],
+  )
+
   const resolve = useCallback<TitleStateContextValue['resolve']>(
     (item) => {
       const override = overrides[item.title_id] ?? {}
@@ -152,9 +178,29 @@ export function TitleStateProvider({ children }: { children: ReactNode }) {
           'my_rating' in override ? (override.my_rating ?? null) : (item.my_rating ?? null),
         availability,
         status: availability.status,
+        indexer: indexerOf(item),
       }
     },
-    [overrides],
+    [overrides, indexerOf],
+  )
+
+  const [asking, setAsking] = useState<{
+    message: ReactNode
+    answer: (request: boolean) => void
+  } | null>(null)
+
+  const confirmUnavailable = useCallback(
+    (message: ReactNode) =>
+      new Promise<boolean>((resolve) => {
+        setAsking({
+          message,
+          answer: (request) => {
+            setAsking(null)
+            resolve(request)
+          },
+        })
+      }),
+    [],
   )
 
   const toggleList = useCallback(
@@ -225,6 +271,21 @@ export function TitleStateProvider({ children }: { children: ReactNode }) {
       const key = item.title_id
       const previous = item.status
 
+      // The one place a request is sent from, so the one place to ask.
+      if (
+        item.indexer === 'not_found' &&
+        !(await confirmUnavailable(
+          <>
+            We couldn&rsquo;t find a copy of <em>{item.title}</em> on your indexers. You
+            can still request it, and it will download if one turns up, but that could
+            take a while.
+          </>,
+        ))
+      ) {
+        // Rejected rather than returned, so a button that changed puts itself back.
+        throw new Error('cancelled')
+      }
+
       // Only a whole-title request changes the title's own badge. Asking for
       // missing episodes of a show that is already partly here doesn't make
       // the show "requested" - it is still partly here.
@@ -247,7 +308,7 @@ export function TitleStateProvider({ children }: { children: ReactNode }) {
         throw error
       }
     },
-    [merge, showToast],
+    [merge, showToast, confirmUnavailable],
   )
 
   const request = useCallback(
@@ -315,11 +376,38 @@ export function TitleStateProvider({ children }: { children: ReactNode }) {
   const { watch } = useAvailabilityPoll(merge)
 
   const value = useMemo(
-    () => ({ resolve, toggleList, request, requestEpisodes, rate, apply, watch }),
-    [resolve, toggleList, request, requestEpisodes, rate, apply, watch],
+    () => ({
+      resolve,
+      indexerOf,
+      toggleList,
+      request,
+      requestEpisodes,
+      rate,
+      apply,
+      watch,
+      confirmUnavailable,
+    }),
+    [
+      resolve,
+      indexerOf,
+      toggleList,
+      request,
+      requestEpisodes,
+      rate,
+      apply,
+      watch,
+      confirmUnavailable,
+    ],
   )
 
-  return <TitleStateContext.Provider value={value}>{children}</TitleStateContext.Provider>
+  return (
+    <TitleStateContext.Provider value={value}>
+      {children}
+      {asking && (
+        <ConfirmRequest onAnswer={asking.answer}>{asking.message}</ConfirmRequest>
+      )}
+    </TitleStateContext.Provider>
+  )
 }
 
 export function useTitleState(): TitleStateContextValue {
@@ -475,6 +563,95 @@ export function useAvailabilityWatch(
     if (!transient) return
     return watch(title_id)
   }, [transient, title_id, watch])
+}
+
+/* -------------------------------------------------------------------------
+   Asking the indexers about what is on screen
+   ------------------------------------------------------------------------- */
+
+/** How often the titles still being checked are asked about again. */
+const CHECK_MS = 2000
+
+/**
+ * Asks whether the indexers have the titles on a surface, until none of them is
+ * still being checked. Asking is also what keeps them queued on the server, so
+ * leaving the page drops them.
+ *
+ * `opened` is the title whose page is up, which the server checks first.
+ */
+export function useIndexerCheck(
+  items: Pick<TitleCard, 'title_id' | 'availability' | 'indexer_state'>[],
+  { limit, term, opened }: { limit: number; term?: string; opened?: TitleKey },
+): void {
+  const { apply } = useTitleState()
+  const pollKey = items
+    .filter(needsCheck)
+    .slice(0, limit)
+    .map((item) => item.title_id)
+    .join(',')
+  // Titles showing "Checking…" because of this surface.
+  const checking = useRef(new Set<TitleKey>())
+
+  useEffect(() => {
+    const shown = checking.current
+    return () => {
+      for (const id of shown) apply(id, { indexer_state: undefined })
+      shown.clear()
+    }
+  }, [apply])
+
+  useEffect(() => {
+    let waiting = pollKey ? pollKey.split(',') : []
+    for (const id of checking.current) {
+      if (waiting.includes(id)) continue
+      apply(id, { indexer_state: undefined })
+      checking.current.delete(id)
+    }
+    if (!waiting.length) return
+    let stopped = false
+    let reading = false
+    let timer = 0
+
+    const read = async () => {
+      const { data } = await checkIndexers({
+        body: { titles: waiting.map((title_id) => ({ title_id })), term, open: opened },
+      })
+      if (stopped || !data) return
+      for (const { title_id, state } of data.items) {
+        // "Unknown" leaves whatever the card itself says.
+        apply(title_id, { indexer_state: state === 'unknown' ? undefined : state })
+        if (state === 'checking') checking.current.add(title_id)
+        else checking.current.delete(title_id)
+      }
+      waiting = data.items
+        .filter((item) => item.state === 'checking')
+        .map((item) => item.title_id)
+    }
+
+    const tick = async () => {
+      reading = true
+      // A failed read is tried again while anything still says "Checking…".
+      if (!document.hidden) {
+        await read().catch(() => {})
+      }
+      reading = false
+      if (!stopped && waiting.length) timer = window.setTimeout(tick, CHECK_MS)
+    }
+
+    const onVisible = () => {
+      if (document.hidden || stopped || reading || !waiting.length) return
+      window.clearTimeout(timer)
+      tick()
+    }
+
+    tick()
+    document.addEventListener('visibilitychange', onVisible)
+    return () => {
+      stopped = true
+      window.clearTimeout(timer)
+      document.removeEventListener('visibilitychange', onVisible)
+    }
+  }, [pollKey, term, opened, apply])
 }
 
 /**

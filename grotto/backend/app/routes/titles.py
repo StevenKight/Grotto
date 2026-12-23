@@ -7,9 +7,10 @@ server.
 Endpoints:
     GET  /titles/{title_id}                  - Everything the detail page shows
     GET  /titles/{title_id}/anime            - What AniDB adds for an anime
-    GET  /titles/{title_id}/recommended      - Similar titles that can be had
+    GET  /titles/{title_id}/recommended      - Similar titles
     GET  /titles/{title_id}/seasons/{number} - One season's episodes
     POST /titles/availability               - Current availability for a batch
+    POST /titles/indexer-check              - Whether the indexers have a batch
 
 Titles are named by the id on their card, e.g. "movie-603" or "tv-81189".
 
@@ -17,7 +18,6 @@ Security:
     All endpoints require a valid JWT bearer token.
 """
 
-from contextlib import nullcontext
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Request, status
@@ -32,6 +32,8 @@ from app.schemas.titles import (
     AnimeDetail,
     AvailabilityBody,
     AvailabilityPage,
+    IndexerCheckBody,
+    IndexerCheckPage,
     SeasonDetail,
     TitleCard,
     TitleDetail,
@@ -42,6 +44,9 @@ from app.services.library import anime_cache
 from app.services.titles import TitleService
 
 router = APIRouter(prefix="/titles", tags=["titles"])
+
+# As many as search puts on screen; more would outlast anyone's patience.
+INDEXER_CHECK_BATCH_LIMIT = 18
 
 def get_title_service() -> TitleService:
     return TitleService()
@@ -77,6 +82,34 @@ async def get_availability(
 
     keys = [title_key(ref.title_id) for ref in body.titles]
     return AvailabilityPage(items=await service.availability_for(db, keys))
+
+
+@router.post("/indexer-check", response_model=IndexerCheckPage)
+async def check_indexers(
+    body: IndexerCheckBody,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+    service: TitleService = Depends(get_title_service),
+):
+    """
+    Return whether the indexers have each of the named titles, and queue a
+    check of those nobody knows about. Ask again while any are "checking": one
+    nobody asks about leaves the queue.
+
+    Raises:
+        HTTPException: 413 if the batch is over INDEXER_CHECK_BATCH_LIMIT.
+    """
+    if len(body.titles) > INDEXER_CHECK_BATCH_LIMIT:
+        raise HTTPException(
+            status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+            detail=f"Ask about at most {INDEXER_CHECK_BATCH_LIMIT} titles at a time",
+        )
+
+    keys = [title_key(ref.title_id) for ref in body.titles]
+    opened = title_key(body.open) if body.open else None
+    return IndexerCheckPage(
+        items=await service.indexer_check(db, keys, current_user.id, body.term, opened)
+    )
 
 
 @router.get("/{title_id}", response_model=TitleDetail)
@@ -125,30 +158,20 @@ async def get_title_anime(
 async def get_recommended_titles(
     title_id: TitleId,
     request: Request,
-    indexers: bool = True,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
     service: TitleService = Depends(get_title_service),
 ):
     """
-    Return what TMDB recommends to people who liked this title, leaving out
-    anything that neither the server nor an indexer has.
-
-    Slow the first time, because the indexers are searched for each one.
-    ``indexers=false`` answers at once with those already known to be had.
+    Return what TMDB recommends to people who liked this title, with what is
+    known of each on the indexers. No indexer is asked.
 
     Raises:
         HTTPException: 404 if there is no such title.
     """
     user_id = current_user.id
-    async with in_turn(request, "recommended", user_id) if indexers else nullcontext():
-        return await service.get_recommended(
-            db,
-            title_key(title_id),
-            user_id,
-            search=indexers,
-            abandoned=request.is_disconnected,
-        )
+    async with in_turn(request, "recommended", user_id):
+        return await service.get_recommended(db, title_key(title_id), user_id)
 
 
 @router.get("/{title_id}/seasons/{season_number}", response_model=SeasonDetail)

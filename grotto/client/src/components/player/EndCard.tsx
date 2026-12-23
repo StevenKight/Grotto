@@ -194,6 +194,7 @@ function RequestNext({ payload }: { payload: PlayStart }) {
             title_id: payload.title_id,
             title: payload.title,
             status: state.status,
+            indexer: state.indexer,
           },
           [[next.season, next.number]],
         ).catch(() => setRequested(false))

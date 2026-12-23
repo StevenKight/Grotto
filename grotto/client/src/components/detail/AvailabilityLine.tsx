@@ -1,5 +1,6 @@
-import type { Availability } from '@/api'
-import { availabilityLine, STATUS_DOT } from '@/lib/availability'
+import type { Availability, IndexerState } from '@/api'
+import StatusBadge from '@/components/StatusBadge'
+import { availabilityLine, indexerBadge, STATUS_DOT } from '@/lib/availability'
 import { cn } from '@/lib/utils'
 
 /**
@@ -11,11 +12,22 @@ import { cn } from '@/lib/utils'
  */
 export default function AvailabilityLine({
   availability,
+  indexer,
   isSeries,
 }: {
   availability: Availability
+  indexer?: IndexerState | null
   isSeries: boolean
 }) {
+  // What the indexers say takes over, as the same pill a card carries.
+  if (indexerBadge(availability.status, indexer)) {
+    return (
+      <div className="mb-2.5">
+        <StatusBadge availability={availability} indexer={indexer} />
+      </div>
+    )
+  }
+
   const showBar =
     availability.status === 'downloading' &&
     availability.progress_pct !== null &&
