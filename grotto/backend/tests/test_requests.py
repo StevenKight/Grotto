@@ -674,6 +674,16 @@ class TestNamesakes:
         assert add[0] == "/series"
         assert "tags" not in add[1]
 
+    async def test_a_show_with_nothing_to_tell_it_apart_by_is_still_added(
+        self, client, user_headers, fake_sonarr
+    ):
+        """Sonarr refuses a rule with nothing in it."""
+        announced = {**CARTOON, "year": 0, "status": "upcoming", "lastAired": None}
+        namesake = {**GALACTICA_1978, "title": CARTOON["title"]}
+        mock = fake_sonarr(lookup=announced, search=[announced, namesake])
+        [add] = await self.writes(client, user_headers, mock, announced)
+        assert add[0] == "/series"
+
     async def test_a_show_already_in_sonarr_is_given_the_rule(
         self, client, user_headers, fake_sonarr
     ):

@@ -719,11 +719,15 @@ class ServerLibrary:
         return await asyncio.gather(*map(read, entries))
 
     def _read_episodes(self, series: SeriesResult) -> AvailabilitySnapshot:
-        return resolve_series(
+        snapshot = resolve_series(
             series,
             self.sonarr.get_episodes(series.id),
             self.sonarr.download_status_by_episode_id(series_ids=[series.id]),
         )
+        # Only a show that shares its name is likely to have another's files.
+        if snapshot.odd_length_seasons and not self.sonarr.has_namesake(series):
+            snapshot.odd_length_seasons = []
+        return snapshot
 
 
 def _first_match(titles: list[Title], releases: list[ReleaseName]) -> Title | None:

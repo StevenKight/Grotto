@@ -279,6 +279,12 @@ function Body({
           {title.overview && (
             <p className="mt-3.5 text-[15.5px] leading-relaxed text-fg-2">{title.overview}</p>
           )}
+          {title.odd_length_seasons.length > 0 && (
+            <p className="mt-3.5 border-l-2 border-accent pl-2.5 text-[13px] text-muted">
+              Season {title.odd_length_seasons.join(', ')} may be from another show with this
+              name: the files aren’t the length its episodes should be. Check them in Sonarr.
+            </p>
+          )}
           {status === 'missing' && (
             <p className="mt-3.5 border-l-2 border-accent pl-2.5 text-[13px] text-muted">
               {isSeries

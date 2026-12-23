@@ -487,7 +487,7 @@ class SonarrClient:
         Stop Sonarr taking another show's releases for this one's.
 
         Returns the tag that puts the rule on the show, or None if no other show
-        has its name.
+        has its name, or nothing is known that tells them apart.
         """
         name = _TOLD_APART_BY.sub("", show["title"])
         namesakes = [
@@ -496,15 +496,24 @@ class SonarrClient:
             if other.tvdb_id != show["tvdbId"]
             and normal_name(_TOLD_APART_BY.sub("", other.title)) == normal_name(name)
         ]
-        if not namesakes:
+        patterns = namesake_patterns(show, namesakes)
+        if not patterns:
             return None
-        tag = self._ensure_tag(f"grotto-{show['tvdbId']}")
+        tag = self._ensure_tag(_namesake_label(show["tvdbId"]))
         self._ensure_release_profile(
             f"Grotto: only {show['title']} ({show['tvdbId']})",
-            namesake_patterns(show, namesakes),
+            patterns,
             [tag],
         )
         return tag
+
+    def has_namesake(self, series: SeriesResult) -> bool:
+        """Whether a show was found to share its name when it was requested."""
+        tags = series.raw.get("tags") or []
+        return bool(tags) and any(
+            tag["id"] in tags and tag["label"] == _namesake_label(series.tvdb_id)
+            for tag in self._request("GET", "/tag")
+        )
 
     def _ensure_tag(self, label: str) -> int:
         for tag in self._request("GET", "/tag"):
@@ -591,6 +600,10 @@ class SonarrClient:
         )
 
 
+def _namesake_label(tvdb_id: int) -> str:
+    return f"grotto-{tvdb_id}"
+
+
 def namesake_patterns(show: dict[str, Any], namesakes: list[dict[str, Any]]) -> list[str]:
     """
     What a release says when it is of another show with this one's name: a year
@@ -598,6 +611,8 @@ def namesake_patterns(show: dict[str, Any], namesakes: list[dict[str, Any]]) -> 
 
     A release that says neither can't be told apart by its name.
     """
+    if not namesakes:
+        return []
     # Sonarr dates Battlestar Galactica (2003) to 2005, so both count.
     named = [int(year) for year in re.findall(r"\b(?:19|20)\d\d\b", show["title"])]
     told_apart_by = _TOLD_APART_BY.search(show["title"])
@@ -606,6 +621,7 @@ def namesake_patterns(show: dict[str, Any], namesakes: list[dict[str, Any]]) -> 
 
     patterns = []
     if starts:
+        # shortcut: a show that returns after ending keeps these years, update the rule if one does
         ended = show.get("status") == "ended" and show.get("lastAired")
         last = int(show["lastAired"][:4]) if ended else 2099
         years = sorted({*range(min(starts), last + 1), *starts, *named})

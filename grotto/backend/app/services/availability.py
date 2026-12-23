@@ -109,6 +109,8 @@ class AvailabilitySnapshot:
     # shortcut: a quality upgrade re-dates a film, keep our own arrival date if that misleads
     available_at: datetime | None = None
     episodes: list[EpisodeAvailability] = field(default_factory=list)
+    # Seasons whose files are far too long or short to be this show's.
+    odd_length_seasons: list[int] = field(default_factory=list)
     reachable: bool = True
     """
     Whether the backend that owns this title actually answered.
@@ -381,6 +383,7 @@ def resolve_series(
             default=None,
         ),
         episodes=episodes,
+        odd_length_seasons=_odd_length_seasons(series.runtime, episode_records),
     )
 
     downloading = [e for e in episodes if e.status is EpisodeStatus.DOWNLOADING]
@@ -420,6 +423,39 @@ def resolve_series(
         return snapshot
 
     return snapshot
+
+
+def _odd_length_seasons(
+    runtime: int | None, episode_records: list[dict[str, Any]]
+) -> list[int]:
+    """
+    The seasons, specials aside, where most files are over one and a half times
+    or under half as long as the episodes in them should be.
+    """
+    if not runtime:
+        return []
+    # A file can hold several episodes, and is on the record of each.
+    files: dict[tuple[int, int, str], int] = {}
+    for record in episode_records:
+        file = record.get("episodeFile") or {}
+        length = (file.get("mediaInfo") or {}).get("runTime")
+        if length and record.get("seasonNumber"):
+            key = (record["seasonNumber"], file["id"], length)
+            files[key] = files.get(key, 0) + 1
+
+    odd: dict[int, list[bool]] = {}
+    for (season, _, length), episodes in files.items():
+        ratio = _minutes(length) / (runtime * episodes)
+        odd.setdefault(season, []).append(not 0.5 <= ratio <= 1.5)
+    return sorted(season for season, found in odd.items() if sum(found) > len(found) / 2)
+
+
+def _minutes(run_time: str) -> float:
+    """Sonarr's "1:07:57" or "24:36" in minutes."""
+    seconds = 0
+    for part in run_time.split(":"):
+        seconds = seconds * 60 + int(part)
+    return seconds / 60
 
 
 def _resolve_episodes(

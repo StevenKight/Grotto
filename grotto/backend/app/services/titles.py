@@ -156,6 +156,7 @@ class TitleService:
             subtitle_languages=snapshot.subtitle_languages,
             seasons=_seasons(snapshot.episodes)
             or (_tmdb_seasons(tmdb) if await self._not_in_sonarr(key) else []),
+            odd_length_seasons=snapshot.odd_length_seasons,
         )
 
     async def get_anime(self, key: TitleKey) -> AnimeDetail | None:

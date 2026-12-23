@@ -128,7 +128,10 @@ async def get_title(
     Raises:
         HTTPException: 404 if there is no such title.
     """
-    return await service.get_detail(db, title_key(title_id), current_user.id)
+    detail = await service.get_detail(db, title_key(title_id), current_user.id)
+    if not current_user.is_admin:
+        detail.odd_length_seasons = []
+    return detail
 
 
 @router.get("/{title_id}/anime", response_model=AnimeDetail | None)
