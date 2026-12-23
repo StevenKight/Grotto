@@ -13,7 +13,7 @@ import pytest
 
 from app.config import get_settings
 from app.services import search as search_service
-from app.services.library import LibraryUnavailableError, search_cache
+from app.services.library import LibraryUnavailableError, release_cache, search_cache
 from app.services.popular import popular_so_far, refresh_popular
 from app.services.prowlarr import normal_name, release_name
 from app.services.search import (
@@ -444,6 +444,29 @@ class TestFansubReleases:
         ]
         # Several of the popular searches find it, and no other name is asked for.
         assert set(terms) == {"Solo Leveling"}
+
+    async def test_a_shoko_failure_keeps_the_anime_listed(self, client, shoko):
+        releases = [
+            release("[Group] Solo Leveling - 05 (1080p)", category=5040, seeders=50),
+            release("Some.Show.S01E01.1080p", category=5000),
+        ]
+        shoko.replace("GET", f"{PROWLARR_URL}/search", json=releases)
+        shoko.replace(
+            "GET",
+            f"{SONARR_URL}/series/lookup",
+            json=[
+                {"tvdbId": 9, "title": "Solo Leveling", "seriesType": "anime"},
+                {"tvdbId": 8, "title": "Some Show"},
+            ],
+        )
+        names = [{"Name": "Solo Leveling", "Language": "en", "Type": "Official"}]
+        shoko.add("GET", f"{SHOKO_URL}/Series/AniDB/Search", json={"List": [{"Titles": names}]})
+        await refresh_popular()
+        assert len(popular_so_far()) == 2
+        release_cache.clear()
+        shoko.replace("GET", f"{SHOKO_URL}/Series/AniDB/Search", status=500)
+        await refresh_popular()
+        assert [t.title for t in popular_so_far()] == ["Solo Leveling", "Some Show"]
 
     async def test_without_shoko_the_rest_still_works(self, shoko):
         shoko.add("GET", f"{SHOKO_URL}/Series/AniDB/Search", status=500)

@@ -20,6 +20,7 @@ import time
 from datetime import timedelta
 
 import pytest
+import requests
 from sqlalchemy import select, text, update
 
 from app.db.models import KnownTitle, utcnow
@@ -45,6 +46,7 @@ from app.services.popular import (
     refresh_popular,
 )
 from app.services.prowlarr import CATEGORY_TV, ProwlarrClient, ProwlarrError
+from app.services.radarr import RadarrClient
 from app.services.sonarr import SonarrClient, SonarrError
 from tests.conftest import (
     PROWLARR_URL,
@@ -659,6 +661,35 @@ class TestPopular:
         await refresh_popular()
         home = await self.get(client, user_headers, "home")
         assert titles_in(row(home, "popular-show")) == ["Some Show"]
+
+    async def test_titles_whose_lookup_failed_stay_on_the_list(
+        self, client, user_headers, indexers, monkeypatch
+    ):
+        await refresh_popular()
+        release_cache.clear()
+        indexers.replace(
+            "GET",
+            f"{PROWLARR_URL}/search",
+            json=[
+                release("Loud.Film.2026.1080p", seeders=500),
+                release("Anime.Film.2026.1080p", seeders=400),
+                release("The.Matrix.1999.1080p", seeders=50),
+                release("Some.Show.S01E01.1080p", category=5000),
+            ],
+        )
+        search = RadarrClient.search_movies
+
+        def flaky(self, term):
+            if term.startswith("Anime"):
+                raise requests.ConnectionError("timed out")
+            return search(self, term)
+
+        monkeypatch.setattr(RadarrClient, "search_movies", flaky)
+        await refresh_popular()
+        # Quiet Film left the indexers, so it goes; Anime Film only failed.
+        expected = ["Loud Film", "Anime Film", "The Matrix", "Some Show"]
+        assert [t.title for t in popular_so_far()] == expected
+        assert [t.title for t in await known_titles.load_popular()] == expected
 
     async def test_searching_for_its_name_does_not_disturb_it(
         self, client, user_headers, indexers

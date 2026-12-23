@@ -570,10 +570,10 @@ class ServerLibrary:
 
     async def titles_for_releases(
         self, releases: list[ReleaseName]
-    ) -> list[tuple[Title, int]]:
+    ) -> tuple[list[tuple[Title, int]], list[ReleaseName]]:
         """
-        The title each release is of, with its popularity. Ones that match
-        nothing are dropped.
+        The title each release is of, with its popularity, and the releases that
+        couldn't be read. Ones that match nothing are dropped.
 
         Raises:
             LibraryUnavailableError: Every lookup failed.
@@ -606,7 +606,12 @@ class ServerLibrary:
             raise LibraryUnavailableError(
                 "Sonarr and Radarr couldn't look these up. Try again shortly."
             )
-        return titles
+        unread_releases = [
+            release
+            for title, release in zip(found, releases, strict=True)
+            if isinstance(title, BaseException)
+        ]
+        return titles, unread_releases
 
     async def title_for_release(self, release: ReleaseName) -> Title | None:
         """
