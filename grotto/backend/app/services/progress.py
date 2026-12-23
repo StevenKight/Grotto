@@ -284,6 +284,29 @@ class WatchProgressService:
         latest = await self._latest(db, user_id)
         return {key: _title_progress(row) for key, row in latest.items()}
 
+    async def episode_to_play(
+        self,
+        db: AsyncSession,
+        user_id: int,
+        key: TitleKey,
+        episodes: list[EpisodeAvailability],
+    ) -> EpisodeAvailability | None:
+        """
+        The episode Play opens on a show: the one this viewer is partway
+        through, else the one after it, else the first on the server.
+        """
+        row = (await self._latest(db, user_id)).get(key)
+        if row is not None:
+            find = next_episode if row.completed else find_episode
+            if (episode := find(episodes, row.season, row.episode)) is not None:
+                return episode
+        # Specials only when there is nothing else, though season 0 sorts first.
+        on_server = [e for e in episodes if e.has_file]
+        return next(
+            (e for e in on_server if e.season != SPECIALS_SEASON),
+            on_server[0] if on_server else None,
+        )
+
     async def continue_watching(
         self,
         db: AsyncSession,

@@ -84,7 +84,6 @@ async def create_request(
             current_user,
             title_key(body.title_id),
             scope=body.scope,
-            seasons=body.seasons,
             episodes=[(s, n) for s, n in body.episodes],
         )
     except RequestQuotaError as e:

@@ -30,7 +30,7 @@ import {
 
 export interface PlayerTarget {
   titleId: string
-  /** Series only. Both are set together or neither is. */
+  /** One episode of a series. Without them the server picks where the viewer is up to. */
   season?: number | null
   episode?: number | null
   /**
@@ -57,7 +57,7 @@ export interface PlayerTarget {
 
 interface PlayerContextValue {
   target: PlayerTarget | null
-  /** Open the player on a film, or on one episode of a series. */
+  /** Open the player on a film, a series, or one episode of it. */
   play: (target: Omit<PlayerTarget, 'nonce'>) => void
   close: () => void
   /**

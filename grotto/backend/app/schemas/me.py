@@ -23,7 +23,6 @@ from pydantic import BaseModel, Field, field_validator
 from app.db.models import (
     RATING_VALUES,
     SCOPE_EPISODES,
-    SCOPE_SEASON,
     SCOPE_TITLE,
 )
 from app.schemas.titles import TitleCard, TitleId, TitleRef
@@ -151,14 +150,12 @@ class RequestScope(BaseModel):
     """
     What a request asks for.
 
-    `title` is the whole thing and needs nothing else. `season` takes the
-    season numbers. `episodes` takes explicit (season, number) pairs, which is
-    the detail page's "Request missing" button.
+    `title` is the whole thing and needs nothing else. `episodes` takes explicit
+    (season, number) pairs, which is the detail page's "Request missing" button.
     """
 
     title_id: TitleId
-    scope: str = Field(default=SCOPE_TITLE, description="title, season, or episodes.")
-    seasons: list[PartNumber] = Field(default_factory=list, max_length=MAX_PARTS)
+    scope: str = Field(default=SCOPE_TITLE, description="title or episodes.")
     episodes: list[tuple[PartNumber, PartNumber]] = Field(
         default_factory=list,
         max_length=MAX_PARTS,
@@ -168,10 +165,8 @@ class RequestScope(BaseModel):
     @field_validator("scope")
     @classmethod
     def _known_scope(cls, value: str) -> str:
-        if value not in (SCOPE_TITLE, SCOPE_SEASON, SCOPE_EPISODES):
-            raise ValueError(
-                f"scope must be one of {SCOPE_TITLE}, {SCOPE_SEASON}, {SCOPE_EPISODES}"
-            )
+        if value not in (SCOPE_TITLE, SCOPE_EPISODES):
+            raise ValueError(f"scope must be {SCOPE_TITLE} or {SCOPE_EPISODES}")
         return value
 
 

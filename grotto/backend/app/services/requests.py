@@ -52,7 +52,6 @@ from app.db.models import (
     REQUEST_OPEN_STATUSES,
     REQUEST_PENDING,
     REQUEST_SENT,
-    SCOPE_SEASON,
     SCOPE_TITLE,
     Request,
     User,
@@ -61,7 +60,6 @@ from app.db.models import (
 from app.services.availability import (
     AvailabilitySnapshot,
     AvailabilityStatus,
-    EpisodeStatus,
 )
 from app.services.library import (
     BACKEND_ERRORS,
@@ -73,7 +71,7 @@ from app.services.library import (
     with_request,
 )
 from app.services.radarr import RadarrClient
-from app.services.sonarr import SonarrClient
+from app.services.sonarr import SonarrClient, SonarrError
 from app.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
@@ -175,11 +173,10 @@ class RequestService:
         key: TitleKey,
         *,
         scope: str = SCOPE_TITLE,
-        seasons: list[int] | None = None,
         episodes: list[tuple[int, int]] | None = None,
     ) -> RequestResult:
         """
-        Ask the server for a title, a season, or a set of episodes.
+        Ask the server for a title or a set of episodes.
 
         Raises:
             TitleNotFoundError: There is no such title.
@@ -205,7 +202,6 @@ class RequestService:
             year=title.year,
             kind=title.kind,
             scope=scope,
-            seasons=list(seasons or []),
             episodes=[[s, n] for s, n in (episodes or [])],
             status=REQUEST_PENDING,
             attempts=0,
@@ -336,9 +332,9 @@ class RequestService:
 
         - A film is one add on Radarr.
         - A whole show is one add on Sonarr, monitoring everything.
-        - A season or a set of episodes monitors exactly those episodes and
-          searches for them. The show is added first if it isn't there, with
-          monitoring off, so requesting one season doesn't quietly pull nine.
+        - A set of episodes monitors exactly those episodes and searches for
+          them. The show is added first if it isn't there, with monitoring
+          off, so requesting one episode doesn't quietly pull every season.
         """
         if request.namespace == NAMESPACE_MOVIE:
             self.radarr.add_movie_by_tmdb_id(
@@ -364,6 +360,9 @@ class RequestService:
         # Read now rather than from the episode cache: a show that was only just
         # added isn't in it.
         records = self.sonarr.get_episodes(series.id, include_episode_file=False)
+        if not records:
+            # Sonarr reads a new show's episodes a moment after adding it.
+            raise SonarrError(f"Sonarr has no episodes of '{request.title}' yet")
         episode_ids = self._episode_ids_for(request, records)
         if not episode_ids:
             # Nothing to monitor means the request asked for episodes Sonarr
@@ -499,7 +498,7 @@ class RequestService:
         Close out requests for titles that have arrived.
 
         Called when a snapshot shows a requested title is now on the server.
-        Only sent ones: a show with some of its episodes counts as on the
+        Not pending ones: a show with some of its episodes counts as on the
         server, and a request for the rest may still be waiting to go out. One
         for part of a show is closed when that part is here, which only a
         snapshot with its episodes read can say.
@@ -511,7 +510,7 @@ class RequestService:
         requests = await db.scalars(
             select(Request).where(
                 _is_one_of(set(arrived)),
-                Request.status == REQUEST_SENT,
+                Request.status.in_((REQUEST_SENT, REQUEST_FAILED)),
             )
         )
         now = utcnow()
@@ -600,9 +599,6 @@ class RequestService:
 
 def _part_asked_for(request: Request) -> Callable[[int | None, int | None], bool]:
     """Tells whether a request for part of a show includes a season's episode."""
-    if request.scope == SCOPE_SEASON:
-        seasons = set(request.seasons or [])
-        return lambda season, _: season in seasons
     episodes = {(season, number) for season, number in request.episodes or []}
     return lambda season, number: (season, number) in episodes
 
@@ -616,11 +612,7 @@ def _has_arrived(request: Request, snapshot: AvailabilitySnapshot) -> bool:
     # shortcut: an episode nobody can find keeps its request open, add a way to dismiss one if they pile up
     asked_for = _part_asked_for(request)
     wanted = [e for e in snapshot.episodes if asked_for(e.season, e.number)]
-    waiting = [e for e in wanted if not e.has_file]
-    if request.scope == SCOPE_SEASON and len(waiting) < len(wanted):
-        # A season still airing has arrived once it has caught up.
-        waiting = [e for e in waiting if e.status is not EpisodeStatus.UPCOMING]
-    return not waiting
+    return all(e.has_file for e in wanted)
 
 
 def _is_one_of(keys: set[TitleKey]) -> ColumnElement[bool]:

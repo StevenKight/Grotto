@@ -187,6 +187,7 @@ export function TitleStateProvider({ children }: { children: ReactNode }) {
                 addToList({
                   path: { title_id: item.title_id },
                   query: { added_at: savedAt ?? undefined },
+                  throwOnError: true,
                 }).catch(() => merge(key, { in_my_list: false }))
               },
             },
@@ -234,7 +235,6 @@ export function TitleStateProvider({ children }: { children: ReactNode }) {
           body: {
             title_id: item.title_id,
             scope: body.scope,
-            seasons: [],
             episodes: body.episodes ?? [],
           },
           throwOnError: true,
@@ -270,7 +270,7 @@ export function TitleStateProvider({ children }: { children: ReactNode }) {
         <>
           Requested the missing episodes of <strong>{item.title}</strong>.
         </>,
-      ).catch(() => {}),
+      ),
     [send],
   )
 

@@ -329,15 +329,13 @@ class _SnapshotCache:
         the TTL allows. It is never zero, so several open tabs can't each
         trigger their own library read seconds apart.
         """
+        # Before the lock, so a poll's read doesn't hold up a page that can use
+        # the copy already here.
+        if (value := self._usable(max_age_seconds)) is not None:
+            return value
         async with self._lock:
-            if (
-                self._value is not None
-                and self._expires_at > time.monotonic()
-                and (
-                    max_age_seconds is None or self._value.age_seconds < max_age_seconds
-                )
-            ):
-                return self._value
+            if (value := self._usable(max_age_seconds)) is not None:
+                return value
 
             value = await build()
             if self._value is not None:
@@ -347,6 +345,14 @@ class _SnapshotCache:
             self._value = value
             self._expires_at = time.monotonic() + ttl_seconds
             return value
+
+    def _usable(self, max_age_seconds: float | None) -> LibrarySnapshot | None:
+        value = self._value
+        if value is None or self._expires_at <= time.monotonic():
+            return None
+        if max_age_seconds is not None and value.age_seconds >= max_age_seconds:
+            return None
+        return value
 
     def expire(self) -> None:
         """Read again next time, keeping the copy in case that read fails."""

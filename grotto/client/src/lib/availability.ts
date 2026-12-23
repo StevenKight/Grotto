@@ -16,12 +16,11 @@ export const STATUS_DOT: Record<AvailabilityStatus, string> = {
   requested: 'bg-st-requested',
   searching: 'bg-st-requested',
   missing: 'bg-st-missing',
-  unavailable: 'bg-st-missing',
 }
 
 /** Statuses whose art is dimmed, because the title isn't on the server. */
 export function isOffServer(status: AvailabilityStatus): boolean {
-  return status === 'missing' || status === 'unavailable'
+  return status === 'missing'
 }
 
 /** Whether the title has something watchable on disk. */
@@ -47,8 +46,6 @@ export function badgeLabel(availability: Availability): string {
       return 'Requested'
     case 'searching':
       return 'Searching'
-    case 'unavailable':
-      return 'Unavailable'
     default:
       return 'Not on server'
   }
@@ -84,8 +81,6 @@ export function availabilityLine(
       return 'Requested'
     case 'searching':
       return 'Requested · searching for a release'
-    case 'unavailable':
-      return "Not on your server · can't be requested yet"
     default:
       return 'Not on your server'
   }

@@ -1,4 +1,5 @@
 import type { PlayStart, TitleProgress } from '@/api'
+import { formatAirDate } from '@/lib/format'
 
 /**
  * The small formatters and lookups the player needs.
@@ -107,20 +108,13 @@ export function blockedNextReason(
     case 'upcoming':
       return {
         reason: next.air_date
-          ? `It airs ${formatShortDate(next.air_date)}. We'll grab it as soon as it's out.`
+          ? `It airs ${formatAirDate(next.air_date)}. We'll grab it as soon as it's out.`
           : "It hasn't aired yet. We'll grab it as soon as it's out.",
         canRequest: false,
       }
     default:
       return { reason: "It isn't on your server yet.", canRequest: true }
   }
-}
-
-/** "Nov 3" — the same short form the episode rows use. */
-export function formatShortDate(date: string): string {
-  const parsed = new Date(`${date}T00:00:00`)
-  if (Number.isNaN(parsed.getTime())) return date
-  return parsed.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
 }
 
 /**
@@ -139,7 +133,8 @@ export function playLabel(
   progress: TitleProgress | null | undefined,
   isSeries: boolean,
 ): string {
-  if (!progress) return 'Play'
+  // On a show whose episode is finished, the server picks what comes next.
+  if (!progress || (isSeries && progress.completed)) return 'Play'
 
   if (!isSeries) {
     // A film you finished: pressing Play means watching it again from the
@@ -147,8 +142,6 @@ export function playLabel(
     return progress.completed ? 'Watch again' : 'Resume'
   }
 
-  // A series is never "finished" from a card's point of view - there is
-  // either a next episode to play or one to resume.
   if (!progress.episode_label) return progress.up_next ? 'Play next' : 'Resume'
   return progress.up_next
     ? `Play ${progress.episode_label}`

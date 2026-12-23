@@ -464,3 +464,9 @@ async def test_a_sign_in_doesnt_survive_a_password_set_meanwhile(
 
 async def test_setting_a_password_needs_a_known_email(db):
     assert not await _set_password(db, "nobody@example.com", "a-new-password")
+
+
+@pytest.mark.parametrize("field,value", [("username", ""), ("password", "short")])
+async def test_register_needs_a_name_and_a_long_enough_password(client, field, value):
+    body = {"email": "new@example.com", "username": "new", "password": PASSWORD, field: value}
+    assert (await client.post("/api/auth/register", json=body)).status_code == 422

@@ -28,9 +28,10 @@ class PlayRequest(BaseModel):
     """
     What to play.
 
-    `season` and `episode` are required together for a series and ignored for
-    a film. `quality` names one of the presets the settings panel offers;
-    "original" means direct play where the browser can manage it.
+    `season` and `episode` go together. Without them a series plays where the
+    viewer is up to, and a film ignores them. `quality` names one of the
+    presets the settings panel offers; "original" means direct play where the
+    browser can manage it.
     """
 
     title_id: TitleId
@@ -129,10 +130,7 @@ class PlayStart(BaseModel):
     mode: str = Field(description='"direct" or "hls".')
     url: str = Field(description="Signed stream URL - the file, or an HLS playlist.")
     expires_at: int = Field(
-        description=(
-            "Unix seconds at which the signature lapses, so a long film can "
-            "re-sign before it does rather than finding out mid-playback."
-        )
+        description="Unix seconds at which the signature lapses."
     )
     title: str
     kind: TitleKind

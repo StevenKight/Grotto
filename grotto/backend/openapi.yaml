@@ -1479,15 +1479,13 @@ components:
       - requested
       - searching
       - missing
-      - unavailable
       title: AvailabilityStatus
       description: "The one availability vocabulary, shared by every surface in the\
         \ app.\n\nValues:\n    READY: Everything is on the server.\n    PARTIAL: Some\
         \ episodes are on the server.\n    DOWNLOADING: A download is in progress.\n\
         \    REQUESTED: Someone asked for it and it hasn't been sent on yet.\n   \
         \ SEARCHING: Monitored, with nothing found to grab yet.\n    MISSING: Not\
-        \ on the server, but it could be requested.\n    UNAVAILABLE: Not on the server\
-        \ and it can't be requested."
+        \ on the server, but it could be requested."
     BatchRequestBody:
       properties:
         titles:
@@ -2123,11 +2121,13 @@ components:
       description: 'What to play.
 
 
-        `season` and `episode` are required together for a series and ignored for
+        `season` and `episode` go together. Without them a series plays where the
 
-        a film. `quality` names one of the presets the settings panel offers;
+        viewer is up to, and a film ignores them. `quality` names one of the
 
-        "original" means direct play where the browser can manage it.'
+        presets the settings panel offers; "original" means direct play where the
+
+        browser can manage it.'
     PlayStart:
       properties:
         file_id:
@@ -2145,8 +2145,7 @@ components:
         expires_at:
           type: integer
           title: Expires At
-          description: Unix seconds at which the signature lapses, so a long film
-            can re-sign before it does rather than finding out mid-playback.
+          description: Unix seconds at which the signature lapses.
         title:
           type: string
           title: Title
@@ -2458,16 +2457,8 @@ components:
         scope:
           type: string
           title: Scope
-          description: title, season, or episodes.
+          description: title or episodes.
           default: title
-        seasons:
-          items:
-            type: integer
-            exclusiveMaximum: 1000000.0
-            minimum: 0.0
-          type: array
-          maxItems: 2000
-          title: Seasons
         episodes:
           items:
             prefixItems:
@@ -2491,11 +2482,9 @@ components:
       description: 'What a request asks for.
 
 
-        `title` is the whole thing and needs nothing else. `season` takes the
+        `title` is the whole thing and needs nothing else. `episodes` takes explicit
 
-        season numbers. `episodes` takes explicit (season, number) pairs, which is
-
-        the detail page''s "Request missing" button.'
+        (season, number) pairs, which is the detail page''s "Request missing" button.'
     RequestableTitle:
       properties:
         title_id:
@@ -3201,9 +3190,11 @@ components:
           title: Email
         username:
           type: string
+          minLength: 1
           title: Username
         password:
           type: string
+          minLength: 8
           title: Password
       type: object
       required:

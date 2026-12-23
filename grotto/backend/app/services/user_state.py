@@ -65,10 +65,7 @@ CHIP_STATUSES: dict[BrowseAvailability, tuple[AvailabilityStatus, ...]] = {
         AvailabilityStatus.REQUESTED,
         AvailabilityStatus.SEARCHING,
     ),
-    BrowseAvailability.NOT_ON_SERVER: (
-        AvailabilityStatus.MISSING,
-        AvailabilityStatus.UNAVAILABLE,
-    ),
+    BrowseAvailability.NOT_ON_SERVER: (AvailabilityStatus.MISSING,),
 }
 
 
