@@ -16,6 +16,7 @@ Three things are set up here:
   test can ever talk to a live service.
 """
 
+import asyncio
 import json
 import os
 
@@ -176,6 +177,8 @@ def no_known_titles(monkeypatch):
     closes. `client` points it at the test database instead.
     """
     monkeypatch.setattr(known_titles, "AsyncSessionLocal", None)
+    # A lock belongs to one event loop, and every test has its own.
+    monkeypatch.setattr(known_titles, "_writing", asyncio.Lock())
 
 
 @pytest.fixture
