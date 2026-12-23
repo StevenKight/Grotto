@@ -45,7 +45,7 @@ from app.services.availability import (
 )
 from app.services.library import snapshot_cache
 from app.services.requests import RequestQuotaError, RequestService, _has_arrived
-from app.services.sonarr import SHOW_PACK
+from app.services.sonarr import SHOW_PACK, namesake_patterns
 from tests.conftest import (
     RADARR_URL,
     SONARR_LOOKUP,
@@ -215,9 +215,13 @@ class TestRequestingAShow:
         assert response.status_code == 200, response.text
 
         lookups = calls_to(mock_requests, "GET", "/series/lookup")
-        assert lookups
-        assert all(query_of(call)["term"] == [f"tvdb:{GOT_TVDB}"] for call in lookups)
-        assert len(calls_to(mock_requests, "POST", "/series")) == 1
+        # The name is only used to find other shows that have it.
+        assert {query_of(call)["term"][0] for call in lookups} == {
+            f"tvdb:{GOT_TVDB}",
+            SONARR_LOOKUP["title"],
+        }
+        [add] = calls_to(mock_requests, "POST", "/series")
+        assert json.loads(add.request.body)["tvdbId"] == GOT_TVDB
 
     async def test_requesting_missing_episodes_monitors_and_searches_them(
         self, client, user_headers, mock_requests
@@ -572,6 +576,141 @@ class TestSeasonPacks:
         assert writes == [f"{SONARR_URL}/releaseprofile", f"{SONARR_URL}/series"]
 
 
+def is_refused(name: str, patterns: list[str]) -> bool:
+    """What Sonarr does with a release profile's /pattern/i terms."""
+    return any(
+        re.search(p.removeprefix("/").removesuffix("/i"), name, re.IGNORECASE) for p in patterns
+    )
+
+
+CARTOON = {
+    "tvdbId": 74852,
+    "title": "Avatar: The Last Airbender",
+    "year": 2005,
+    "status": "ended",
+    "lastAired": "2008-07-19T00:00:00Z",
+    "network": "Nickelodeon",
+}
+LIVE_ACTION = {
+    "tvdbId": 385925,
+    "title": "Avatar: The Last Airbender (2024)",
+    "year": 2024,
+    "status": "continuing",
+    "lastAired": "2026-06-25T00:00:00Z",
+    "network": "Netflix",
+}
+GALACTICA_1978 = {
+    "tvdbId": 71173,
+    "title": "Battlestar Galactica",
+    "year": 1978,
+    "status": "ended",
+    "lastAired": "1979-04-29T00:00:00Z",
+    "network": "ABC (US)",
+}
+GALACTICA_2003 = {
+    "tvdbId": 73545,
+    "title": "Battlestar Galactica (2003)",
+    "year": 2005,
+    "status": "ended",
+    "lastAired": "2009-03-20T00:00:00Z",
+    "network": "SYFY",
+}
+
+
+@pytest.mark.parametrize(
+    "show,namesake,name,refused",
+    [
+        (CARTOON, LIVE_ACTION, "Avatar The Last Airbender S01 S01 2024 1080p NF WEBRip", True),
+        (CARTOON, LIVE_ACTION, "Avatar.The.Last.Airbender.S03.2027.1080p.WEB", True),
+        (CARTOON, LIVE_ACTION, "Avatar_The_Last_Airbender_S01_2024_1080p", True),
+        (CARTOON, LIVE_ACTION, "Avatar.The.Last.Airbender.S01.COMPLETE.1080p.NF.WEB-DL", True),
+        (CARTOON, LIVE_ACTION, "Avatar The Last Airbender (2005-2008) S01 1080p BluRay", False),
+        (CARTOON, LIVE_ACTION, "Avatar The Last Airbender S03E02 1920x1080 BluRay x264-OFT", False),
+        (LIVE_ACTION, CARTOON, "Avatar The Last Airbender 2024 S02 2026 1080p NF WEB-DL", False),
+        (LIVE_ACTION, CARTOON, "Avatar The Last Airbender 2005 S01 1080p BluRay", True),
+        (GALACTICA_2003, GALACTICA_1978, "Battlestar Galactica 2003 S01 1080p", False),
+        (GALACTICA_2003, GALACTICA_1978, "Battlestar Galactica 1978 S01 1080p", True),
+        (GALACTICA_1978, GALACTICA_2003, "Battlestar Galactica S01 2004 1080p", True),
+    ],
+)
+def test_a_namesakes_releases_are_told_apart(show, namesake, name, refused):
+    assert is_refused(name, namesake_patterns(show, [namesake])) is refused
+
+
+class TestNamesakes:
+    @pytest.fixture(autouse=True)
+    async def _radarr(self, fake_radarr):
+        fake_radarr()
+
+    @staticmethod
+    async def writes(client, headers, mock, show) -> list[tuple[str, dict]]:
+        await client.post(
+            "/api/requests", json={"title_id": f"tv-{show['tvdbId']}"}, headers=headers
+        )
+        return [
+            (c.request.url.removeprefix(SONARR_URL), json.loads(c.request.body))
+            for c in mock.calls
+            if c.request.method != "GET"
+        ]
+
+    async def test_the_rule_is_on_the_show_before_it_is_searched_for(
+        self, client, user_headers, fake_sonarr
+    ):
+        mock = fake_sonarr(lookup=CARTOON, search=[CARTOON, LIVE_ACTION])
+        tag, profile, add = await self.writes(client, user_headers, mock, CARTOON)
+        assert tag == ("/tag", {"label": "grotto-74852"})
+        assert profile[0] == "/releaseprofile"
+        assert profile[1]["tags"] == [4]
+        assert profile[1]["ignored"] == namesake_patterns(CARTOON, [LIVE_ACTION])
+        assert add[0] == "/series"
+        assert add[1]["tags"] == [4]
+
+    async def test_a_show_nobody_shares_a_name_with_gets_no_rule(
+        self, client, user_headers, fake_sonarr
+    ):
+        korra = {**CARTOON, "tvdbId": 251085, "title": "The Legend of Korra"}
+        mock = fake_sonarr(lookup=CARTOON, search=[CARTOON, korra])
+        [add] = await self.writes(client, user_headers, mock, CARTOON)
+        assert add[0] == "/series"
+        assert "tags" not in add[1]
+
+    async def test_a_show_already_in_sonarr_is_given_the_rule(
+        self, client, user_headers, fake_sonarr
+    ):
+        mock = fake_sonarr(
+            library=[{**CARTOON, "id": 5, "monitored": True, "tags": [1]}],
+            search=[CARTOON, LIVE_ACTION],
+        )
+        mock.add("PUT", f"{SONARR_URL}/series/editor", json=[], status=202)
+        writes = await self.writes(client, user_headers, mock, CARTOON)
+        assert [path for path, _ in writes] == [
+            "/tag", "/releaseprofile", "/series/editor", "/command",
+        ]
+        assert writes[2][1] == {"seriesIds": [5], "tags": [4], "applyTags": "add"}
+
+    async def test_a_rule_already_there_is_reused(self, client, user_headers, fake_sonarr):
+        mock = fake_sonarr(
+            library=[{**CARTOON, "id": 5, "monitored": True, "tags": [9]}],
+            search=[CARTOON, LIVE_ACTION],
+            tags=[{"id": 9, "label": "grotto-74852"}],
+            profiles=[
+                {"name": "Grotto: no full-show packs"},
+                {"name": "Grotto: only Avatar: The Last Airbender (74852)"},
+            ],
+        )
+        [search] = await self.writes(client, user_headers, mock, CARTOON)
+        assert search[0] == "/command"
+
+    async def test_nothing_is_searched_for_without_the_rule(
+        self, client, user_headers, db, fake_sonarr
+    ):
+        mock = fake_sonarr(lookup=CARTOON, search=[CARTOON, LIVE_ACTION])
+        mock.replace("POST", f"{SONARR_URL}/releaseprofile", json={}, status=500)
+        await self.writes(client, user_headers, mock, CARTOON)
+        assert calls_to(mock, "POST", "/series") == []
+        assert (await db.scalar(select(Request))).status == REQUEST_PENDING
+
+
 @pytest.mark.parametrize(
     "name,refused",
     [
@@ -586,8 +725,7 @@ class TestSeasonPacks:
     ],
 )
 def test_what_counts_as_a_full_show_pack(name, refused):
-    pattern = SHOW_PACK.removeprefix("/").removesuffix("/i")
-    assert bool(re.search(pattern, name, re.IGNORECASE)) is refused
+    assert is_refused(name, [SHOW_PACK]) is refused
 
 
 @pytest.mark.parametrize("here,status", [(False, "sent"), (True, "available")])

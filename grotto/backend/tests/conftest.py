@@ -318,6 +318,7 @@ def fake_sonarr(mock_requests):
         search: list[dict] | None = None,
         commands: list[dict] | None = None,
         profiles: list[dict] | None = None,
+        tags: list[dict] | None = None,
     ):
         library = SONARR_LIBRARY if library is None else library
         queue = [] if queue is None else queue
@@ -371,6 +372,10 @@ def fake_sonarr(mock_requests):
             f"{SONARR_URL}/releaseprofile",
             json=[{"name": "Grotto: no full-show packs"}] if profiles is None else profiles,
             status=200,
+        )
+        mock_requests.add(responses_lib.GET, f"{SONARR_URL}/tag", json=tags or [], status=200)
+        mock_requests.add(
+            responses_lib.POST, f"{SONARR_URL}/tag", json={"id": 4}, status=201
         )
         mock_requests.add(
             responses_lib.POST, f"{SONARR_URL}/releaseprofile", json={"id": 1}, status=201
