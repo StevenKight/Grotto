@@ -66,17 +66,8 @@ class DownloadStatus:
 
     status: str
     tracked_download_state: str | None
-    tracked_download_status: str | None
-    title: str | None
     size: float
     size_remaining: float | None
-    time_remaining: str | None
-    estimated_completion: str | None
-    protocol: str | None
-    download_client: str | None
-    indexer: str | None
-    error_message: str | None
-    raw: dict[str, Any]
 
 
 @dataclass
@@ -190,20 +181,14 @@ class RadarrClient:
     # Download status / single item lookup
     # ------------------------------------------------------------------
 
-    def get_queue(self, movie_ids: list[int] | None = None) -> list[dict[str, Any]]:
-        """
-        Return raw Radarr queue entries (active/recent downloads), optionally
-        filtered to specific movie ids.
-        """
-        params: dict[str, Any] = {"pageSize": 250}
-        if movie_ids is not None:
-            params["movieIds"] = movie_ids
-        data = self._request("GET", "/queue", params=params)
+    def get_queue(self) -> list[dict[str, Any]]:
+        """Return raw Radarr queue entries (active/recent downloads)."""
+        data = self._request("GET", "/queue", params={"pageSize": 250})
         return data.get("records") or []
 
-    def _download_status_by_movie_id(self, movie_ids: list[int] | None = None) -> dict[int, DownloadStatus]:
+    def _download_status_by_movie_id(self) -> dict[int, DownloadStatus]:
         statuses: dict[int, DownloadStatus] = {}
-        for item in self.get_queue(movie_ids=movie_ids):
+        for item in self.get_queue():
             movie_id = item.get("movieId")
             if movie_id is not None:
                 statuses[movie_id] = self._to_download_status(item)
@@ -389,17 +374,8 @@ class RadarrClient:
         return DownloadStatus(
             status=item.get("status", "unknown"),
             tracked_download_state=item.get("trackedDownloadState"),
-            tracked_download_status=item.get("trackedDownloadStatus"),
-            title=item.get("title"),
             size=item.get("size", 0.0),
             size_remaining=item.get("sizeleft"),
-            time_remaining=item.get("timeleft"),
-            estimated_completion=item.get("estimatedCompletionTime"),
-            protocol=item.get("protocol"),
-            download_client=item.get("downloadClient"),
-            indexer=item.get("indexer"),
-            error_message=item.get("errorMessage"),
-            raw=item,
         )
 
     @staticmethod

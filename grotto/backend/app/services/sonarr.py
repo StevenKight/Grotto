@@ -67,17 +67,8 @@ class DownloadStatus:
 
     status: str
     tracked_download_state: str | None
-    tracked_download_status: str | None
-    title: str | None
     size: float
     size_remaining: float | None
-    time_remaining: str | None
-    estimated_completion: str | None
-    protocol: str | None
-    download_client: str | None
-    indexer: str | None
-    error_message: str | None
-    raw: dict[str, Any]
 
 
 @dataclass
@@ -200,9 +191,9 @@ class SonarrClient:
         data = self._request("GET", "/queue", params=params)
         return data.get("records") or []
 
-    def _download_status_by_series_id(self, series_ids: list[int] | None = None) -> dict[int, DownloadStatus]:
+    def _download_status_by_series_id(self) -> dict[int, DownloadStatus]:
         statuses: dict[int, DownloadStatus] = {}
-        for item in self.get_queue(series_ids=series_ids):
+        for item in self.get_queue():
             series_id = item.get("seriesId")
             if series_id is not None:
                 statuses[series_id] = self._to_download_status(item)
@@ -483,17 +474,8 @@ class SonarrClient:
         return DownloadStatus(
             status=item.get("status", "unknown"),
             tracked_download_state=item.get("trackedDownloadState"),
-            tracked_download_status=item.get("trackedDownloadStatus"),
-            title=item.get("title"),
             size=item.get("size", 0.0),
             size_remaining=item.get("sizeleft"),
-            time_remaining=item.get("timeleft"),
-            estimated_completion=item.get("estimatedCompletionTime"),
-            protocol=item.get("protocol"),
-            download_client=item.get("downloadClient"),
-            indexer=item.get("indexer"),
-            error_message=item.get("errorMessage"),
-            raw=item,
         )
 
     @staticmethod
