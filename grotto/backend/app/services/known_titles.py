@@ -1,0 +1,137 @@
+"""
+known_titles.py
+
+The one place that reads and writes the `known_titles` table.
+
+It is only a cache, so nothing here raises: a database that can't be read or
+written is logged, and the caller carries on with what it has in memory.
+
+Example:
+    from app.services import known_titles
+
+    await known_titles.save_popular([(title, 500)])
+    titles = await known_titles.load_popular()
+"""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Awaitable, Callable
+from datetime import timedelta
+
+from sqlalchemy import delete, or_, select, tuple_, update
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.db.database import AsyncSessionLocal
+from app.db.models import KnownTitle, utcnow
+from app.services.library import Title
+from app.services.prowlarr import normal_name
+from app.utils.logger import setup_logger
+
+logger = setup_logger(__name__)
+
+# How long a row nobody has updated or seen is kept.
+KEPT_FOR = timedelta(days=30)
+
+# One writer at a time, or two adding the same title would collide.
+_writing = asyncio.Lock()
+
+
+async def save_popular(ranked: list[tuple[Title, int]]) -> None:
+    """Make these the popular list, most peers first, in one transaction."""
+
+    async def write(db: AsyncSession) -> None:
+        await db.execute(update(KnownTitle).values(popular_rank=None))
+        rows = await _rows(db, [title for title, _ in ranked])
+        now = utcnow()
+        for rank, (title, peers) in enumerate(ranked):
+            row = rows[title.key]
+            row.popular_rank, row.peers, row.seen_at = rank, peers, now
+
+    await _write(write)
+
+
+async def load_popular() -> list[Title]:
+    """The popular list as last saved, or empty."""
+    query = (
+        select(KnownTitle)
+        .where(KnownTitle.popular_rank.is_not(None))
+        .order_by(KnownTitle.popular_rank)
+    )
+    return await _read(
+        lambda db: db.scalars(query), lambda rows: [_title(r) for r in rows], []
+    )
+
+
+async def prune() -> None:
+    """Drop what has gone unused. The popular list stays however old it is."""
+    cutoff = utcnow() - KEPT_FOR
+    old = delete(KnownTitle).where(
+        KnownTitle.popular_rank.is_(None),
+        KnownTitle.updated_at < cutoff,
+        or_(KnownTitle.seen_at.is_(None), KnownTitle.seen_at < cutoff),
+    )
+    await _write(lambda db: db.execute(old))
+
+
+async def _rows(db: AsyncSession, titles: list[Title]) -> dict[tuple, KnownTitle]:
+    """The row for each title, added or brought up to date."""
+    keys = [title.key for title in titles]
+    found = await db.scalars(
+        select(KnownTitle).where(
+            tuple_(KnownTitle.namespace, KnownTitle.external_id).in_(keys)
+        )
+    )
+    rows = {(row.namespace, row.external_id): row for row in found}
+    now = utcnow()
+    for title in titles:
+        row = rows.get(title.key)
+        if row is None:
+            row = rows[title.key] = KnownTitle(
+                namespace=title.namespace, external_id=title.external_id, peers=0
+            )
+            db.add(row)
+        row.kind, row.title, row.year = title.kind, title.title, title.year
+        names = [normal_name(n) for n in (title.title, *title.aliases)]
+        row.names = " ".join(dict.fromkeys([*names, str(title.year or "")])).strip()
+        row.aliases, row.genres = list(title.aliases), list(title.genres)
+        row.poster_path, row.backdrop_path = title.poster_path, title.backdrop_path
+        row.rating, row.overview = title.rating, title.overview
+        row.updated_at = now
+    return rows
+
+
+def _title(row: KnownTitle) -> Title:
+    return Title(
+        namespace=row.namespace,
+        external_id=row.external_id,
+        kind=row.kind,
+        title=row.title,
+        year=row.year,
+        aliases=row.aliases,
+        genres=row.genres,
+        poster_path=row.poster_path,
+        backdrop_path=row.backdrop_path,
+        rating=row.rating,
+        overview=row.overview,
+    )
+
+
+async def _read(query: Callable[[AsyncSession], Awaitable], shape: Callable, empty):
+    try:
+        async with AsyncSessionLocal() as db:
+            found = shape(await query(db))
+            await db.commit()
+            return found
+    except Exception as e:
+        logger.warning(f"Known titles couldn't be read: {e}")
+        return empty
+
+
+async def _write(change: Callable[[AsyncSession], Awaitable]) -> None:
+    try:
+        async with _writing, AsyncSessionLocal() as db:
+            await change(db)
+            await db.commit()
+    except Exception as e:
+        logger.warning(f"Known titles couldn't be saved: {e}")

@@ -80,6 +80,7 @@ from app.config import get_settings  # noqa: E402
 from app.db.database import Base, get_db  # noqa: E402
 from app.db.models import ROLE_ADMIN, User  # noqa: E402
 from app.main import app  # noqa: E402
+from app.services import known_titles  # noqa: E402
 from app.services.library import (  # noqa: E402
     anime_cache,
     episode_cache,
@@ -168,7 +169,7 @@ async def postgres_sessions():
 
 
 @pytest.fixture
-async def client(session_factory):
+async def client(session_factory, monkeypatch):
     """
     An HTTP client bound to the app, with the database dependency overridden.
 
@@ -181,6 +182,7 @@ async def client(session_factory):
             yield session
 
     app.dependency_overrides[get_db] = override_get_db
+    monkeypatch.setattr(known_titles, "AsyncSessionLocal", session_factory)
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url=BASE_URL) as c:
         yield c

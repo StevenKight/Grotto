@@ -361,6 +361,8 @@ class _SnapshotCache:
     def clear(self) -> None:
         self._value = None
         self._expires_at = 0.0
+        # A lock stays with the event loop that first waited for it.
+        self._lock = asyncio.Lock()
 
 
 class _KeyedCache:

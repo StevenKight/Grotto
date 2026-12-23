@@ -17,10 +17,14 @@ What these guard, beyond "it returns 200":
 
 import asyncio
 import time
+from datetime import timedelta
 
 import pytest
+from sqlalchemy import select, text, update
 
+from app.db.models import KnownTitle, utcnow
 from app.schemas.titles import TitleKind
+from app.services import known_titles
 from app.services.browse import BrowseService
 from app.services.library import (
     LOOKUPS_AT_ONCE,
@@ -31,9 +35,15 @@ from app.services.library import (
     _SnapshotCache,
     episode_cache,
     release_cache,
+    search_cache,
     title_from_series,
 )
-from app.services.popular import _searches, refresh_popular
+from app.services.popular import (
+    _searches,
+    load_saved_popular,
+    popular_so_far,
+    refresh_popular,
+)
 from app.services.prowlarr import CATEGORY_TV, ProwlarrClient, ProwlarrError
 from app.services.sonarr import SonarrClient, SonarrError
 from tests.conftest import (
@@ -657,6 +667,51 @@ class TestPopular:
         home = await self.get(client, user_headers, "home")
         assert titles_in(row(home, "popular-show")) == ["Some Show"]
         await self.get(client, user_headers, "search", q="popular titles")
+
+    async def test_it_survives_a_restart(self, client, user_headers, indexers):
+        await refresh_popular()
+        search_cache.clear()
+        indexers.replace("GET", f"{PROWLARR_URL}/search", status=500)
+        calls = len(indexers.calls)
+        await load_saved_popular()
+        assert [t.title for t in popular_so_far()][:2] == ["Loud Film", "The Matrix"]
+        home = await self.get(client, user_headers, "home")
+        assert titles_in(row(home, "popular-show")) == ["Some Show"]
+        assert not [c for c in indexers.calls[calls:] if c.request.url.startswith(PROWLARR_URL)]
+        # A failed refresh straight after keeps it, in memory and in the table.
+        search_cache.clear()
+        await refresh_popular()
+        assert len(popular_so_far()) == len(await known_titles.load_popular()) == 5
+
+    async def test_titles_that_drop_out_lose_their_rank_and_old_rows_go(
+        self, client, user_headers, indexers, db
+    ):
+        await refresh_popular()
+        indexers.replace(
+            "GET",
+            f"{PROWLARR_URL}/search",
+            json=[
+                release("Loud.Film.2026.1080p", seeders=500),
+                release("Some.Show.S01E01.1080p", category=5000),
+            ],
+        )
+        await refresh_popular()
+        ranked = [t.title for t in await known_titles.load_popular()]
+        assert ranked == ["Loud Film", "Some Show"]
+
+        long_ago = utcnow() - timedelta(days=31)
+        await db.execute(update(KnownTitle).values(updated_at=long_ago, seen_at=long_ago))
+        await db.commit()
+        await known_titles.prune()
+        left = await db.scalars(select(KnownTitle.title).order_by(KnownTitle.title))
+        assert list(left) == ["Loud Film", "Some Show"]
+
+    async def test_it_works_without_the_table(self, client, user_headers, indexers, db):
+        await db.execute(text("DROP TABLE known_titles"))
+        await db.commit()
+        await refresh_popular()
+        home = await self.get(client, user_headers, "home")
+        assert titles_in(row(home, "popular-show")) == ["Some Show"]
 
     async def test_browse_all_never_waits_for_it(self, client, user_headers, indexers):
         grid = await self.get(client, user_headers, "browse/movie")

@@ -164,6 +164,7 @@ def test_the_migrations_end_at_the_models(migrated):
         rows(f"DELETE FROM {table} WHERE external_id IS NULL")
     alembic("upgrade", "head")
     alembic("check")
+    assert rows("SELECT count(*) FROM known_titles") == [(0,)]
     # `media_files` was only a cache, so this one can be undone.
     alembic("downgrade", DROPPED)
     alembic("upgrade", "head")

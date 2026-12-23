@@ -110,6 +110,38 @@ RATING_LOVE = 2
 RATING_VALUES = (RATING_HATE, RATING_DISLIKE, RATING_LIKE, RATING_LOVE)
 
 
+class KnownTitle(Base):
+    """
+    A title seen before, so it can be found and shown without asking again.
+
+    Only a cache: nothing points at it, rows go after a month unused, and
+    everything works without it.
+    """
+
+    __tablename__ = "known_titles"
+
+    namespace = Column(String, primary_key=True)
+    external_id = Column(Integer, primary_key=True, autoincrement=False)
+    kind = Column(String, nullable=False)
+    title = Column(String, nullable=False)
+    year = Column(Integer, nullable=True)
+    # Its title and aliases as `normal_name` spells them, to search by.
+    names = Column(Text, nullable=False)
+    aliases = Column(JSON, nullable=False)
+    poster_path = Column(String, nullable=True)
+    backdrop_path = Column(String, nullable=True)
+    genres = Column(JSON, nullable=False)
+    rating = Column(Float, nullable=True)
+    overview = Column(Text, nullable=True)
+    # Its place on the popular list, when it is on it.
+    popular_rank = Column(Integer, nullable=True)
+    peers = Column(Integer, nullable=False, default=0)
+    # When an indexer last had it, and when one was last asked and did not.
+    seen_at = Column(DateTime, nullable=True)
+    missing_at = Column(DateTime, nullable=True)
+    updated_at = Column(DateTime, nullable=False)
+
+
 def utcnow() -> datetime:
     """
     Current UTC time as a naive datetime.

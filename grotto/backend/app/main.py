@@ -11,7 +11,11 @@ from app.config import IS_TESTING, get_settings
 from app.db.database import AsyncSessionLocal, engine
 from app.routes import router
 from app.services.library import LibraryUnavailableError, TitleNotFoundError
-from app.services.popular import REFRESH_INTERVAL_SECONDS, refresh_popular
+from app.services.popular import (
+    REFRESH_INTERVAL_SECONDS,
+    load_saved_popular,
+    refresh_popular,
+)
 from app.services.requests import RequestService
 from app.services.stream import HlsService
 from app.utils.logger import setup_logger
@@ -116,7 +120,9 @@ async def lifespan(app: FastAPI):
                     )
                 )
             )
-            # At once too, or the first page after a restart waits for it.
+            # What was popular before the restart, until the first refresh is done.
+            await load_saved_popular()
+            # At once too, or the first page on a new install waits for it.
             jobs.append(
                 asyncio.create_task(
                     _run_forever(
