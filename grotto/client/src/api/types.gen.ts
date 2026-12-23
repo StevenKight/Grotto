@@ -902,34 +902,6 @@ export type NextEpisode = {
 };
 
 /**
- * PasswordResetRequest
- *
- * Redeem a reset token and set a new password.
- */
-export type PasswordResetRequest = {
-    /**
-     * Token
-     */
-    token: string;
-    /**
-     * New Password
-     */
-    new_password: string;
-};
-
-/**
- * PasswordResetTokenRequest
- *
- * Request a reset token for an email address.
- */
-export type PasswordResetTokenRequest = {
-    /**
-     * Email
-     */
-    email: string;
-};
-
-/**
  * PlayRequest
  *
  * What to play.
@@ -2093,56 +2065,6 @@ export type ReadUsersMeApiAuthMeGetResponses = {
 };
 
 export type ReadUsersMeApiAuthMeGetResponse = ReadUsersMeApiAuthMeGetResponses[keyof ReadUsersMeApiAuthMeGetResponses];
-
-export type RequestPasswordResetApiAuthRequestPasswordResetPostData = {
-    body: PasswordResetTokenRequest;
-    path?: never;
-    query?: never;
-    url: '/api/auth/request-password-reset';
-};
-
-export type RequestPasswordResetApiAuthRequestPasswordResetPostErrors = {
-    /**
-     * Validation Error
-     */
-    422: HttpValidationError;
-};
-
-export type RequestPasswordResetApiAuthRequestPasswordResetPostError = RequestPasswordResetApiAuthRequestPasswordResetPostErrors[keyof RequestPasswordResetApiAuthRequestPasswordResetPostErrors];
-
-export type RequestPasswordResetApiAuthRequestPasswordResetPostResponses = {
-    /**
-     * Successful Response
-     */
-    200: MessageResponse;
-};
-
-export type RequestPasswordResetApiAuthRequestPasswordResetPostResponse = RequestPasswordResetApiAuthRequestPasswordResetPostResponses[keyof RequestPasswordResetApiAuthRequestPasswordResetPostResponses];
-
-export type ResetPasswordApiAuthResetPasswordPostData = {
-    body: PasswordResetRequest;
-    path?: never;
-    query?: never;
-    url: '/api/auth/reset-password';
-};
-
-export type ResetPasswordApiAuthResetPasswordPostErrors = {
-    /**
-     * Validation Error
-     */
-    422: HttpValidationError;
-};
-
-export type ResetPasswordApiAuthResetPasswordPostError = ResetPasswordApiAuthResetPasswordPostErrors[keyof ResetPasswordApiAuthResetPasswordPostErrors];
-
-export type ResetPasswordApiAuthResetPasswordPostResponses = {
-    /**
-     * Successful Response
-     */
-    200: MessageResponse;
-};
-
-export type ResetPasswordApiAuthResetPasswordPostResponse = ResetPasswordApiAuthResetPasswordPostResponses[keyof ResetPasswordApiAuthResetPasswordPostResponses];
 
 export type GetHomeApiHomeGetData = {
     body?: never;

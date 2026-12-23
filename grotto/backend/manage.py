@@ -3,10 +3,12 @@ import subprocess
 
 import typer
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.db.database import AsyncSessionLocal
 from app.db.models import User
+from app.services.auth import revoke_user_refresh_tokens
 
 app = typer.Typer()
 settings = get_settings()
@@ -118,6 +120,42 @@ def createsuperuser(
             fg=typer.colors.RED,
             err=True,
         )
+
+
+async def _set_password(db: AsyncSession, email: str, password: str) -> bool:
+    """Set a password and end every session it had. False if nobody has the email."""
+    user = await db.scalar(select(User).where(User.email == email))
+    if user is None:
+        return False
+    user.set_password(password)
+    await revoke_user_refresh_tokens(db, user.id)
+    await db.commit()
+    return True
+
+
+@app.command()
+def set_password(
+    email: str = typer.Option(..., prompt=True, help="Whose password to set."),
+    password: str = typer.Option(
+        ...,
+        prompt=True,
+        hide_input=True,
+        confirmation_prompt=True,
+        help="The new password.",
+    ),
+):
+    """Set the password of somebody who forgot theirs."""
+    if len(password) < 8:  # The sign-in page takes nothing shorter.
+        raise typer.BadParameter("Use at least 8 characters.")
+
+    async def _run() -> bool:
+        async with AsyncSessionLocal() as db:
+            return await _set_password(db, email, password)
+
+    if not asyncio.run(_run()):
+        typer.secho(f"Error: No user with email '{email}'.", fg=typer.colors.RED, err=True)
+        raise typer.Exit(1)
+    typer.secho(f"Password set for '{email}'.", fg=typer.colors.GREEN)
 
 
 if __name__ == "__main__":

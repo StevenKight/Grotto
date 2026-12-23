@@ -52,17 +52,12 @@ class Settings(BaseSettings):
     REFRESH_COOKIE_SAMESITE: str = "lax"
     REFRESH_COOKIE_DOMAIN: str | None = None
 
-    # Password reset settings
-    PASSWORD_RESET_TOKEN_EXPIRE_MINUTES: int = 60
-
     # Rate limiting (requests per window, per client IP, per route)
     RATE_LIMIT_ENABLED: bool = True
     LOGIN_RATE_LIMIT: int = 10
     LOGIN_RATE_LIMIT_WINDOW_SECONDS: int = 300
     REGISTER_RATE_LIMIT: int = 5
     REGISTER_RATE_LIMIT_WINDOW_SECONDS: int = 3600
-    PASSWORD_RESET_RATE_LIMIT: int = 5
-    PASSWORD_RESET_RATE_LIMIT_WINDOW_SECONDS: int = 3600
 
     # Sonarr Settings
     SONARR_HOST: str = "localhost"

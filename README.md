@@ -53,6 +53,12 @@ Tests cover auth, browse, search, titles, availability, requests, lists, playbac
 
 Grotto runs as part of the media stack below. Follow **Getting Started** below, then open `http://<server-ip>:8080` (or your `GROTTO_PORT`).
 
+If somebody forgets their password, set a new one with:
+
+```bash
+docker exec -it grotto-api python manage.py set-password
+```
+
 ---
 
 ## Stack Overview

@@ -8,12 +8,12 @@ assignment, and rate limiting.
 
 from datetime import UTC, datetime, timedelta
 
-import pytest
 from jose import jwt
 from sqlalchemy import select
 
 from app.config import get_settings
 from app.db.models import RefreshToken, utcnow
+from manage import _set_password
 from tests.conftest import PASSWORD, TEST_HOST
 
 settings = get_settings()
@@ -271,111 +271,6 @@ async def test_logout_revokes_the_refresh_token(client, make_user):
 
 
 # ---------------------------------------------------------------------------
-# Password reset
-# ---------------------------------------------------------------------------
-
-
-async def test_request_password_reset_stores_a_hashed_token(client, db, make_user):
-    user = await make_user(email="watcher@example.com", username="watcher")
-
-    response = await client.post(
-        "/api/auth/request-password-reset", json={"email": "watcher@example.com"}
-    )
-
-    assert response.status_code == 200
-    await db.refresh(user)
-    assert user.reset_token_hash is not None
-    assert len(user.reset_token_hash) == 64  # hex-encoded SHA-256
-    assert user.reset_token_expires_at > utcnow()
-
-
-async def test_request_password_reset_hides_whether_the_account_exists(client):
-    known = await client.post(
-        "/api/auth/request-password-reset", json={"email": "nobody@example.com"}
-    )
-
-    assert known.status_code == 200
-    assert "If an account exists" in known.json()["message"]
-
-
-async def test_reset_password_accepts_a_valid_token_once(client, db, make_user):
-    user = await make_user(email="watcher@example.com", username="watcher")
-    token = user.generate_reset_token(60)
-    await db.commit()
-
-    response = await client.post(
-        "/api/auth/reset-password",
-        json={"token": token, "new_password": "a-brand-new-password"},
-    )
-    assert response.status_code == 200, response.text
-
-    # The new password works and the old one doesn't.
-    assert (
-        await client.post(
-            "/api/auth/login",
-            json={"email": "watcher@example.com", "password": "a-brand-new-password"},
-        )
-    ).status_code == 200
-    assert (
-        await client.post(
-            "/api/auth/login",
-            json={"email": "watcher@example.com", "password": PASSWORD},
-        )
-    ).status_code == 401
-
-    # The token is single use.
-    replay = await client.post(
-        "/api/auth/reset-password",
-        json={"token": token, "new_password": "another-password"},
-    )
-    assert replay.status_code == 400
-
-
-async def test_reset_password_rejects_an_expired_token(client, db, make_user):
-    user = await make_user(email="watcher@example.com", username="watcher")
-    token = user.generate_reset_token(60)
-    user.reset_token_expires_at = utcnow() - timedelta(minutes=1)
-    await db.commit()
-
-    response = await client.post(
-        "/api/auth/reset-password",
-        json={"token": token, "new_password": "a-brand-new-password"},
-    )
-
-    assert response.status_code == 400
-    assert response.json()["detail"] == "Invalid or expired reset token"
-
-
-async def test_reset_password_rejects_an_unknown_token(client, make_user):
-    await make_user(email="watcher@example.com", username="watcher")
-
-    response = await client.post(
-        "/api/auth/reset-password",
-        json={"token": "never-issued", "new_password": "a-brand-new-password"},
-    )
-
-    assert response.status_code == 400
-
-
-async def test_reset_password_cuts_off_existing_sessions(client, db, make_user):
-    user = await make_user(email="watcher@example.com", username="watcher")
-    await client.post(
-        "/api/auth/login",
-        json={"email": "watcher@example.com", "password": PASSWORD},
-    )
-
-    token = user.generate_reset_token(60)
-    await db.commit()
-    await client.post(
-        "/api/auth/reset-password",
-        json={"token": token, "new_password": "a-brand-new-password"},
-    )
-
-    response = await client.post("/api/auth/refresh")
-    assert response.status_code == 401
-
-
-# ---------------------------------------------------------------------------
 # Rate limiting
 # ---------------------------------------------------------------------------
 
@@ -418,21 +313,23 @@ async def test_a_made_up_address_doesnt_get_around_the_limit(
     assert statuses == [401, 401, 429]
 
 
-@pytest.mark.parametrize(
-    "path,body",
-    [
-        ("/api/auth/request-password-reset", {"email": "watcher@example.com"}),
-        ("/api/auth/reset-password", {"token": "x", "new_password": "y" * 12}),
-    ],
-)
-async def test_password_reset_routes_are_rate_limited(
-    client, make_user, monkeypatch, path, body
-):
-    from app.services.rate_limit import password_reset_rate_limit
+# ---------------------------------------------------------------------------
+# Setting a password from the command line
+# ---------------------------------------------------------------------------
 
+
+async def test_setting_a_password_ends_the_old_sessions(client, db, make_user):
     await make_user(email="watcher@example.com", username="watcher")
-    monkeypatch.setattr(password_reset_rate_limit, "limit", 1)
+    old = {"email": "watcher@example.com", "password": PASSWORD}
+    await client.post("/api/auth/login", json=old)
 
-    await client.post(path, json=body)
-    throttled = await client.post(path, json=body)
-    assert throttled.status_code == 429
+    assert await _set_password(db, "watcher@example.com", "a-new-password")
+
+    assert (await client.post("/api/auth/refresh")).status_code == 401
+    assert (await client.post("/api/auth/login", json=old)).status_code == 401
+    new = {**old, "password": "a-new-password"}
+    assert (await client.post("/api/auth/login", json=new)).status_code == 200
+
+
+async def test_setting_a_password_needs_a_known_email(db):
+    assert not await _set_password(db, "nobody@example.com", "a-new-password")

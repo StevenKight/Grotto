@@ -3,8 +3,8 @@ models.py
 
 SQLAlchemy database models for user authentication and account management.
 
-Defines the User model with password hashing, email verification, and password
-reset functionality using bcrypt for secure password storage, the RefreshToken
+Defines the User model with email verification and password hashing, using
+bcrypt for secure password storage, the RefreshToken
 model backing rotating refresh tokens;
 the per-user state about a title: Request, ListItem, Rating, and WatchProgress;
 and UserPreferences. Titles are not stored: they come from Sonarr and Radarr.
@@ -22,13 +22,9 @@ Example:
     # Verify password
     if user.verify_password("attempted_password"):
         print("Password is correct")
-
-    # Generate password reset token (returns the token to email out)
-    token = user.generate_reset_token()
-    await db.commit()
 """
 
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 
 from passlib.context import CryptContext
 from sqlalchemy import (
@@ -45,8 +41,6 @@ from sqlalchemy import (
 )
 from sqlalchemy.sql import func
 from sqlalchemy.types import JSON
-
-from app.utils.security import generate_token, hash_token, tokens_match
 
 from .database import Base
 
@@ -133,7 +127,7 @@ class User(Base):
 
     Stores user credentials, profile information, and account status.
     Passwords are hashed using bcrypt. Includes methods for password
-    verification, password reset token generation, and account management.
+    verification.
 
     Attributes:
         id: Primary key, auto-incrementing user ID.
@@ -146,9 +140,6 @@ class User(Base):
         email_verified: Whether email address has been verified.
         created_at: Timestamp of account creation.
         updated_at: Timestamp of last account update (auto-updated).
-        reset_token_hash: SHA-256 digest of the current password reset token
-            (nullable). The token itself is never stored.
-        reset_token_expires_at: When the current reset token stops working.
     """
 
     __tablename__ = "users"
@@ -163,8 +154,6 @@ class User(Base):
     email_verified = Column(Boolean, default=False)
     created_at = Column(DateTime, default=func.now())
     updated_at = Column(DateTime, default=func.now(), onupdate=func.now())
-    reset_token_hash = Column(String, unique=True, nullable=True)
-    reset_token_expires_at = Column(DateTime, nullable=True)
 
     @property
     def is_admin(self) -> bool:
@@ -202,61 +191,6 @@ class User(Base):
             >>> db.commit()
         """
         self.hashed_password = pwd_context.hash(password)
-
-    def generate_reset_token(self, expires_in_minutes: int) -> str:
-        """
-        Generate a secure password reset token.
-
-        Creates a URL-safe random token for password reset links. Only the
-        token's hash and expiry are stored, so the plain token returned here
-        is the only copy: email it to the user and discard it.
-
-        Args:
-            expires_in_minutes: How long the token stays valid.
-
-        Returns:
-            The plain text reset token to send to the user.
-
-        Example:
-            >>> token = user.generate_reset_token(60)
-            >>> db.commit()
-            >>> send_email(user.email, f"Reset link: /reset?token={token}")
-        """
-        token = generate_token()
-        self.reset_token_hash = hash_token(token)
-        self.reset_token_expires_at = utcnow() + timedelta(minutes=expires_in_minutes)
-        return token
-
-    def reset_token_is_valid(self, token: str) -> bool:
-        """
-        Check a presented password reset token against the stored hash.
-
-        Args:
-            token: The plain text token presented by the client.
-
-        Returns:
-            True if the token matches and has not expired, False otherwise.
-        """
-        if not self.reset_token_hash or not self.reset_token_expires_at:
-            return False
-        if self.reset_token_expires_at <= utcnow():
-            return False
-        return tokens_match(token, self.reset_token_hash)
-
-    def clear_reset_token(self):
-        """
-        Clear password reset token after use.
-
-        Should be called after successful password reset to invalidate
-        the token and prevent reuse.
-
-        Example:
-            >>> user.set_password("new_password")
-            >>> user.clear_reset_token()
-            >>> db.commit()
-        """
-        self.reset_token_hash = None
-        self.reset_token_expires_at = None
 
 
 class RefreshToken(Base):

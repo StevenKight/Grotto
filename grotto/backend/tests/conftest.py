@@ -44,7 +44,6 @@ os.environ.update(
         # test tightens them itself.
         "LOGIN_RATE_LIMIT": "1000",
         "REGISTER_RATE_LIMIT": "1000",
-        "PASSWORD_RESET_RATE_LIMIT": "1000",
         # Small enough that the quota tests don't have to make ten requests
         # to reach it. The quota test asserts against this number, not the
         # code default.

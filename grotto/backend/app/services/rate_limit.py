@@ -3,8 +3,7 @@ rate_limit.py
 
 A small in-process rate limiter for the auth routes.
 
-Login, register, and the password reset routes are the endpoints worth
-throttling, and the API runs as a single container, so an in-memory sliding
+Login and register are the endpoints worth throttling, and the API runs as a single container, so an in-memory sliding
 window is enough — there is no Redis in the stack to coordinate through. If
 Grotto ever runs more than one API replica this needs to move to a shared
 store, since each process would otherwise keep its own count.
@@ -118,10 +117,4 @@ register_rate_limit = RateLimiter(
     limit=settings.REGISTER_RATE_LIMIT,
     window_seconds=settings.REGISTER_RATE_LIMIT_WINDOW_SECONDS,
 )
-password_reset_rate_limit = RateLimiter(
-    "password_reset",
-    limit=settings.PASSWORD_RESET_RATE_LIMIT,
-    window_seconds=settings.PASSWORD_RESET_RATE_LIMIT_WINDOW_SECONDS,
-)
-
-ALL_LIMITERS = (login_rate_limit, register_rate_limit, password_reset_rate_limit)
+ALL_LIMITERS = (login_rate_limit, register_rate_limit)

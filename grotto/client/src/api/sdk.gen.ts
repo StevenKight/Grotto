@@ -2,7 +2,7 @@
 
 import type { Client, Options as Options2, TDataShape } from './client';
 import { client } from './client.gen';
-import type { AddToMyListApiMeListTitleIdPutData, AddToMyListApiMeListTitleIdPutErrors, AddToMyListApiMeListTitleIdPutResponses, BrowseTitlesApiBrowseKindGetData, BrowseTitlesApiBrowseKindGetErrors, BrowseTitlesApiBrowseKindGetResponses, ClearProgressApiMeProgressFileIdDeleteData, ClearProgressApiMeProgressFileIdDeleteErrors, ClearProgressApiMeProgressFileIdDeleteResponses, ClearRatingApiMeRatingsTitleIdDeleteData, ClearRatingApiMeRatingsTitleIdDeleteErrors, ClearRatingApiMeRatingsTitleIdDeleteResponses, CreateRequestApiRequestsPostData, CreateRequestApiRequestsPostErrors, CreateRequestApiRequestsPostResponses, CreateRequestsApiRequestsBatchPostData, CreateRequestsApiRequestsBatchPostErrors, CreateRequestsApiRequestsBatchPostResponses, GetAvailabilityApiTitlesAvailabilityPostData, GetAvailabilityApiTitlesAvailabilityPostErrors, GetAvailabilityApiTitlesAvailabilityPostResponses, GetFeaturedApiBrowseKindFeaturedGetData, GetFeaturedApiBrowseKindFeaturedGetErrors, GetFeaturedApiBrowseKindFeaturedGetResponses, GetHomeApiHomeGetData, GetHomeApiHomeGetErrors, GetHomeApiHomeGetResponses, GetLibraryItemApiMediaLibraryMediaTypeIdGetData, GetLibraryItemApiMediaLibraryMediaTypeIdGetErrors, GetLibraryItemApiMediaLibraryMediaTypeIdGetResponses, GetMyListApiMeListGetData, GetMyListApiMeListGetErrors, GetMyListApiMeListGetResponses, GetPreferencesApiMePreferencesGetData, GetPreferencesApiMePreferencesGetResponses, GetRecommendedTitlesApiTitlesTitleIdRecommendedGetData, GetRecommendedTitlesApiTitlesTitleIdRecommendedGetErrors, GetRecommendedTitlesApiTitlesTitleIdRecommendedGetResponses, GetTitleAnimeApiTitlesTitleIdAnimeGetData, GetTitleAnimeApiTitlesTitleIdAnimeGetErrors, GetTitleAnimeApiTitlesTitleIdAnimeGetResponses, GetTitleApiTitlesTitleIdGetData, GetTitleApiTitlesTitleIdGetErrors, GetTitleApiTitlesTitleIdGetResponses, GetTitleSeasonApiTitlesTitleIdSeasonsSeasonNumberGetData, GetTitleSeasonApiTitlesTitleIdSeasonsSeasonNumberGetErrors, GetTitleSeasonApiTitlesTitleIdSeasonsSeasonNumberGetResponses, HealthCheckApiHealthGetData, HealthCheckApiHealthGetResponses, HlsPlaylistApiHlsFileIdQualityIndexM3U8GetData, HlsPlaylistApiHlsFileIdQualityIndexM3U8GetErrors, HlsPlaylistApiHlsFileIdQualityIndexM3U8GetResponses, HlsSegmentApiHlsFileIdQualityIndexTsGetData, HlsSegmentApiHlsFileIdQualityIndexTsGetErrors, HlsSegmentApiHlsFileIdQualityIndexTsGetResponses, ListLibraryApiMediaLibraryGetData, ListLibraryApiMediaLibraryGetResponses, LoginApiAuthLoginPostData, LoginApiAuthLoginPostErrors, LoginApiAuthLoginPostResponses, LogoutApiAuthLogoutPostData, LogoutApiAuthLogoutPostResponses, RateTitleApiMeRatingsTitleIdPutData, RateTitleApiMeRatingsTitleIdPutErrors, RateTitleApiMeRatingsTitleIdPutResponses, ReadUsersMeApiAuthMeGetData, ReadUsersMeApiAuthMeGetResponses, RefreshApiAuthRefreshPostData, RefreshApiAuthRefreshPostResponses, RegisterApiAuthRegisterPostData, RegisterApiAuthRegisterPostErrors, RegisterApiAuthRegisterPostResponses, RemoveFromMyListApiMeListTitleIdDeleteData, RemoveFromMyListApiMeListTitleIdDeleteErrors, RemoveFromMyListApiMeListTitleIdDeleteResponses, RemoveMediaApiMediaRemovePostData, RemoveMediaApiMediaRemovePostErrors, RemoveMediaApiMediaRemovePostResponses, RequestPasswordResetApiAuthRequestPasswordResetPostData, RequestPasswordResetApiAuthRequestPasswordResetPostErrors, RequestPasswordResetApiAuthRequestPasswordResetPostResponses, ResetPasswordApiAuthResetPasswordPostData, ResetPasswordApiAuthResetPasswordPostErrors, ResetPasswordApiAuthResetPasswordPostResponses, SaveProgressApiMeProgressPutData, SaveProgressApiMeProgressPutErrors, SaveProgressApiMeProgressPutResponses, SearchApiSearchGetData, SearchApiSearchGetErrors, SearchApiSearchGetResponses, SearchMediaApiMediaSearchGetData, SearchMediaApiMediaSearchGetErrors, SearchMediaApiMediaSearchGetResponses, SearchSuggestionsApiSearchSuggestionsGetData, SearchSuggestionsApiSearchSuggestionsGetResponses, StartPlayApiPlayPostData, StartPlayApiPlayPostErrors, StartPlayApiPlayPostResponses, StreamFileApiStreamFileIdGetData, StreamFileApiStreamFileIdGetErrors, StreamFileApiStreamFileIdGetResponses, SubtitleTrackApiSubtitlesFileIdTrackIdVttGetData, SubtitleTrackApiSubtitlesFileIdTrackIdVttGetErrors, SubtitleTrackApiSubtitlesFileIdTrackIdVttGetResponses, UpdatePreferencesApiMePreferencesPutData, UpdatePreferencesApiMePreferencesPutErrors, UpdatePreferencesApiMePreferencesPutResponses } from './types.gen';
+import type { AddToMyListApiMeListTitleIdPutData, AddToMyListApiMeListTitleIdPutErrors, AddToMyListApiMeListTitleIdPutResponses, BrowseTitlesApiBrowseKindGetData, BrowseTitlesApiBrowseKindGetErrors, BrowseTitlesApiBrowseKindGetResponses, ClearProgressApiMeProgressFileIdDeleteData, ClearProgressApiMeProgressFileIdDeleteErrors, ClearProgressApiMeProgressFileIdDeleteResponses, ClearRatingApiMeRatingsTitleIdDeleteData, ClearRatingApiMeRatingsTitleIdDeleteErrors, ClearRatingApiMeRatingsTitleIdDeleteResponses, CreateRequestApiRequestsPostData, CreateRequestApiRequestsPostErrors, CreateRequestApiRequestsPostResponses, CreateRequestsApiRequestsBatchPostData, CreateRequestsApiRequestsBatchPostErrors, CreateRequestsApiRequestsBatchPostResponses, GetAvailabilityApiTitlesAvailabilityPostData, GetAvailabilityApiTitlesAvailabilityPostErrors, GetAvailabilityApiTitlesAvailabilityPostResponses, GetFeaturedApiBrowseKindFeaturedGetData, GetFeaturedApiBrowseKindFeaturedGetErrors, GetFeaturedApiBrowseKindFeaturedGetResponses, GetHomeApiHomeGetData, GetHomeApiHomeGetErrors, GetHomeApiHomeGetResponses, GetLibraryItemApiMediaLibraryMediaTypeIdGetData, GetLibraryItemApiMediaLibraryMediaTypeIdGetErrors, GetLibraryItemApiMediaLibraryMediaTypeIdGetResponses, GetMyListApiMeListGetData, GetMyListApiMeListGetErrors, GetMyListApiMeListGetResponses, GetPreferencesApiMePreferencesGetData, GetPreferencesApiMePreferencesGetResponses, GetRecommendedTitlesApiTitlesTitleIdRecommendedGetData, GetRecommendedTitlesApiTitlesTitleIdRecommendedGetErrors, GetRecommendedTitlesApiTitlesTitleIdRecommendedGetResponses, GetTitleAnimeApiTitlesTitleIdAnimeGetData, GetTitleAnimeApiTitlesTitleIdAnimeGetErrors, GetTitleAnimeApiTitlesTitleIdAnimeGetResponses, GetTitleApiTitlesTitleIdGetData, GetTitleApiTitlesTitleIdGetErrors, GetTitleApiTitlesTitleIdGetResponses, GetTitleSeasonApiTitlesTitleIdSeasonsSeasonNumberGetData, GetTitleSeasonApiTitlesTitleIdSeasonsSeasonNumberGetErrors, GetTitleSeasonApiTitlesTitleIdSeasonsSeasonNumberGetResponses, HealthCheckApiHealthGetData, HealthCheckApiHealthGetResponses, HlsPlaylistApiHlsFileIdQualityIndexM3U8GetData, HlsPlaylistApiHlsFileIdQualityIndexM3U8GetErrors, HlsPlaylistApiHlsFileIdQualityIndexM3U8GetResponses, HlsSegmentApiHlsFileIdQualityIndexTsGetData, HlsSegmentApiHlsFileIdQualityIndexTsGetErrors, HlsSegmentApiHlsFileIdQualityIndexTsGetResponses, ListLibraryApiMediaLibraryGetData, ListLibraryApiMediaLibraryGetResponses, LoginApiAuthLoginPostData, LoginApiAuthLoginPostErrors, LoginApiAuthLoginPostResponses, LogoutApiAuthLogoutPostData, LogoutApiAuthLogoutPostResponses, RateTitleApiMeRatingsTitleIdPutData, RateTitleApiMeRatingsTitleIdPutErrors, RateTitleApiMeRatingsTitleIdPutResponses, ReadUsersMeApiAuthMeGetData, ReadUsersMeApiAuthMeGetResponses, RefreshApiAuthRefreshPostData, RefreshApiAuthRefreshPostResponses, RegisterApiAuthRegisterPostData, RegisterApiAuthRegisterPostErrors, RegisterApiAuthRegisterPostResponses, RemoveFromMyListApiMeListTitleIdDeleteData, RemoveFromMyListApiMeListTitleIdDeleteErrors, RemoveFromMyListApiMeListTitleIdDeleteResponses, RemoveMediaApiMediaRemovePostData, RemoveMediaApiMediaRemovePostErrors, RemoveMediaApiMediaRemovePostResponses, SaveProgressApiMeProgressPutData, SaveProgressApiMeProgressPutErrors, SaveProgressApiMeProgressPutResponses, SearchApiSearchGetData, SearchApiSearchGetErrors, SearchApiSearchGetResponses, SearchMediaApiMediaSearchGetData, SearchMediaApiMediaSearchGetErrors, SearchMediaApiMediaSearchGetResponses, SearchSuggestionsApiSearchSuggestionsGetData, SearchSuggestionsApiSearchSuggestionsGetResponses, StartPlayApiPlayPostData, StartPlayApiPlayPostErrors, StartPlayApiPlayPostResponses, StreamFileApiStreamFileIdGetData, StreamFileApiStreamFileIdGetErrors, StreamFileApiStreamFileIdGetResponses, SubtitleTrackApiSubtitlesFileIdTrackIdVttGetData, SubtitleTrackApiSubtitlesFileIdTrackIdVttGetErrors, SubtitleTrackApiSubtitlesFileIdTrackIdVttGetResponses, UpdatePreferencesApiMePreferencesPutData, UpdatePreferencesApiMePreferencesPutErrors, UpdatePreferencesApiMePreferencesPutResponses } from './types.gen';
 
 export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends boolean = boolean, TResponse = unknown> = Options2<TData, ThrowOnError, TResponse> & {
     /**
@@ -136,63 +136,6 @@ export const readUsersMeApiAuthMeGet = <ThrowOnError extends boolean = false>(op
     security: [{ scheme: 'bearer', type: 'http' }],
     url: '/api/auth/me',
     ...options
-});
-
-/**
- * Request Password Reset
- *
- * Request a password reset token for the given email address.
- *
- * If an account exists, a token is generated and stored as a hash with a
- * one-hour expiry. Email delivery isn't wired up yet, so outside production
- * the token is written to the log for testing; it is never returned in the
- * response.
- *
- * Args:
- * reset_request: PasswordResetTokenRequest with the account's email.
- * db: Database session.
- *
- * Returns:
- * JSON message indicating reset link will be sent if account exists.
- *
- * Note:
- * Always returns the same message to prevent user enumeration attacks.
- */
-export const requestPasswordResetApiAuthRequestPasswordResetPost = <ThrowOnError extends boolean = false>(options: Options<RequestPasswordResetApiAuthRequestPasswordResetPostData, ThrowOnError>) => (options.client ?? client).post<RequestPasswordResetApiAuthRequestPasswordResetPostResponses, RequestPasswordResetApiAuthRequestPasswordResetPostErrors, ThrowOnError>({
-    url: '/api/auth/request-password-reset',
-    ...options,
-    headers: {
-        'Content-Type': 'application/json',
-        ...options.headers
-    }
-});
-
-/**
- * Reset Password
- *
- * Reset a user's password using a valid reset token.
- *
- * The token is single-use and expires an hour after it was issued. A
- * successful reset also revokes every refresh token for the account, so any
- * session opened with the old password is cut off.
- *
- * Args:
- * reset: PasswordResetRequest with the token and the new password.
- * db: Database session.
- *
- * Returns:
- * JSON message confirming password has been reset.
- *
- * Raises:
- * HTTPException: 400 Bad Request if token is invalid, expired, or not found.
- */
-export const resetPasswordApiAuthResetPasswordPost = <ThrowOnError extends boolean = false>(options: Options<ResetPasswordApiAuthResetPasswordPostData, ThrowOnError>) => (options.client ?? client).post<ResetPasswordApiAuthResetPasswordPostResponses, ResetPasswordApiAuthResetPasswordPostErrors, ThrowOnError>({
-    url: '/api/auth/reset-password',
-    ...options,
-    headers: {
-        'Content-Type': 'application/json',
-        ...options.headers
-    }
 });
 
 /**
