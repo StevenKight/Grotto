@@ -202,6 +202,8 @@ export function usePlaybackEngine(
           manifestLoadingTimeOut: 30_000,
           fragLoadingTimeOut: 60_000,
           fragLoadingMaxRetry: 4,
+          // Or it converts the start of the film before the seek below.
+          startPosition: resumeRef.current,
         })
         hlsRef.current = hls
         hls.on(Hls.Events.ERROR, (_event, data) => {

@@ -297,7 +297,7 @@ def _audio_tracks(probe: ProbeResult) -> list[AudioTrack]:
             language=track.get("language"),
             codec=track.get("codec"),
             channels=track.get("channels"),
-            default=bool(track.get("default")),
+            default=track is probe.default_audio,
         )
         for track in probe.audio_tracks
         if track.get("index") is not None

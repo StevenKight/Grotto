@@ -243,18 +243,22 @@ class ProbeResult:
         """
         Whether a browser can be handed this file as-is.
 
-        All three have to hold: the container, the video codec, and at least
-        one audio track it can decode. A file that fails any of them goes
+        All three have to hold: the container, the video codec, and the audio
+        track that plays by default. A file that fails any of them goes
         through ffmpeg.
         """
         if not _container_is_direct(self.container):
             return False
         if self.needs_transcode:
             return False
-        return any(
-            (track.get("codec") or "").casefold() in DIRECT_AUDIO_CODECS
-            for track in self.audio_tracks
-        )
+        codec = (self.default_audio or {}).get("codec") or ""
+        return codec.casefold() in DIRECT_AUDIO_CODECS
+
+    @property
+    def default_audio(self) -> dict[str, Any] | None:
+        """The audio track that plays until another is chosen, as in a browser."""
+        marked = [track for track in self.audio_tracks if track.get("default")]
+        return next(iter(marked or self.audio_tracks), None)
 
     @property
     def needs_transcode(self) -> bool:

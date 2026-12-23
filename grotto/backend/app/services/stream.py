@@ -481,11 +481,12 @@ def choose_mode(file: MediaFile, quality: str, audio_track: int | None = None) -
 
     Asking for anything but "original" is asking for a re-encode, so it is
     always HLS however browser-ready the file is - that is what the quality
-    menu means. So is asking for an audio track, because a browser can't pick
-    one out of a file. "original" is direct play when the browser can take the
+    menu means. So is asking for another audio track, because a browser only
+    plays a file's default one. "original" is direct play when the browser can take the
     file, and HLS otherwise.
     """
-    if quality != "original" or audio_track is not None:
+    default = (file.probe.default_audio or {}).get("index")
+    if quality != "original" or audio_track not in (None, default):
         return PLAY_HLS
     return PLAY_DIRECT if file.probe.can_direct_play else PLAY_HLS
 
@@ -967,10 +968,7 @@ class HlsService:
         )
         result = file.probe
         if audio_index is None:
-            # The one the player's menu marks. Without any, ffmpeg's first.
-            audio_index = next(
-                (t["index"] for t in result.audio_tracks if t.get("default")), None
-            )
+            audio_index = (result.default_audio or {}).get("index")
 
         # The filter chain, and whatever has to be set up before the input is
         # opened for it to work (an OpenCL device, when tone mapping on GPU).
@@ -1016,7 +1014,7 @@ class HlsService:
         # start on one of the file's own keyframes, often seconds before the
         # segment does, and the player then shows the wrong part of the film.
         command += self._video_encode_args(
-            encoder, video_kbps, start, video_filter, pixel_format
+            encoder, video_kbps, video_filter, pixel_format
         )
 
         # Audio is always re-encoded to AAC stereo. The codecs that turn up in
@@ -1041,11 +1039,10 @@ class HlsService:
     def _video_encode_args(
         encoder: str,
         video_kbps: int,
-        start: float,
         video_filter: str,
         pixel_format: str,
     ) -> list[str]:
-        """Encoder-specific flags, plus the filter chain and the keyframe."""
+        """Encoder-specific flags, plus the filter chain."""
         args = ["-c:v", encoder]
 
         if encoder == SOFTWARE_ENCODER:
@@ -1062,14 +1059,8 @@ class HlsService:
 
         args += ["-vf", video_filter]
 
-        # Every segment has to open on a keyframe, or a player seeking to it
-        # shows nothing until the next one happens to contain one.
-        args += [
-            "-force_key_frames",
-            f"expr:gte(t,{start:.6f})",
-            "-g",
-            "72",
-        ]
+        # Every segment opens on a keyframe, because each is its own encode.
+        args += ["-g", "72"]
         # Whatever the filter chain actually ends on, which is always an
         # 8-bit 4:2:0 format - all a browser's H.264 decoder accepts. Stated
         # explicitly so the encoder doesn't pick something else, and matched

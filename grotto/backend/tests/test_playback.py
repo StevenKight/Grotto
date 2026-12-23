@@ -23,6 +23,7 @@ from fastapi import HTTPException
 
 from app.config import get_settings
 from app.db.models import PLAY_DIRECT, PLAY_HLS, SUBTITLE_EMBEDDED, SUBTITLE_EXTERNAL
+from app.routes.play import _audio_tracks
 from app.routes.turns import in_turn
 from app.services.availability import resolve_series
 from app.services.probe import (
@@ -46,6 +47,7 @@ from app.services.stream import (
     StreamService,
     available_qualities,
     build_playlist,
+    choose_mode,
     encoder_probe,
     open_files,
     parse_range,
@@ -585,13 +587,27 @@ class TestSegmentCommand:
         assert command[command.index("-c:v") + 1] == "libx264"
 
     @pytest.mark.parametrize(
-        ("asked", "played"), [(None, "0:2"), (1, "0:1")]
+        ("defaults", "asked", "played", "mode"),
+        [
+            ((False, True), None, "0:2", PLAY_DIRECT),
+            ((False, True), 2, "0:2", PLAY_DIRECT),
+            ((False, True), 1, "0:1", PLAY_HLS),
+            ((True, True), None, "0:1", PLAY_DIRECT),
+            ((False, False), 1, "0:1", PLAY_DIRECT),
+        ],
     )
-    def test_the_default_audio_track_plays_until_another_is_chosen(self, asked, played):
-        """It is the one the player's menu marks."""
-        tracks = [{"index": 1, "default": False}, {"index": 2, "default": True}]
-        probe = ProbeResult(video_codec="h264", audio_tracks=tracks)
-        file = MediaFile(FileId("movie", 1, 0, 0, 1), "/media/x.mkv", probe)
+    def test_the_default_audio_track_plays_until_another_is_chosen(
+        self, defaults, asked, played, mode
+    ):
+        """And choosing the one already playing doesn't convert the film."""
+        tracks = [
+            {"index": index, "codec": "aac", "default": default}
+            for index, default in enumerate(defaults, start=1)
+        ]
+        probe = ProbeResult(container="mp4", video_codec="h264", audio_tracks=tracks)
+        file = MediaFile(FileId("movie", 1, 0, 0, 1), "/media/x.mp4", probe)
+        assert choose_mode(file, "original", asked) == mode
+        assert sum(track.default for track in _audio_tracks(probe)) == 1
         command = HlsService()._command(
             file, Path("/tmp/0.ts"), "original", 0, 6, asked, "libx264"
         )
