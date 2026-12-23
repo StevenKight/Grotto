@@ -83,7 +83,7 @@ class QualityOption(BaseModel):
 
     id: str
     label: str
-    note: str = Field(description='"Direct play", "Repackaged", or "Converted".')
+    note: str = Field(description='"Direct play" or "Converted".')
     height: int | None = None
 
 

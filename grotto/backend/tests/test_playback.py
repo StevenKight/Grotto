@@ -204,16 +204,21 @@ class TestDirectPlayDecision:
         assert parse_probe(payload).can_direct_play is True
 
     @pytest.mark.parametrize(
-        ("height", "offered"),
+        ("width", "height", "offered"),
         [
-            (360, ["original"]),
-            (720, ["original", "720p", "480p"]),
-            (2160, ["original", "1080p", "720p", "480p"]),
-            (None, ["original", "1080p", "720p", "480p"]),
+            (640, 360, ["original"]),
+            (1280, 720, ["original", "720p", "480p"]),
+            (1280, 536, ["original", "720p", "480p"]),
+            (1916, 796, ["original", "1080p", "720p", "480p"]),
+            (1440, 1080, ["original", "1080p", "720p", "480p"]),
+            (3840, 2160, ["original", "1080p", "720p", "480p"]),
+            (None, None, ["original", "1080p", "720p", "480p"]),
         ],
     )
-    def test_no_quality_above_the_files_own(self, height, offered):
-        probe = ProbeResult(video_codec="h264", height=height)
+    def test_no_quality_above_the_files_own(self, width, height, offered):
+        payload = ffprobe_payload()
+        payload["streams"][0].update(width=width, height=height)
+        probe = parse_probe(payload)
         file = MediaFile(FileId("movie", 1, 0, 0, 1), "/media/x.mp4", probe)
         assert [q["id"] for q in available_qualities(file)] == offered
 
@@ -224,11 +229,8 @@ class TestDirectPlayDecision:
         assert result.can_direct_play is False
         assert result.needs_transcode is True
 
-    def test_h264_in_matroska_is_a_remux_not_a_transcode(self):
-        """
-        The container is wrong and the picture isn't. The plan's distinction:
-        remux when only the container is wrong.
-        """
+    def test_h264_in_matroska_is_not_direct_play(self):
+        """The container is wrong and the picture isn't."""
         result = ProbeResult(
             container="matroska,webm", video_codec="h264", audio_tracks=[{"codec": "aac"}]
         )
@@ -574,10 +576,26 @@ class TestSegmentCommand:
         command = self.command(5)
         assert command.index("-ss") < command.index("-i")
 
-    def test_the_browser_ready_codec_is_copied_rather_than_re_encoded(self):
-        """A remux, per the plan: only the container was wrong."""
+    def test_a_browser_ready_codec_is_still_re_encoded(self):
+        """
+        A copy starts on the file's own keyframe, seconds before the segment
+        does, and the player showed the wrong part of the film.
+        """
         command = self.command(1, codec="h264")
-        assert command[command.index("-c:v") + 1] == "copy"
+        assert command[command.index("-c:v") + 1] == "libx264"
+
+    @pytest.mark.parametrize(
+        ("asked", "played"), [(None, "0:2"), (1, "0:1")]
+    )
+    def test_the_default_audio_track_plays_until_another_is_chosen(self, asked, played):
+        """It is the one the player's menu marks."""
+        tracks = [{"index": 1, "default": False}, {"index": 2, "default": True}]
+        probe = ProbeResult(video_codec="h264", audio_tracks=tracks)
+        file = MediaFile(FileId("movie", 1, 0, 0, 1), "/media/x.mkv", probe)
+        command = HlsService()._command(
+            file, Path("/tmp/0.ts"), "original", 0, 6, asked, "libx264"
+        )
+        assert played in command
 
     def test_asking_for_a_preset_re_encodes_even_a_ready_codec(self):
         command = self.command(1, quality="720p", codec="h264")
@@ -628,6 +646,19 @@ class TestSegmentsMadeTogether:
     async def test_one_segment_is_made_once(self, ffmpeg):
         await self.make([3] * 5)
         assert ffmpeg["runs"] == 1
+
+    async def test_one_that_is_swept_as_it_is_asked_for_is_made_again(
+        self, ffmpeg, monkeypatch
+    ):
+        await self.make([3])
+
+        def swept(path):
+            Path(path).unlink()
+            raise FileNotFoundError(path)
+
+        monkeypatch.setattr(os, "utime", swept)
+        await self.make([3])
+        assert ffmpeg["runs"] == 2
 
     async def test_only_a_few_are_made_at_once(self, ffmpeg):
         await self.make(range(24))
@@ -769,12 +800,6 @@ class TestToneMapping:
         )
         chain = command[command.index("-vf") + 1]
         assert chain.index("tonemap_opencl") < chain.index("scale=-2:")
-
-    def test_a_remux_needs_no_filter_at_all(self):
-        """Copying the picture through means there is nothing to filter."""
-        command = self.command(1, codec="h264", transfer="smpte2084")
-        assert "-vf" not in command
-        assert "-init_hw_device" not in command
 
     def test_the_gpu_path_hands_nv12_straight_to_the_encoder(self):
         """
@@ -985,7 +1010,7 @@ class TestPlayMovie:
         assert original["id"] == "original"
         assert original["note"] == "Direct play"
 
-    async def test_a_remux_is_labelled_as_repackaged(
+    async def test_a_file_that_goes_through_ffmpeg_says_so(
         self, client, user_headers, movie_server
     ):
         movie_server(video_codec="h264", container="matroska,webm")
@@ -994,7 +1019,7 @@ class TestPlayMovie:
                 "/api/play", json={"title_id": "movie-603"}, headers=user_headers
             )
         ).json()
-        assert payload["qualities"][0]["note"] == "Repackaged"
+        assert payload["qualities"][0]["note"] == "Converted"
 
     async def test_an_unknown_preset_falls_back_to_original(
         self, client, user_headers, movie_server
