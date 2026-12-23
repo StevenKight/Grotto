@@ -645,7 +645,9 @@ function Stage({ target }: { target: PlayerTarget }) {
           onSubtitle={(id) => {
             setSubtitleChoice(id)
             const track = payload.subtitle_tracks.find((t) => t.id === id)
-            savePreference({ subtitle_lang: id === null ? 'off' : track?.language })
+            // Off is for what is playing, or foreign films would open without any.
+            // Forced is too: only its language is saved, which means full subtitles.
+            if (track && !track.forced) savePreference({ subtitle_lang: track.language })
           }}
           onCaptionSize={(size) => {
             setCaptionSize(size)

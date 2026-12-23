@@ -292,20 +292,16 @@ class WatchProgressService:
         episodes: list[EpisodeAvailability],
     ) -> EpisodeAvailability | None:
         """
-        The episode Play opens on a show: the one this viewer is partway
-        through, else the one after it, else the first on the server.
+        The episode Play opens on a show, of those on the server: the one after
+        the last this viewer finished, else the last they watched, else the first.
         """
+        choices = [e for e in episodes if e.season != SPECIALS_SEASON]
         row = (await self._latest(db, user_id)).get(key)
         if row is not None:
-            find = next_episode if row.completed else find_episode
-            if (episode := find(episodes, row.season, row.episode)) is not None:
-                return episode
-        # Specials only when there is nothing else, though season 0 sorts first.
-        on_server = [e for e in episodes if e.has_file]
-        return next(
-            (e for e in on_server if e.season != SPECIALS_SEASON),
-            on_server[0] if on_server else None,
-        )
+            choices.insert(0, find_episode(episodes, row.season, row.episode))
+            if row.completed:
+                choices.insert(0, next_episode(episodes, row.season, row.episode))
+        return next((e for e in choices if e is not None and e.has_file), None)
 
     async def continue_watching(
         self,

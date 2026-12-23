@@ -1809,6 +1809,10 @@ class TestPlayEpisode:
         await watch_to(1410)
         assert (await play())["episode"] == 1
         await watch_to(2700)
+        payload = await play()
+        assert payload["episode"] == 2
+        # Episode 3 isn't here, so the last one watched plays again.
+        await watch_to(2700)
         assert (await play())["episode"] == 2
 
     async def test_a_series_starts_at_the_first_episode_on_the_server(
