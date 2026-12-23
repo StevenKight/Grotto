@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
-  title: Grotto
-  description: A front end for a self-hosted Sonarr, Radarr, and Bazarr stack.
+  title: FastAPI
+  description: FastAPI
   version: 1.0.0
 paths:
   /api/auth/register:
@@ -1002,9 +1002,8 @@ paths:
       tags:
       - search
       summary: Search
-      description: "Search the server and Prowlarr's indexers for titles, and the\
-        \ genres here.\n\nRaises:\n    HTTPException: 503 if Sonarr and Radarr couldn't\
-        \ name what was found."
+      description: Find titles by name, on the server and beyond it, and the genres
+        here.
       operationId: search_api_search_get
       security:
       - OAuth2PasswordBearer: []
@@ -1043,21 +1042,21 @@ paths:
         required: false
         schema:
           type: boolean
-          description: False answers from the server alone, without waiting on Prowlarr.
+          description: False answers at once from what is already known, without waiting
+            on Radarr and Sonarr.
           default: true
           title: Indexers
-        description: False answers from the server alone, without waiting on Prowlarr.
-      - name: pages
+        description: False answers at once from what is already known, without waiting
+          on Radarr and Sonarr.
+      - name: films_first
         in: query
         required: false
         schema:
-          type: integer
-          maximum: 20
-          minimum: 1
-          description: How many pages of results to return, from the first.
-          default: 1
-          title: Pages
-        description: How many pages of results to return, from the first.
+          type: boolean
+          description: Answer as soon as the films are in, without waiting for shows.
+          default: false
+          title: Films First
+        description: Answer as soon as the films are in, without waiting for shows.
       responses:
         '200':
           description: Successful Response
@@ -2600,22 +2599,17 @@ components:
           description: On your server, on the way, and not on your server yet.
         counts:
           $ref: '#/components/schemas/SearchCounts'
-        has_more:
+        incomplete:
           type: boolean
-          title: Has More
-          description: Whether asking for another page would add any.
-        indexers_searched:
-          type: boolean
-          title: Indexers Searched
-          description: False when Prowlarr couldn't be asked, so only the server was.
+          title: Incomplete
+          description: True when Radarr or Sonarr hasn't answered, or couldn't.
       type: object
       required:
       - query
       - genres
       - groups
       - counts
-      - has_more
-      - indexers_searched
+      - incomplete
       title: SearchResults
       description: 'One search: the best answer, the genres, and everything else grouped
         by

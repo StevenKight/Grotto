@@ -116,7 +116,7 @@ async def _build(library: ServerLibrary) -> list[Title]:
     try:
         for term, category in _searches():
             search = ReleaseNames(
-                term, rank=lambda r: -r.popularity, categories=[category], by_name=False
+                term, rank=lambda r: -r.popularity, categories=[category]
             )
             names += await search.first(TITLES_PER_SEARCH)
     except PROWLARR_ERRORS as e:

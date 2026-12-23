@@ -12,13 +12,11 @@ import type {
   TitleKind,
   TitleRow,
 } from '@/api'
-import LoadMore from '@/components/LoadMore'
 import Notice from '@/components/Notice'
 import PosterCard from '@/components/PosterCard'
 import SearchStart from '@/components/search/SearchStart'
 import TopResult from '@/components/search/TopResult'
 import { useAuth } from '@/context/AuthContext'
-import { useToast } from '@/context/ToastContext'
 import { browseAllPath } from '@/lib/categoryPath'
 import { KIND_PAGE_LABEL } from '@/lib/kindLabel'
 import {
@@ -53,15 +51,14 @@ const TYPE_LABELS: Record<SearchType, string> = {
   anime: 'Anime',
 }
 
-// Every request searches the indexers, so wait for a pause in typing.
+// Every request asks Radarr and Sonarr, so wait for a pause in typing.
 const DEBOUNCE_MS = 500
 
 interface Result {
   key: string
-  pages: number
   results?: SearchResults
   suggestions?: SearchSuggestions
-  /** Only the server has answered; the indexers are still being searched. */
+  /** Only some of the answer is in; the rest is still being looked for. */
   partial?: boolean
   error?: string
 }
@@ -70,7 +67,6 @@ export default function Search() {
   const [params, setParams] = useSearchParams()
   // AppLayout only renders this page for a signed-in user.
   const userId = useAuth().user!.id
-  const { showToast } = useToast()
 
   const urlQuery = params.get('q') ?? ''
   const q = urlQuery.trim()
@@ -84,27 +80,23 @@ export default function Search() {
   const [result, setResult] = useState<Result | null>(null)
 
   const requestKey = q ? `q:${q}:${kind ?? 'all'}:${onServer}` : 'idle'
-  // How far Load more has gone, which a different search starts over.
-  const [paged, setPaged] = useState({ key: requestKey, pages: 1 })
-  const pages = paged.key === requestKey ? paged.pages : 1
-
   useEffect(() => {
     let active = true
     // Leaving a search tells the server to drop it, or it would hold up the next.
     const controller = new AbortController()
     const { signal } = controller
     const key = requestKey
-    const failed: Result = { key, pages, error: "Search couldn't be loaded right now." }
+    const failed: Result = { key, error: "Search couldn't be loaded right now." }
 
-    // The server answers at once, so show that while the indexers are
-    // searched. The full answer includes it, and replaces it.
+    // What is already known answers at once, so show that while Radarr and
+    // Sonarr are asked. The full answer includes it, and replaces it.
     let early: Result | undefined
     let done = false
-    if (q && !onServer && pages === 1) {
+    if (q && !onServer) {
       runSearch({ query: { q, kind, indexers: false }, signal })
         .then(({ data }) => {
           if (!data || done || !active) return
-          early = { key, pages, results: data, partial: true }
+          early = { key, results: data, partial: true }
           setResult(early)
         })
         .catch(() => {})
@@ -112,14 +104,20 @@ export default function Search() {
 
     async function load(): Promise<Result> {
       if (q) {
-        const { data } = await runSearch({
-          query: { q, kind, on_server: onServer, pages },
-          signal,
-        })
-        return data ? { key, pages, results: data } : failed
+        const ask = async (films_first: boolean) =>
+          (await runSearch({ query: { q, kind, on_server: onServer, films_first }, signal }))
+            .data
+        let data = await ask(true)
+        if (data?.incomplete) {
+          // Show the films while the shows are waited for.
+          done = true
+          if (active) setResult({ key, results: data, partial: true })
+          data = (await ask(false).catch(() => undefined)) ?? data
+        }
+        return data ? { key, results: data } : failed
       }
       const { data } = await getSuggestions()
-      return data ? { key, pages, suggestions: data } : failed
+      return data ? { key, suggestions: data } : failed
     }
 
     load()
@@ -127,17 +125,10 @@ export default function Search() {
       .then((loaded) => {
         done = true
         if (!active) return
-        if (loaded.error && pages > 1) {
-          showToast("More results couldn't be loaded. Try again in a moment.")
-          setResult((current) =>
-            current?.key === key && current.results ? { ...current, pages } : loaded,
-          )
-          return
-        }
-        // What the server had is still worth showing if the rest failed.
+        // What was already known is still worth showing if the rest failed.
         setResult(
           loaded.error && early?.results
-            ? { ...early, partial: false, results: { ...early.results, indexers_searched: false } }
+            ? { ...early, partial: false, results: { ...early.results, incomplete: true } }
             : loaded,
         )
       })
@@ -149,7 +140,7 @@ export default function Search() {
     // The query parameters are rebuilt from the URL every render; requestKey
     // is what actually changed.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [requestKey, pages])
+  }, [requestKey])
 
   // The URL wins over the box: clicking a recent search or pressing Back
   // puts its query in the field.
@@ -358,8 +349,6 @@ export default function Search() {
           partial={result?.partial ?? false}
           onAct={onAct}
           onShowEverything={() => setFilter({ on: null })}
-          loadingMore={result?.pages !== pages}
-          onLoadMore={() => setPaged({ key: requestKey, pages: pages + 1 })}
         />
       ) : result?.suggestions ? (
         <SearchStart
@@ -381,23 +370,19 @@ function ResultsView({
   partial,
   onAct,
   onShowEverything,
-  loadingMore,
-  onLoadMore,
 }: {
   results: SearchResults
   onServer: boolean
   partial: boolean
   onAct: () => void
   onShowEverything: () => void
-  loadingMore: boolean
-  onLoadMore: () => void
 }) {
   const { top_result: top, groups, genres } = results
 
   const nothing =
     !top && !genres.length && !groups.some((g) => g.items.length)
 
-  if (nothing && !partial && !results.has_more) {
+  if (nothing && !partial) {
     return (
       <div className="px-[var(--gutter)] py-18 text-center text-muted">
         <h3 className="mb-1.5 font-display text-xl font-semibold text-fg">
@@ -406,9 +391,9 @@ function ResultsView({
         <p className="mb-4.5">
           {onServer
             ? 'Nothing on your server matches. Turn off “On my server only” to see what you could request.'
-            : results.indexers_searched
-              ? 'Check the spelling, or try a title or a genre.'
-              : 'Your indexers couldn’t be searched, so this only checked your server.'}
+            : results.incomplete
+              ? 'Not everything could be searched. Try again in a moment.'
+              : 'Check the spelling, or try a title or a genre.'}
         </p>
         {onServer && (
           <button
@@ -429,14 +414,11 @@ function ResultsView({
       {top && <TopResult item={top} onAct={onAct} />}
       <Groups groups={groups} onOpen={onAct} />
       <p role="status" className="gutter-x text-center text-muted">
-        {partial && <span className="block py-12">Searching your indexers…</span>}
+        {partial && <span className="block py-12">Still searching…</span>}
       </p>
-      {!results.indexers_searched && (
-        <Notice>
-          Your indexers couldn&rsquo;t be searched, so this only shows your server.
-        </Notice>
+      {!partial && results.incomplete && (
+        <Notice>Some results may be missing. Search again in a moment.</Notice>
       )}
-      {results.has_more && <LoadMore loading={loadingMore} onClick={onLoadMore} />}
     </>
   )
 }

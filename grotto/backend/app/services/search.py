@@ -3,19 +3,20 @@ search.py
 
 The search page's results and its start screen.
 
-Titles come from two places: the server's own libraries, and whatever Prowlarr
-finds on the indexers. An indexer only gives release names, so Radarr and
-Sonarr say which film or show each one is; a name neither recognises is left
-out. Recent searches are kept by the browser, not here.
+Titles are found by name: in the server's own libraries, among those seen
+before and popular now, and by asking Radarr and Sonarr. The indexers aren't
+asked here. Recent searches are kept by the browser, not here.
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterable
-from math import floor, log10
+import asyncio
+import re
+import time
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.db.models import NAMESPACE_MOVIE, NAMESPACE_TV
 from app.schemas.browse import BrowseAvailability, TitleRow
 from app.schemas.search import (
     SearchCounts,
@@ -25,36 +26,47 @@ from app.schemas.search import (
     SearchTopResult,
 )
 from app.schemas.titles import TitleCard, TitleKind
+from app.services import known_titles
 
 # The same four availability buckets Browse all and My list use. Imported
 # rather than restated: a search group that disagreed with a browse chip about
 # what "on the way" means would be a bug nobody would think to look for.
 from app.services.browse import ROW_LIMIT
 from app.services.library import (
+    BACKEND_ERRORS,
     LibrarySnapshot,
     ServerLibrary,
     Title,
     TitleKey,
+    _reading,
     search_cache,
+    title_from_movie,
+    title_from_series,
     with_request,
 )
 from app.services.popular import popular_so_far
-from app.services.prowlarr import PROWLARR_ERRORS, ReleaseNames
+from app.services.prowlarr import normal_name
+from app.services.radarr import RadarrClient
 from app.services.requests import RequestService
+from app.services.sonarr import SonarrClient
 from app.services.titles import TitleService
 from app.services.user_state import CHIP_STATUSES
 from app.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
 
-# Indexer titles per page, and so the most lookups one page can cost.
-PAGE_SIZE = 24
-# How long one search's releases are reused.
+# How long Radarr's and Sonarr's answers to a term are reused, and how soon one
+# that failed is asked again.
 SEARCH_TTL_SECONDS = 900
-# One letter matches everything an indexer has.
-MIN_INDEXER_TERM_LENGTH = 2
+FAILED_LOOKUP_TTL_SECONDS = 60
+# How long a search waits for them, and they for their own answer. Shorter than
+# the 30s everything else gives them, above all adding a title.
+LOOKUP_WAIT_SECONDS = 5
+LOOKUP_TIMEOUT_SECONDS = 10
+# One letter matches everything.
+MIN_LOOKUP_TERM_LENGTH = 2
 # What the server has ranks with well-seeded titles, however obscure it is.
-OWNED_POPULARITY = 1000
+OWNED_PEERS = 1000
 
 # How many genre tiles the start screen shows.
 GENRE_TILE_LIMIT = 8
@@ -84,7 +96,7 @@ GROUPS: tuple[tuple[str, str, str | None, BrowseAvailability], ...] = (
     (
         "search-not",
         "Not on your server yet",
-        "Found on your indexers · request in one click",
+        "Request in one click",
         BrowseAvailability.NOT_ON_SERVER,
     ),
 )
@@ -116,23 +128,35 @@ def relevance_tier(text: str, term: str) -> int | None:
     return None
 
 
-def magnitude(value: float) -> int:
-    """An order-of-magnitude band, for comparing popularity coarsely."""
-    return floor(log10(max(value, 0) + 1))
+def words(text: str) -> list[str]:
+    """A name's words, without case, accents or punctuation."""
+    text = re.sub(r"['’]", "", text.replace("&", " and "))
+    return [word for part in re.split(r"[\W_]+", text) if (word := normal_name(part))]
 
 
-def relevance(names: Iterable[str], term: str, popularity: int) -> tuple[int, int, int]:
+def matches(title: Title, typed: list[str]) -> bool:
     """
-    Sorts titles by how likely they are to be what was meant, best first.
+    Whether every typed word starts a word of one of the title's names.
 
-    Popularity is read before how well the name matches, because the indexers
-    have plenty of obscure films named exactly "Matrix". It is read coarsely,
-    so it can't reorder titles of similar standing, and only among names that
-    match on a word.
+    A typed word may run on into the next, so "spiderman" finds "Spider-Man".
     """
-    tiers = [t for name in names if (t := relevance_tier(name, term)) is not None]
-    tier = min(tiers, default=TIER_CONTAINS + 1)
-    return max(tier, TIER_WORD), -magnitude(popularity), tier
+    for name in (title.title, *title.aliases):
+        parts = words(name) + ([str(title.year)] if title.year else [])
+        starts = ["".join(parts[i:]) for i in range(len(parts))]
+        if typed and all(any(s.startswith(word) for s in starts) for word in typed):
+            return True
+    return False
+
+
+def name_tier(title: Title, typed: list[str]) -> int:
+    """The best tier any of the title's names has."""
+    phrase = " ".join(typed)
+    tiers = [
+        tier
+        for name in (title.title, *title.aliases)
+        if (tier := relevance_tier(" ".join(words(name)), phrase)) is not None
+    ]
+    return min(tiers, default=TIER_CONTAINS + 1)
 
 
 class SearchService:
@@ -153,64 +177,63 @@ class SearchService:
         kind: TitleKind | None = None,
         on_server: bool = False,
         indexers: bool = True,
-        pages: int = 1,
+        films_first: bool = False,
         user_id: int | None = None,
     ) -> SearchResults:
         """
-        Search the server's own titles, and the indexers through Prowlarr.
+        Find titles by name.
 
         Args:
             kind: Narrow the titles to one category page. The counts are taken
                 before this, so the type chips still say what they would show.
-            on_server: Only what the server has, which asks no indexer.
-            indexers: False leaves the indexers out, for a first quick answer.
-            pages: How many pages to return, from the first. All of them come
-                back each time, so grouping and counts cover the whole list.
+            on_server: Only what the server has, which asks nothing else.
+            indexers: False answers at once from what is already known, without
+                asking Radarr and Sonarr.
+            films_first: Answer as soon as the films are in, without waiting
+                for the shows.
             user_id: Whose list and ratings the cards report.
-
-        Raises:
-            LibraryUnavailableError: The indexers found titles, but Sonarr and
-                Radarr couldn't say what any of them are.
         """
         term = query.strip()
+        typed = words(term)
         library = await self.library.snapshot()
         requested = await RequestService.open_by_title(db)
         state = await TitleService.user_state(db, user_id)
+        await db.commit()  # Not held while anything else is read.
 
-        titles = self._on_server(library, term)
-        popularity = dict.fromkeys(titles, OWNED_POPULARITY)
-        has_more = False
-        indexers_searched = True
+        sources = [self._on_server(library, typed)]
+        peers: dict[TitleKey, int] = {}
+        incomplete = False
+        if not on_server and len(term) >= MIN_LOOKUP_TERM_LENGTH and typed:
+            if indexers:
+                found, incomplete = await _ask_apps(term, films_first)
+                sources += found
+            sources.append(popular_so_far())
+            known = await known_titles.find(typed)
+            sources.append([title for title, _ in known])
+            peers = {title.key: count for title, count in known}
 
-        if indexers and not on_server and len(term) >= MIN_INDEXER_TERM_LENGTH:
-            await db.commit()  # Not held while the indexers are searched.
-            releases = _releases(term)
-            count = pages * PAGE_SIZE
-            try:
-                names = await releases.first(count)
-            except PROWLARR_ERRORS as e:
-                logger.warning(f"Prowlarr couldn't be searched: {e}")
-                names = []
-                indexers_searched = False
-            found = await self.library.titles_for_releases(names)
-            has_more = releases.has_more_than(count)
-            for title, peers in found:
+        titles: dict[TitleKey, Title] = {}
+        # Each source has its own order, and a title's best place in any counts.
+        order: dict[TitleKey, int] = {}
+        for source in sources:
+            for place, title in enumerate(t for t in source if matches(t, typed)):
                 titles.setdefault(title.key, title)
-                popularity[title.key] = max(popularity.get(title.key, 0), peers)
+                order[title.key] = min(order.get(title.key, place), place)
+        peers |= dict.fromkeys((t.key for t in sources[0]), OWNED_PEERS)
 
         ranked = sorted(
             titles.values(),
-            key=lambda t: relevance((t.title, *t.aliases), term, popularity[t.key]),
+            key=lambda t: (name_tier(t, typed), -peers.get(t.key, 0), order[t.key]),
         )
         cards = {
-            key: TitleCard(
+            t.key: TitleCard(
                 **TitleService.card_fields(
-                    title,
-                    with_request(library.availability(key), requested.get(key)),
+                    t,
+                    with_request(library.availability(t.key), requested.get(t.key)),
                     state,
                 )
             )
-            for key, title in titles.items()
+            for t in ranked
         }
         if on_server:
             cards = {
@@ -230,7 +253,7 @@ class SearchService:
             cards = {key: card for key, card in cards.items() if card.kind is kind}
 
         top = next((t for t in ranked if t.key in cards), None)
-        if top is not None and not _leads(top, term):
+        if top is not None and name_tier(top, typed) > TIER_WORD:
             top = None
 
         return SearchResults(
@@ -249,24 +272,19 @@ class SearchService:
             ],
             groups=_groups(list(cards.values())),
             counts=counts,
-            has_more=has_more,
-            indexers_searched=indexers_searched,
+            incomplete=incomplete,
         )
 
     @staticmethod
-    def _on_server(library: LibrarySnapshot, term: str) -> dict[TitleKey, Title]:
+    def _on_server(library: LibrarySnapshot, typed: list[str]) -> list[Title]:
         """What Sonarr and Radarr have, or are getting, by that name."""
-        matches = [
+        found = [
             entry.title
             for entry in library.entries.values()
             if entry.snapshot.status not in CHIP_STATUSES[BrowseAvailability.NOT_ON_SERVER]
-            and any(
-                relevance_tier(name, term) is not None
-                for name in (entry.title.title, *entry.title.aliases)
-            )
+            and matches(entry.title, typed)
         ]
-        matches.sort(key=lambda t: (relevance((t.title, *t.aliases), term, 0), t.title))
-        return {title.key: title for title in matches}
+        return sorted(found, key=lambda t: (name_tier(t, typed), t.title))
 
     # ------------------------------------------------------------------
     # Start screen
@@ -299,25 +317,61 @@ class SearchService:
 
 
 # ---------------------------------------------------------------------------
-# Helpers
+# Asking Radarr and Sonarr
 # ---------------------------------------------------------------------------
 
 
-def _releases(term: str) -> ReleaseNames:
-    """The search for this term, shared by everybody who runs it soon after."""
-    key = term.casefold()
-    releases = search_cache.get(key)
-    if releases is None:
-        releases = ReleaseNames(
-            term, rank=lambda r: relevance((r.name,), term, r.popularity)
-        )
-        search_cache.set(key, releases, SEARCH_TTL_SECONDS)
-    return releases
+async def _ask_apps(term: str, films_first: bool) -> tuple[list[list[Title]], bool]:
+    """
+    What Radarr and Sonarr find for a term, and whether any of it is missing.
+
+    Waits until a few seconds after they were asked. Whatever answers later
+    finishes by itself and is there for the next search.
+    """
+    lookups = [_lookup(namespace, term) for namespace in (NAMESPACE_MOVIE, NAMESPACE_TV)]
+    waiting = [task for task, _ in lookups[: 1 if films_first else 2] if not task.done()]
+    if waiting:
+        left = max(asked for _, asked in lookups) + LOOKUP_WAIT_SECONDS - time.monotonic()
+        await asyncio.wait(waiting, timeout=max(left, 0))
+    answers = [task.result() if task.done() else None for task, _ in lookups]
+    return [a or [] for a in answers], None in answers
 
 
-def _leads(title: Title, term: str) -> bool:
-    """Whether a title's name is close enough to lead the page."""
-    return relevance((title.title, *title.aliases), term, 0)[0] == TIER_WORD
+def _lookup(namespace: str, term: str) -> tuple[asyncio.Task, float]:
+    """One app's search for a term, shared by everybody who wants it soon after."""
+    key = ("lookup", namespace, term.casefold())
+    found = search_cache.get(key)
+    if found is None:
+        task = asyncio.create_task(_search_app(key, namespace, term))
+        found = task, time.monotonic()
+        search_cache.set(key, found, SEARCH_TTL_SECONDS)
+    return found
+
+
+async def _search_app(key: tuple, namespace: str, term: str) -> list[Title] | None:
+    """The titles found, saved for later searches. None if the app failed."""
+
+    def ask() -> list[Title]:
+        if namespace == NAMESPACE_MOVIE:
+            client = RadarrClient(timeout=LOOKUP_TIMEOUT_SECONDS)
+            return [title_from_movie(m) for m in client.search_movies(term)]
+        client = SonarrClient(timeout=LOOKUP_TIMEOUT_SECONDS)
+        return [title_from_series(s) for s in client.search_series(term)]
+
+    try:
+        async with _reading:
+            titles = [t for t in await asyncio.to_thread(ask) if t.external_id]
+    except BACKEND_ERRORS as e:
+        logger.warning(f"'{term}' couldn't be looked up in {namespace}: {e}")
+        search_cache.set(key, (asyncio.current_task(), 0.0), FAILED_LOOKUP_TTL_SECONDS)
+        return None
+    await known_titles.save(titles)
+    return titles
+
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
 
 
 def _genres(library: LibrarySnapshot) -> list[SearchGenre]:
@@ -357,5 +411,3 @@ def _groups(cards: list[TitleCard]) -> list[TitleRow]:
         )
         for row_id, title, subtitle, chip in GROUPS
     ]
-
-

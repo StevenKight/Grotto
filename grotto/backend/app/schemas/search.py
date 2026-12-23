@@ -81,7 +81,6 @@ class SearchResults(BaseModel):
         description="On your server, on the way, and not on your server yet."
     )
     counts: SearchCounts
-    has_more: bool = Field(description="Whether asking for another page would add any.")
-    indexers_searched: bool = Field(
-        description="False when Prowlarr couldn't be asked, so only the server was."
+    incomplete: bool = Field(
+        description="True when Radarr or Sonarr hasn't answered, or couldn't."
     )

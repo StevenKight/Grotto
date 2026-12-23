@@ -32,6 +32,8 @@ logger = setup_logger(__name__)
 
 # How long a row nobody has updated or seen is kept.
 KEPT_FOR = timedelta(days=30)
+# The most one search reads.
+FIND_LIMIT = 200
 
 # One writer at a time, or two adding the same title would collide.
 _writing = asyncio.Lock()
@@ -60,6 +62,31 @@ async def load_popular() -> list[Title]:
     )
     return await _read(
         lambda db: db.scalars(query), lambda rows: [_title(r) for r in rows], []
+    )
+
+
+async def save(titles: list[Title]) -> None:
+    """Remember these titles, leaving what the indexers said about them."""
+    if titles:
+        await _write(lambda db: _rows(db, titles))
+
+
+async def find(words: list[str]) -> list[tuple[Title, int]]:
+    """
+    Titles with all these normalized words somewhere in their names, and their
+    peers. Looser than a search wants, so the caller checks each one.
+    """
+    query = (
+        select(KnownTitle)
+        .where(*(KnownTitle.names.contains(word) for word in words))
+        .order_by(KnownTitle.peers.desc(), KnownTitle.title)
+        # shortcut: a short term stops at the best-shared, page them if one is missed
+        .limit(FIND_LIMIT)
+    )
+    return await _read(
+        lambda db: db.scalars(query),
+        lambda rows: [(_title(r), r.peers) for r in rows],
+        [],
     )
 
 

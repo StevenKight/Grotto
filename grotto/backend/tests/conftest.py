@@ -168,6 +168,15 @@ async def postgres_sessions():
         await engine.dispose()
 
 
+@pytest.fixture(autouse=True)
+def no_known_titles(monkeypatch):
+    """
+    Keep `known_titles` off the app's own engine, whose connections nothing
+    closes. `client` points it at the test database instead.
+    """
+    monkeypatch.setattr(known_titles, "AsyncSessionLocal", None)
+
+
 @pytest.fixture
 async def client(session_factory, monkeypatch):
     """

@@ -15,7 +15,7 @@ Security:
 
 from contextlib import nullcontext
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, Query, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.db.database import get_db
@@ -24,7 +24,6 @@ from app.routes.auth import get_current_user
 from app.routes.turns import in_turn
 from app.schemas.search import SearchResults, SearchSuggestions
 from app.schemas.titles import TitleKind
-from app.services.library import LibraryUnavailableError
 from app.services.search import SearchService
 
 router = APIRouter(tags=["search"])
@@ -47,41 +46,32 @@ async def search(
     ),
     indexers: bool = Query(
         default=True,
-        description="False answers from the server alone, without waiting on Prowlarr.",
+        description=(
+            "False answers at once from what is already known, without waiting on "
+            "Radarr and Sonarr."
+        ),
     ),
-    pages: int = Query(
-        default=1,
-        ge=1,
-        le=20,
-        description="How many pages of results to return, from the first.",
+    films_first: bool = Query(
+        default=False,
+        description="Answer as soon as the films are in, without waiting for shows.",
     ),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
     service: SearchService = Depends(get_search_service),
 ):
-    """
-    Search the server and Prowlarr's indexers for titles, and the genres here.
-
-    Raises:
-        HTTPException: 503 if Sonarr and Radarr couldn't name what was found.
-    """
+    """Find titles by name, on the server and beyond it, and the genres here."""
     user_id = current_user.id
-    asks_indexers = indexers and not on_server
-    try:
-        async with in_turn(request, "search", user_id) if asks_indexers else nullcontext():
-            return await service.search(
-                db,
-                q,
-                kind=kind,
-                on_server=on_server,
-                indexers=indexers,
-                pages=pages,
-                user_id=user_id,
-            )
-    except LibraryUnavailableError as e:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(e)
-        ) from e
+    asks_apps = indexers and not on_server
+    async with in_turn(request, "search", user_id) if asks_apps else nullcontext():
+        return await service.search(
+            db,
+            q,
+            kind=kind,
+            on_server=on_server,
+            indexers=indexers,
+            films_first=films_first,
+            user_id=user_id,
+        )
 
 
 @router.get("/search/suggestions", response_model=SearchSuggestions)

@@ -1187,17 +1187,11 @@ export type SearchResults = {
     groups: Array<TitleRow>;
     counts: SearchCounts;
     /**
-     * Has More
+     * Incomplete
      *
-     * Whether asking for another page would add any.
+     * True when Radarr or Sonarr hasn't answered, or couldn't.
      */
-    has_more: boolean;
-    /**
-     * Indexers Searched
-     *
-     * False when Prowlarr couldn't be asked, so only the server was.
-     */
-    indexers_searched: boolean;
+    incomplete: boolean;
 };
 
 /**
@@ -2566,15 +2560,15 @@ export type SearchApiSearchGetData = {
         /**
          * Indexers
          *
-         * False answers from the server alone, without waiting on Prowlarr.
+         * False answers at once from what is already known, without waiting on Radarr and Sonarr.
          */
         indexers?: boolean;
         /**
-         * Pages
+         * Films First
          *
-         * How many pages of results to return, from the first.
+         * Answer as soon as the films are in, without waiting for shows.
          */
-        pages?: number;
+        films_first?: boolean;
     };
     url: '/api/search';
 };
