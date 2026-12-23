@@ -314,14 +314,19 @@ class TestTmdb:
             ("requests", {"title_id": "movie-27205"}),
             ("requests/batch", {"titles": [{"title_id": "movie-27205"}] * 2}),
             ("me/progress", {"file_id": "movie-603-1", "position_s": 900, "duration_s": 2000}),
+            ("play", {"title_id": "tv-81189"}),
         ],
     )
     async def test_no_connection_is_held_while_another_service_answers(
-        self, client, user_headers, fake_radarr, fake_sonarr, fake_prowlarr, tmdb, engine, path, body
+        self, client, user_headers, fake_radarr, fake_sonarr, fake_prowlarr, tmdb, engine, path, body,
+        media_root, fake_probe,
     ):
         """There are 30, so a few slow pages would lock everybody out."""
+        media_root.write("tvshows/Show/S01E01.mkv", size=2048)
+        fake_probe()
         fake_sonarr(
-            library=[sonarr_series(12, 81189, "Show")], episodes=[sonarr_episode(1)]
+            library=[sonarr_series(12, 81189, "Show")],
+            episodes=[sonarr_episode(1, file_path="/media/tvshows/Show/S01E01.mkv")],
         )
         fake_radarr(library=[radarr_movie(1, 603, "The Matrix")])
         fake_prowlarr([])

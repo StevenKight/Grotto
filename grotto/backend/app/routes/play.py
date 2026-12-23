@@ -186,6 +186,8 @@ async def start_play(
             chosen = await progress.episode_to_play(db, current_user.id, key, episodes)
             if chosen is not None:
                 season, episode = chosen.season, chosen.number
+    preferences = await PreferencesService.get(db, current_user.id)
+    await db.commit()  # Not held while the file is found and probed.
 
     try:
         media_file = await service.play(key, season, episode)
@@ -196,7 +198,6 @@ async def start_play(
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e))
 
     quality = body.quality if body.quality in QUALITY_PRESETS else "original"
-    preferences = await PreferencesService.get(db, current_user.id)
     audio_track = body.audio_track
     if audio_track is None and preferences is not None:
         preferred = _in_language(media_file.probe.audio_tracks, preferences.audio_lang)
