@@ -268,7 +268,6 @@ def fake_sonarr(mock_requests):
         library: list[dict] | None = None,
         queue: list[dict] | None = None,
         episodes: list[dict] | None = None,
-        delete_status: int = 200,
         lookup: dict | None = None,
         add_status: int = 201,
         added: dict | None = None,
@@ -292,14 +291,6 @@ def fake_sonarr(mock_requests):
             json=episodes or [],
             status=200,
         )
-        for item in library:
-            mock_requests.add(
-                responses_lib.DELETE,
-                f"{SONARR_URL}/series/{item['id']}",
-                body="",
-                status=delete_status,
-            )
-
         # The request path: lookup by tvdb id, add, then monitor and search
         # specific episodes. `/series/lookup` is registered after `/series`
         # above because `responses` matches on the full path, not a prefix.
@@ -353,7 +344,6 @@ def fake_radarr(mock_requests):
     def _fake_radarr(
         library: list[dict] | None = None,
         queue: list[dict] | None = None,
-        delete_status: int = 200,
         lookup: dict | None = None,
         add_status: int = 201,
         added: dict | None = None,
@@ -371,14 +361,6 @@ def fake_radarr(mock_requests):
             json={"records": queue},
             status=200,
         )
-        for item in library:
-            mock_requests.add(
-                responses_lib.DELETE,
-                f"{RADARR_URL}/movie/{item['id']}",
-                body="",
-                status=delete_status,
-            )
-
         # The request path: lookup by tmdb id, then add.
         def look_up(request):
             tmdb_id = int(request.params["tmdbId"])

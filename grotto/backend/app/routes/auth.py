@@ -99,29 +99,6 @@ async def get_current_user(
     return user
 
 
-async def get_current_admin(current_user: User = Depends(get_current_user)) -> User:
-    """
-    Dependency that only admits accounts with the admin role.
-
-    Use on destructive routes: removing titles and deleting files.
-
-    Args:
-        current_user: Current authenticated user.
-
-    Returns:
-        The user, when they are an admin.
-
-    Raises:
-        HTTPException: 403 Forbidden for any non-admin account.
-    """
-    if not current_user.is_admin:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="This action requires an admin account",
-        )
-    return current_user
-
-
 # ---------------------------------------------------------------------------
 # User Registration and Login
 # ---------------------------------------------------------------------------
