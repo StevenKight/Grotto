@@ -42,7 +42,7 @@ NC='\033[0m'
 info()    { echo -e "${BLUE}[INFO]${NC}  $*"; }
 success() { echo -e "${GREEN}[OK]${NC}    $*"; }
 warn()    { echo -e "${YELLOW}[WARN]${NC}  $*"; }
-error()   { echo -e "${RED}[ERROR]${NC} $*"; exit 1; }
+error()   { echo -e "${RED}[ERROR]${NC} $*" >&2; exit 1; }
 
 make_dir() {
     local dir="$1"
@@ -85,6 +85,10 @@ echo ""
 [ -z "${PUID:-}" ] && error "PUID is not set in .env"
 [ -z "${PGID:-}" ] && error "PGID is not set in .env"
 [[ "${QBIT_PASS:-}" == changeme* ]] && error "QBIT_PASS in .env is still the public example. Set your own."
+for name in GROTTO_SECRET_KEY GROTTO_STREAM_SIGNING_KEY; do
+    [[ -z "${!name:-}" || "${!name}" == change_me* ]] \
+        && warn "${name} in .env is empty or still the public example. Grotto won't start until you set your own."
+done
 
 # ------------------------------------------------------------------------------
 #  Privilege check — detect whether sudo is needed for directory ops

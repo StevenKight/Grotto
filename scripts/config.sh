@@ -46,7 +46,7 @@ NC='\033[0m'
 info()    { echo -e "${BLUE}[INFO]${NC}  $*"; }
 success() { echo -e "${GREEN}[OK]${NC}    $*"; }
 warn()    { echo -e "${YELLOW}[WARN]${NC}  $*"; }
-error()   { echo -e "${RED}[ERROR]${NC} $*"; exit 1; }
+error()   { echo -e "${RED}[ERROR]${NC} $*" >&2; exit 1; }
 
 wait_for() {
     local name="$1"
@@ -77,7 +77,7 @@ read_api_key() {
         sleep 3
     done
 
-    grep -oP '(?<=<ApiKey>)[^<]+' "$config_file"
+    grep -oP '(?<=<ApiKey>)[^<]+' "$config_file" || error "No API key in $config_file"
 }
 
 # ------------------------------------------------------------------------------
@@ -89,6 +89,9 @@ echo "======================================"
 echo "  Media Server Stack — Wiring"
 echo "======================================"
 echo ""
+
+[ -z "${QBIT_PASS:-}" ] && error "QBIT_PASS is not set in .env"
+[[ "$QBIT_PASS" == changeme* ]] && error "QBIT_PASS in .env is still the public example. Set your own."
 
 # ------------------------------------------------------------------------------
 #  Wait for all services
@@ -147,14 +150,12 @@ qbit_authenticate() {
     local status
 
     # 1. The permanent password from .env — the expected path on any re-run.
-    if [ -n "${QBIT_PASS:-}" ]; then
-        status=$(qbit_login "$QBIT_PASS")
-        if [[ "$status" == "200" || "$status" == "204" ]]; then
-            success "Authenticated with QBIT_PASS from .env"
-            return 0
-        fi
-        [ "$status" = "403" ] && clear_qbit_ban
+    status=$(qbit_login "$QBIT_PASS")
+    if [[ "$status" == "200" || "$status" == "204" ]]; then
+        success "Authenticated with QBIT_PASS from .env"
+        return 0
     fi
+    [ "$status" = "403" ] && clear_qbit_ban
 
     # 2. The temporary password from the container log — first run only.
     local temp_pass
@@ -180,7 +181,8 @@ qbit_authenticate() {
 
     echo ""
     warn "qBittorrent returned HTTP ${status:-000} (expected 200 or 204)"
-    error "qBittorrent authentication failed. Check QBIT_USER and QBIT_PASS in .env"
+    error "qBittorrent authentication failed. Check QBIT_USER and QBIT_PASS in .env.
+  If you changed QBIT_PASS, set the same password in qBittorrent's own settings first."
 }
 
 qbit_authenticate
@@ -202,28 +204,23 @@ qbit_authenticate
 echo ""
 info "Hardening qBittorrent WebUI auth..."
 
-if [ -z "${QBIT_PASS:-}" ]; then
-    warn "QBIT_PASS is not set in .env — skipping"
-    warn "qBittorrent will keep regenerating a temporary password on each restart,"
-    warn "which will break the download client connections below."
+QBIT_PREFS=$(jq -n --arg pass "$QBIT_PASS" \
+    '{web_ui_password: $pass, bypass_auth_subnet_whitelist_enabled: false}')
+
+QB_STATUS=$(curl -s \
+    -o /dev/null \
+    -w "%{http_code}" \
+    -b "$QBIT_COOKIES" \
+    -H "Referer: http://${SERVER_IP}:${QBIT_PORT}" \
+    --data-urlencode "json=${QBIT_PREFS}" \
+    "http://${SERVER_IP}:${QBIT_PORT}/api/v2/app/setPreferences" \
+    2>/dev/null || true)
+
+if [[ "$QB_STATUS" == "200" || "$QB_STATUS" == "204" ]]; then
+    success "Permanent password set, and nobody gets in without it"
 else
-    QBIT_PREFS=$(jq -n --arg pass "$QBIT_PASS" \
-        '{web_ui_password: $pass, bypass_auth_subnet_whitelist_enabled: false}')
-
-    QB_STATUS=$(curl -s \
-        -o /dev/null \
-        -w "%{http_code}" \
-        -b "$QBIT_COOKIES" \
-        -H "Referer: http://${SERVER_IP}:${QBIT_PORT}" \
-        --data-urlencode "json=${QBIT_PREFS}" \
-        "http://${SERVER_IP}:${QBIT_PORT}/api/v2/app/setPreferences" \
-        2>/dev/null || echo "000")
-
-    if [[ "$QB_STATUS" == "200" || "$QB_STATUS" == "204" ]]; then
-        success "Permanent password set — it now survives container restarts"
-    else
-        warn "setPreferences returned HTTP ${QB_STATUS} — WebUI auth left unchanged"
-    fi
+    error "qBittorrent didn't take the new settings (HTTP ${QB_STATUS}).
+  Its password may still be skipped for some addresses."
 fi
 
 # ------------------------------------------------------------------------------
@@ -246,33 +243,51 @@ success "Prowlarr: ${PROWLARR_KEY:0:8}..."
 #  Adding things to Sonarr, Radarr and Prowlarr
 # ------------------------------------------------------------------------------
 
-# Usage: add <what> <url> <api key> <json>
-# Something that is already there is left alone. Anything else that goes wrong
-# stops the script, because the stack wouldn't work.
-add() {
-    local what="$1" url="$2" key="$3" json="$4"
-    local reply status
-
-    reply=$(curl -s -w '\n%{http_code}' -X POST "$url" \
-        -H "X-Api-Key: ${key}" \
+# Usage: request <method> <url> <api key> [json]
+# Leaves the answer in $reply and $status.
+request() {
+    reply=$(curl -s -w '\n%{http_code}' -X "$1" "$2" \
+        -H "X-Api-Key: $3" \
         -H "Content-Type: application/json" \
-        --data-binary "$json" || true)
+        ${4:+--data-binary "$4"} || true)
     status="${reply##*$'\n'}"
     reply="${reply%$'\n'*}"
+}
 
-    if [[ "$status" == 2* ]]; then
-        success "$what"
-    elif grep -qiE 'should be unique|already configured' <<< "$reply"; then
-        warn "Already there: ${what}"
-    else
-        error "${what} failed (HTTP ${status}):
-$(jq -r '.[]?.errorMessage // .message // .' <<< "$reply" 2>/dev/null || echo "$reply")"
+# Usage: add <what> <url> <api key> <json>
+# Something that is already there gets the address and login it should have, and
+# keeps the rest of its settings. Anything that goes wrong stops the script,
+# because the stack wouldn't work.
+add() {
+    local what="$1" url="$2" key="$3" json="$4"
+    local reply status fixed result="$1"
+
+    request POST "$url" "$key" "$json"
+
+    if grep -qi 'already configured' <<< "$reply"; then
+        success "Already there: ${what}"
+        return
     fi
+    if grep -qi 'should be unique' <<< "$reply"; then
+        result="Updated: ${what}"
+        request GET "$url" "$key"
+        fixed=$(jq -e --argjson new "$json" '
+            ($new.fields | map(select(.name | test("categor"; "i") | not)
+                | {(.name): .value}) | add) as $ours
+            | first(.[] | select((.name | ascii_downcase) == ($new.name | ascii_downcase)))
+            | .fields |= map(.name as $n | if $ours | has($n) then .value = $ours[$n] else . end)
+        ' <<< "$reply") || error "${what} is there but can't be read (HTTP ${status})"
+        request PUT "${url}/$(jq .id <<< "$fixed")" "$key" "$fixed"
+    fi
+
+    [[ "$status" == 2* ]] || error "${what} failed (HTTP ${status}):
+$(jq -r '.[]?.errorMessage // .message // .' <<< "$reply" 2>/dev/null || echo "$reply")"
+    success "$result"
 }
 
 # Usage: qbit_client <category field> <category>
 qbit_client() {
-    jq -n --arg user "$QBIT_USER" --arg pass "${QBIT_PASS:-}" \
+    jq -n --arg user "$QBIT_USER" --arg pass "$QBIT_PASS" \
         --argjson port "$QBIT_PORT" --arg field "$1" --arg category "$2" '{
             name: "qBittorrent",
             implementation: "QBittorrent",
