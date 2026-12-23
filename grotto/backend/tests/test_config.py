@@ -28,3 +28,9 @@ def test_production_refuses_an_example_secret(production, monkeypatch, name, val
     monkeypatch.setenv(name, value)
     with pytest.raises(RuntimeError, match=name):
         production()
+
+
+@pytest.mark.parametrize(("value", "expected"), [("", None), ("4", 4)])
+def test_a_quality_profile_can_be_left_empty(production, monkeypatch, value, expected):
+    monkeypatch.setenv("SONARR_QUALITY_PROFILE_ID", value)
+    assert production().SONARR_QUALITY_PROFILE_ID == expected

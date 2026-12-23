@@ -177,6 +177,8 @@ class Settings(BaseSettings):
     class Config:
         env_file = ENV_FILE
         case_sensitive = True
+        # Compose passes a setting left out of .env as an empty string.
+        env_ignore_empty = True
         # A setting that has been removed must not stop the app on an old .env.
         extra = "ignore"
 
