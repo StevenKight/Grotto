@@ -16,7 +16,12 @@ from app.config import get_settings
 from app.services import known_titles
 from app.services import search as search_service
 from app.services.indexer_check import checks
-from app.services.library import LibraryUnavailableError, release_cache, search_cache
+from app.services.library import (
+    LibraryUnavailableError,
+    ServerLibrary,
+    release_cache,
+    search_cache,
+)
 from app.services.popular import popular_so_far, refresh_popular
 from app.services.prowlarr import normal_name, release_name
 from app.services.search import (
@@ -531,6 +536,26 @@ class TestFansubReleases:
         shoko.replace("GET", f"{SHOKO_URL}/Series/AniDB/Search", status=500)
         await refresh_popular()
         assert [t.title for t in popular_so_far()] == ["Solo Leveling", "Some Show"]
+
+    async def test_a_name_two_shows_fit_is_kept_on_neither(self, shoko):
+        shoko.replace(
+            "GET",
+            f"{SONARR_URL}/series/lookup",
+            json=[
+                {"tvdbId": 7, "title": "Yu Yu Hakusho"},
+                {"tvdbId": 6, "title": "Yu Yu Hakusho", "seriesType": "anime"},
+            ],
+        )
+        names = [
+            {"Name": "Yuu Yuu Hakusho", "Language": "x-jat", "Type": "Main"},
+            {"Name": "Yu Yu Hakusho", "Language": "en", "Type": "Official"},
+        ]
+        shoko.add("GET", f"{SHOKO_URL}/Series/AniDB/Search", json={"List": [{"Titles": names}]})
+        title = await ServerLibrary().title_for_release(
+            release_name(release("[Group] Yuu Yuu Hakusho - 05 (1080p)", category=5040))
+        )
+        assert title.external_id == 7
+        assert title.aliases == []
 
     async def test_without_shoko_the_rest_still_works(self, shoko):
         shoko.add("GET", f"{SHOKO_URL}/Series/AniDB/Search", status=500)

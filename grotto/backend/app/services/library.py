@@ -650,22 +650,30 @@ class ServerLibrary:
             titles = [title_from_movie(movie) for movie in found]
             return _first_match(titles, [release])
 
-        title = None if release.unsure else self._match_series(release.name, [release])
+        title = None
+        if not release.unsure:
+            title, _ = self._match_series(release.name, [release])
         if title is None:
             names = ShokoClient().anime_titles(release.name)
             if names:
                 known_as = [replace(release, name=name) for name in names]
-                title = self._match_series(names[0], known_as)
-                # Kept, so the release still matches while Shoko is down.
-                if title is not None and normal_name(release.name) not in map(
+                title, only = self._match_series(names[0], known_as)
+                # Kept, so the release still matches while Shoko is down. Not when
+                # another show fits too: the name would be stuck on a guess.
+                if title is not None and only and normal_name(release.name) not in map(
                     normal_name, (title.title, *title.aliases)
                 ):
                     title.aliases.append(release.name)
         return title
 
-    def _match_series(self, term: str, releases: list[ReleaseName]) -> Title | None:
-        found = self.sonarr.search_series(term)
-        return _first_match([title_from_series(s) for s in found], releases)
+    def _match_series(
+        self, term: str, releases: list[ReleaseName]
+    ) -> tuple[Title | None, bool]:
+        """The first show these releases name, and whether no other one does."""
+        titles = [title_from_series(s) for s in self.sonarr.search_series(term)]
+        first = _first_match(titles, releases)
+        others = [t for t in titles if first and t.key != first.key]
+        return first, _first_match(others, releases) is None
 
     async def with_episodes(self, entry: LibraryEntry) -> AvailabilitySnapshot:
         """
