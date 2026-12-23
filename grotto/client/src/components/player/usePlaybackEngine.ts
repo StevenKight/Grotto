@@ -10,8 +10,8 @@ import type { PlayStart } from '@/api'
  * component is only layout and input. Three jobs:
  *
  * 1. **Attach the source.** A direct-play URL goes straight on the element.
- *    An HLS playlist needs hls.js, except on Safari, which plays HLS natively
- *    and does it better than a JavaScript player can.
+ *    An HLS playlist goes through hls.js, or straight on the element in the
+ *    few browsers hls.js can't run in.
  * 2. **Mirror the element's state into React.** The `<video>` element is the
  *    source of truth for time, duration, and whether it is playing - reading
  *    it through events rather than keeping a parallel copy is what stops the
@@ -190,11 +190,10 @@ export function usePlaybackEngine(
     }
 
     if (payload.mode === 'hls') {
-      // Safari plays HLS natively and does it better than hls.js can - it has
-      // the hardware decoder. Everywhere else needs the JavaScript player.
-      if (video.canPlayType('application/vnd.apple.mpegurl')) {
-        video.src = payload.url
-      } else if (Hls.isSupported()) {
+      // hls.js first, even where the browser plays HLS itself: Chrome's own
+      // player misses the exact spot on a jump, and converts the start of the
+      // film on a resume. An iPhone too old for hls.js has only its own.
+      if (Hls.isSupported()) {
         const hls = new Hls({
           // The segments are transcoded on demand, so the first one of a
           // fresh seek takes as long as ffmpeg takes. The defaults give up
@@ -220,6 +219,8 @@ export function usePlaybackEngine(
         })
         hls.loadSource(payload.url)
         hls.attachMedia(video)
+      } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
+        video.src = payload.url
       } else {
         fail("This browser can't play the converted stream.")
       }
