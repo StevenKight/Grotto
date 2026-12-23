@@ -6,12 +6,13 @@ and what may say a title isn't there.
 """
 
 from datetime import timedelta
+from types import SimpleNamespace
 
 import pytest
 
 from app.config import get_settings
 from app.db.models import utcnow
-from app.services import indexer_check, known_titles
+from app.services import indexer_check, known_titles, library
 from app.services.indexer_check import checks
 from app.services.library import Title
 from app.services.prowlarr import ProwlarrClient
@@ -137,11 +138,66 @@ class TestShortNames:
         searches.found = {"Up": unrelated(), "Up 2020": [release("Up.2020.1080p")]}
         assert await self.check(movie(1, "Up")) == "available"
 
+    show = Title(namespace="tv", external_id=1, kind="show", title="Her", year=2020)
+
     async def test_a_show_is_narrowed_by_its_first_season(self, searches):
+        # Many releases don't say "S01", so finding none under it proves nothing.
         searches.found = {"Her": unrelated()}
-        show = Title(namespace="tv", external_id=1, kind="show", title="Her", year=2020)
-        assert await self.check(show) == "not_found"
+        assert await self.check(self.show) == "unknown"
         assert searches == ["Her", "Her S01"]
+
+    async def test_a_show_found_with_its_first_season(self, searches):
+        searches.found = {"Her": unrelated(), "Her S01": [release("Her.S01.1080p")]}
+        assert await self.check(self.show) == "available"
+
+    async def test_a_show_missing_from_a_page_with_room_is_not_found(self, searches):
+        searches.found = {"Her": unrelated(99)}
+        assert await self.check(self.show) == "not_found"
+        assert searches == ["Her"]
+
+    @pytest.mark.parametrize("common", ["Monster", "Monsutaa"])
+    async def test_one_name_of_an_anime_that_cant_say_is_enough(
+        self, searches, mock_requests, monkeypatch, common
+    ):
+        monkeypatch.setattr(get_settings(), "SHOKO_API_KEY", "test-shoko-key")
+        names = [
+            {"Name": "Monster", "Language": "en", "Type": "Official"},
+            {"Name": "Monsutaa", "Language": "x-jat", "Type": "Main"},
+        ]
+        mock_requests.add(
+            "GET", f"{SHOKO_URL}/Series/AniDB/Search", json={"List": [{"Titles": names}]}
+        )
+        searches.found = {common: unrelated()}
+        title = Title(namespace="tv", external_id=2, kind="anime", title="Monster")
+        assert await self.check(title) == "unknown"
+        assert {"Monster", "Monsutaa", f"{common} S01"} == set(searches)
+
+    async def test_cant_say_is_remembered_longer_than_a_failure(
+        self, searches, monkeypatch
+    ):
+        now = [1000.0]
+        monkeypatch.setattr(library, "time", SimpleNamespace(monotonic=lambda: now[0]))
+        search = ProwlarrClient.search
+
+        def down_for_one(self, term, *args, **kwargs):
+            if term == "Down":
+                raise ValueError("broken")
+            return search(self, term, *args, **kwargs)
+
+        monkeypatch.setattr(ProwlarrClient, "search", down_for_one)
+        searches.found = {"Her": unrelated()}
+        titles = [self.show, movie(2, "Down")]
+
+        async def asked_again() -> list[str]:
+            states = await checks.ask(titles)
+            await finish()
+            return [states[t.key] for t in titles]
+
+        await asked_again()
+        now[0] += 61
+        assert await asked_again() == ["unknown", "checking"]
+        now[0] += 3600
+        assert await asked_again() == ["checking", "checking"]
 
 
 class TestAnswers:

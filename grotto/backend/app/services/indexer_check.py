@@ -51,6 +51,9 @@ MISSING_FOR = timedelta(hours=6)
 ABANDONED_SECONDS = 10
 # How soon to try again after Prowlarr or Shoko couldn't be asked.
 FAILED_SECONDS = 60
+# How long before trying again a title the searches couldn't settle: an anime
+# can take eight of them.
+UNSURE_SECONDS = 3600
 # How long a search term's own search is good for.
 TERM_SECONDS = 900
 # The most other names an anime is searched under.
@@ -258,7 +261,7 @@ class CheckQueue:
 
         if found is None:
             logger.info(f"'{title.title}' is too common a name to say it isn't there")
-            self._failed.set(title.key, True, FAILED_SECONDS)
+            self._failed.set(title.key, True, UNSURE_SECONDS)
             return
 
         now = utcnow()
@@ -280,7 +283,12 @@ def _names_it(title: Title, releases: list[ReleaseName]) -> bool:
 
 
 async def _look_for(title: Title, name: str, categories: list[int]) -> bool | None:
-    """Whether searching one of its names turns a title up. None if it can't say."""
+    """
+    Whether searching one of its names turns a title up. None if it can't say.
+
+    After a full page, a show's "S01" search can only prove it is there: many
+    releases don't say "S01".
+    """
     releases, full = await _search(name, categories)
     if _names_it(title, releases):
         return True
@@ -290,6 +298,7 @@ async def _look_for(title: Title, name: str, categories: list[int]) -> bool | No
         releases, full = await _search(f"{name} {narrower}", categories)
         if _names_it(title, releases):
             return True
+        full = full or title.is_series
     return None if full else False
 
 
