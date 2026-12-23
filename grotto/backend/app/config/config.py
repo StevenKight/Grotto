@@ -137,8 +137,7 @@ class Settings(BaseSettings):
     # Seconds per HLS segment. Short enough that seeking lands quickly,
     # long enough that a 2-hour film isn't thousands of files.
     HLS_SEGMENT_SECONDS: int = 6
-    # How long one ffmpeg transcode may sit idle - nobody has asked for a
-    # segment - before it is killed and its cache swept.
+    # How long a converted segment is kept after somebody last asked for it.
     HLS_IDLE_TIMEOUT_SECONDS: int = 120
     # How long a signed stream URL stays valid. The plan's 6 hours: long
     # enough to cover a film without re-signing, short enough that a URL

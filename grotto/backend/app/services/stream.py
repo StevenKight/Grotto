@@ -39,7 +39,6 @@ import hashlib
 import hmac
 import os
 import re
-import shutil
 import subprocess
 import time
 from dataclasses import dataclass
@@ -93,6 +92,9 @@ SOFTWARE_ENCODER = "libx264"
 # How long one segment transcode gets. A six-second segment that takes two
 # minutes means something is badly wrong, and the client has given up anyway.
 SEGMENT_TIMEOUT_SECONDS = 120
+
+# How long the cache keeps anything that isn't a segment.
+SUBTITLE_KEEP_SECONDS = 86400
 
 # Segments are named by their index so the playlist and the cache agree
 # without storing a manifest.
@@ -870,6 +872,7 @@ class HlsService:
         suffix = "" if audio_index is None else f"-a{audio_index}"
         path = self.segment_path(str(file.id), f"{quality}{suffix}", index)
         if path.exists() and path.stat().st_size > 0:
+            path.touch()  # The sweep takes the ones not asked for lately.
             return path
 
         async with lock_for(str(path)):
@@ -1076,26 +1079,26 @@ class HlsService:
 
     def sweep(self) -> int:
         """
-        Delete cached segments nothing has asked for recently.
+        Delete what nothing has asked for recently.
 
-        Called by the cleanup job. The cache is pure derived data, so there is
-        nothing to preserve: the worst a wrong sweep costs is one segment's
-        worth of ffmpeg.
+        Called by the cleanup job. Each segment goes by its own age, or a film
+        would keep all of its own until it ends, which can be as much as the
+        film itself. The cache is pure derived data, so there is nothing to
+        preserve: the worst a wrong sweep costs is one segment's worth of
+        ffmpeg.
         """
-        if not self.cache_dir.exists():
-            return 0
-
-        cutoff = time.time() - get_settings().HLS_IDLE_TIMEOUT_SECONDS
+        now = time.time()
+        idle = get_settings().HLS_IDLE_TIMEOUT_SECONDS
         removed = 0
-        for file_dir in self.cache_dir.iterdir():
-            if not file_dir.is_dir():
-                continue
-            newest = 0.0
-            for segment in file_dir.rglob(f"*{SEGMENT_SUFFIX}"):
-                newest = max(newest, segment.stat().st_mtime)
-            if newest and newest < cutoff:
-                shutil.rmtree(file_dir, ignore_errors=True)
-                removed += 1
+        for path in self.cache_dir.rglob("*"):
+            # Subtitles are small, and slow to read out of a large file again.
+            keep = idle if path.suffix == SEGMENT_SUFFIX else SUBTITLE_KEEP_SECONDS
+            try:
+                if path.is_file() and path.stat().st_mtime < now - keep:
+                    path.unlink()
+                    removed += 1
+            except FileNotFoundError:
+                continue  # Half-written ones are renamed when they are done.
         return removed
 
 

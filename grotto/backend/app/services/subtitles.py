@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import os
 import re
 import subprocess
 from pathlib import Path
@@ -299,9 +300,13 @@ class SubtitleService:
         Where one converted track is kept.
 
         Named by what the track is rather than its place in the menu, which
-        moves when Bazarr adds another file.
+        moves when Bazarr adds another file. And by when a sidecar was written,
+        because Bazarr replaces a bad one with a better one of the same name.
         """
-        source = f"{file.path}:{track.get('path') or track.get('index')}"
+        sidecar = track.get("path")
+        source = f"{file.path}:{sidecar or track.get('index')}"
+        if sidecar and os.path.exists(sidecar):
+            source += f":{os.stat(sidecar).st_mtime_ns}"
         digest = hashlib.sha256(source.encode("utf-8")).hexdigest()[:16]
         return self.cache_dir / f"{file.id}-{digest}.vtt"
 

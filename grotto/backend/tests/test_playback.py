@@ -12,6 +12,7 @@ subprocess that feeds it.
 """
 
 import asyncio
+import os
 import subprocess
 import threading
 import time
@@ -632,6 +633,34 @@ class TestSegmentsMadeTogether:
         await self.make(range(24))
         assert ffmpeg["runs"] == 24
         assert 1 < ffmpeg["most"] <= 8
+
+
+class TestSweep:
+    def test_each_segment_goes_by_its_own_age(self, monkeypatch, tmp_path):
+        """A film being watched must not keep what was watched an hour ago."""
+        monkeypatch.setattr(get_settings(), "HLS_CACHE_DIR", str(tmp_path))
+        hour_ago = time.time() - 3600
+
+        def cached(name, modified):
+            path = tmp_path / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"x")
+            os.utime(path, (modified, modified))
+            return path
+
+        watched = cached("movie-1-1/original/000000.ts", hour_ago)
+        current = cached("movie-1-1/original/000009.ts", time.time())
+        subtitles = cached("subtitles/movie-1-1-a.vtt", hour_ago)
+        forgotten = cached("subtitles/movie-2-1-b.vtt", hour_ago - 86400)
+
+        assert HlsService().sweep() == 2
+        assert [p.exists() for p in (watched, current, subtitles, forgotten)] == [
+            False, True, True, False,
+        ]
+
+    def test_nothing_cached_yet_is_fine(self, monkeypatch, tmp_path):
+        monkeypatch.setattr(get_settings(), "HLS_CACHE_DIR", str(tmp_path / "none"))
+        assert HlsService().sweep() == 0
 
 
 class TestTurns:
@@ -1303,6 +1332,14 @@ class TestSubtitleRoute:
         assert response.text.startswith("WEBVTT")
         assert "00:00:01.500 --> 00:00:04.000" in response.text
         assert "Wake up, Neo." in response.text
+
+        # Bazarr replaces a bad sidecar with a better one of the same name.
+        Path(with_sidecar).write_text(
+            "1\n00:00:02,500 --> 00:00:04,000\nFollow the white rabbit.\n"
+        )
+        os.utime(with_sidecar, (1, 1))
+        response = await client.get(payload["subtitle_tracks"][0]["url"])
+        assert "Follow the white rabbit." in response.text
 
     async def test_a_track_that_does_not_exist_is_a_404(
         self, client, user_headers, with_sidecar
