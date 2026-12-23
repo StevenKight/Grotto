@@ -265,8 +265,8 @@ class RefreshToken(Base):
 
     Refresh tokens are opaque random strings stored only as a hash. They live
     in an httpOnly cookie and are rotated on every use: redeeming one revokes
-    it and issues a replacement. A token that is presented after it was
-    already revoked means the cookie leaked, so the whole family of tokens for
+    it and issues a replacement. A token that is presented well after
+    it was redeemed means the cookie leaked, so the whole family of tokens for
     that user is revoked.
 
     Attributes:
@@ -275,7 +275,7 @@ class RefreshToken(Base):
         token_hash: SHA-256 digest of the token. The token is never stored.
         expires_at: When the token stops being redeemable.
         created_at: When the token was issued.
-        revoked_at: When the token was revoked, or None while it is live.
+        revoked_at: When the token was redeemed, or None while it is live.
     """
 
     __tablename__ = "refresh_tokens"
@@ -288,11 +288,6 @@ class RefreshToken(Base):
     expires_at = Column(DateTime, nullable=False)
     created_at = Column(DateTime, default=func.now(), nullable=False)
     revoked_at = Column(DateTime, nullable=True)
-
-    @property
-    def is_active(self) -> bool:
-        """True when the token has neither been revoked nor expired."""
-        return self.revoked_at is None and self.expires_at > utcnow()
 
     def revoke(self):
         """Mark the token as revoked so it can never be redeemed again."""

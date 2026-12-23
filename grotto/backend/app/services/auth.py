@@ -12,8 +12,8 @@ Two kinds of token are issued:
 - **Refresh tokens** are opaque random strings that live for 30 days in an
   httpOnly cookie and are stored only as a hash. They rotate on every use, so
   a redeemed token is immediately revoked and replaced. Presenting a token
-  that was already revoked means the cookie leaked, and every refresh token
-  for that user is revoked in response.
+  that was redeemed a while ago means the cookie leaked, and every refresh
+  token for that user is deleted in response.
 
 Example:
     from app.services.auth import create_access_token, issue_refresh_token
@@ -27,7 +27,7 @@ from datetime import UTC, datetime, timedelta
 
 from fastapi import Response
 from jose import jwt
-from sqlalchemy import select, update
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
@@ -37,6 +37,10 @@ from app.utils.security import generate_token, hash_token
 
 settings = get_settings()
 logger = setup_logger(__name__)
+
+# How long a redeemed refresh token still works. Browser tabs share one cookie,
+# so two that wake up together both send it.
+REUSE_GRACE = timedelta(seconds=30)
 
 
 class RefreshTokenError(Exception):
@@ -105,9 +109,10 @@ async def rotate_refresh_token(db: AsyncSession, token: str | None) -> tuple[Use
     Redeem a refresh token and issue its replacement.
 
     The presented token is revoked and a fresh one is issued in the same
-    transaction. A token that is unknown, expired, or already revoked is
-    rejected; in the already-revoked case every refresh token for that user is
-    revoked too, since a revoked token in the wild means the cookie leaked.
+    transaction. A token that is unknown or expired is rejected. So is one that
+    was redeemed before, and every refresh token for that user goes with it,
+    since that means the cookie leaked. Except moments after it was redeemed:
+    then it is another tab that sent the same cookie, and gets its own.
 
     Args:
         db: Database session. The caller commits.
@@ -130,7 +135,7 @@ async def rotate_refresh_token(db: AsyncSession, token: str | None) -> tuple[Use
     if stored is None:
         raise RefreshTokenError("Unknown refresh token")
 
-    if stored.revoked_at is not None:
+    if stored.revoked_at is not None and stored.revoked_at < utcnow() - REUSE_GRACE:
         # The token was already redeemed. Treat the whole family as burned.
         logger.warning(
             f"Reused refresh token for user {stored.user_id}; revoking all tokens"
@@ -139,7 +144,7 @@ async def rotate_refresh_token(db: AsyncSession, token: str | None) -> tuple[Use
         await db.commit()
         raise RefreshTokenError("Refresh token has already been used")
 
-    if not stored.is_active:
+    if stored.expires_at <= utcnow():
         raise RefreshTokenError("Refresh token has expired")
 
     result = await db.execute(select(User).filter(User.id == stored.user_id))
@@ -154,7 +159,10 @@ async def rotate_refresh_token(db: AsyncSession, token: str | None) -> tuple[Use
 
 async def revoke_refresh_token(db: AsyncSession, token: str | None) -> None:
     """
-    Revoke a single refresh token, if it exists and is still live.
+    Revoke a single refresh token, if it exists.
+
+    Deleted rather than marked, because a marked one was redeemed and still
+    works for REUSE_GRACE.
 
     Used on logout. A token that is missing or unknown is ignored, so logging
     out twice is harmless.
@@ -166,27 +174,20 @@ async def revoke_refresh_token(db: AsyncSession, token: str | None) -> None:
     if not token:
         return
 
-    result = await db.execute(
-        select(RefreshToken).filter(RefreshToken.token_hash == hash_token(token))
+    await db.execute(
+        delete(RefreshToken).where(RefreshToken.token_hash == hash_token(token))
     )
-    stored = result.scalar_one_or_none()
-    if stored is not None:
-        stored.revoke()
 
 
 async def revoke_user_refresh_tokens(db: AsyncSession, user_id: int) -> None:
     """
-    Revoke every live refresh token belonging to a user.
+    Revoke every refresh token belonging to a user, by deleting them.
 
     Args:
         db: Database session. The caller commits.
         user_id: The user whose tokens should be revoked.
     """
-    await db.execute(
-        update(RefreshToken)
-        .where(RefreshToken.user_id == user_id, RefreshToken.revoked_at.is_(None))
-        .values(revoked_at=utcnow())
-    )
+    await db.execute(delete(RefreshToken).where(RefreshToken.user_id == user_id))
 
 
 # ---------------------------------------------------------------------------

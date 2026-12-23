@@ -190,7 +190,12 @@ async def test_reusing_a_refresh_token_revokes_every_token(client, db, make_user
     assert first.status_code == 200
     rotated = client.cookies.get(COOKIE)
 
-    # Someone replays the old cookie.
+    # Later, someone replays the old cookie.
+    redeemed = await db.scalar(
+        select(RefreshToken).filter(RefreshToken.revoked_at.is_not(None))
+    )
+    redeemed.revoked_at = utcnow() - timedelta(minutes=1)
+    await db.commit()
     set_refresh_cookie(client, stolen)
     replay = await client.post("/api/auth/refresh")
     assert replay.status_code == 401
@@ -204,7 +209,24 @@ async def test_reusing_a_refresh_token_revokes_every_token(client, db, make_user
     result = await db.execute(
         select(RefreshToken).filter(RefreshToken.user_id == user.id)
     )
-    assert all(token.revoked_at is not None for token in result.scalars().all())
+    assert result.scalars().all() == []
+
+
+async def test_two_tabs_refreshing_at_once_both_stay_signed_in(client, make_user):
+    await make_user(email="watcher@example.com", username="watcher")
+    await client.post(
+        "/api/auth/login",
+        json={"email": "watcher@example.com", "password": PASSWORD},
+    )
+    shared = client.cookies.get(COOKIE)
+
+    assert (await client.post("/api/auth/refresh")).status_code == 200
+    first = client.cookies.get(COOKIE)
+    set_refresh_cookie(client, shared)
+    assert (await client.post("/api/auth/refresh")).status_code == 200
+
+    set_refresh_cookie(client, first)
+    assert (await client.post("/api/auth/refresh")).status_code == 200
 
 
 async def test_refresh_rejects_an_expired_token(client, db, make_user):

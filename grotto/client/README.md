@@ -84,6 +84,12 @@ This reads `../backend/openapi.yaml` (written automatically on backend startup) 
 npm run lint
 ```
 
+## Tests
+
+```bash
+npm test
+```
+
 ## Further Information
 
 - [React](https://react.dev/)
