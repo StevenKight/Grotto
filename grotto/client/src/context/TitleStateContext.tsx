@@ -256,8 +256,7 @@ export function TitleStateProvider({ children }: { children: ReactNode }) {
         item,
         { scope: 'title' },
         <>
-          Requested <strong>{item.title}</strong>. We&rsquo;ll let you know when
-          it&rsquo;s ready.
+          Requested <strong>{item.title}</strong>.
         </>,
       ).catch(() => {}),
     [send],

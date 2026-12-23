@@ -72,7 +72,7 @@ async def sweep_segments_pass() -> None:
     """Delete HLS segments nobody has asked for lately."""
     swept = await asyncio.to_thread(HlsService().sweep)
     if swept:
-        logger.info(f"Swept {swept} idle HLS cache director{'y' if swept == 1 else 'ies'}")
+        logger.info(f"Swept {swept} idle file(s) from the HLS cache")
 
 
 @asynccontextmanager

@@ -64,7 +64,7 @@ backend/
 
     Key environment variables:
 
-    - `DATABASE_URL`: The connection string for your PostgreSQL database (e.g., `postgresql://user:password@host:port/dbname`).
+    - `DB_NAME`, `DB_USER`, `DB_PASSWORD`, `DB_HOST`, `DB_PORT`: Your PostgreSQL database.
     - `SECRET_KEY`: A strong, unique secret key used for signing JWTs and other security purposes. Generate one using `openssl rand -hex 32`.
     - `ALGORITHM`: The algorithm used for JWTs (e.g., `HS256`).
     - `ACCESS_TOKEN_EXPIRE_MINUTES`: Expiration time for access tokens.
@@ -72,8 +72,12 @@ backend/
 
     Example `.env`:
     ```env
-    DATABASE_URL="postgresql://postgres:changethis@localhost:5432/appdb"
-    SECRET_KEY="your_very_strong_secret_key_here"
+    DB_NAME=appdb
+    DB_USER=postgres
+    DB_PASSWORD=changethis
+    DB_HOST=localhost
+    DB_PORT=5432
+    SECRET_KEY="change_me_to_a_random_secret"
     ALGORITHM="HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES=30
     CORS_ORIGINS="http://localhost:5173,http://127.0.0.1:5173"

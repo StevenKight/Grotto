@@ -18,17 +18,14 @@ What these guard, beyond "it returns 200":
 
 import asyncio
 import json
-import os
 import time
 from datetime import timedelta
 from urllib.parse import parse_qs, urlparse
 
 import pytest
-from sqlalchemy import select, text
-from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+from sqlalchemy import select
 
 from app.config import get_settings
-from app.db.database import Base
 from app.db.models import (
     REQUEST_CANCELLED,
     REQUEST_FAILED,
@@ -56,9 +53,6 @@ from tests.conftest import (
     sonarr_episode,
     sonarr_series,
 )
-
-# A throwaway database, wiped by the test that uses it. See test_migrations.py.
-POSTGRES_URL = os.environ.get("MIGRATION_TEST_DATABASE_URL", "")
 
 # A show the faked Sonarr knows about but doesn't have, so requesting it is a
 # real add rather than a no-op.
@@ -629,39 +623,22 @@ class TestQuota:
         assert (await self._request(client, other, 27208)).status_code == 200
 
 
-    @pytest.mark.skipif(not POSTGRES_URL, reason="MIGRATION_TEST_DATABASE_URL is not set")
-    async def test_requests_sent_together_cannot_beat_it(self, monkeypatch):
+    async def test_requests_sent_together_cannot_beat_it(
+        self, monkeypatch, postgres_sessions
+    ):
         """On Postgres, because SQLite in memory has only one connection."""
         monkeypatch.setattr(RequestService, "_send", lambda *_: time.sleep(0.2))
-        engine = create_async_engine(
-            POSTGRES_URL.replace("postgresql://", "postgresql+asyncpg://")
-        )
-        assert engine.url.database.endswith("_test"), "refusing to wipe this database"
-        sessions = async_sessionmaker(engine, expire_on_commit=False)
-
-        async def reset(conn):
-            await conn.execute(text("DROP SCHEMA public CASCADE"))
-            await conn.execute(text("CREATE SCHEMA public"))
-
         async def ask(user, tmdb_id):
-            async with sessions() as session:
+            async with postgres_sessions() as session:
                 await RequestService().create(session, user, ("movie", tmdb_id))
 
-        try:
-            async with engine.begin() as conn:
-                await reset(conn)
-                await conn.run_sync(Base.metadata.create_all)
-            async with sessions() as session:
-                user = User(email="a@b.c", username="a", hashed_password="x")
-                session.add(user)
-                await session.commit()
-            answers = await asyncio.gather(
-                *(ask(user, 27205 + n % 4) for n in range(10)), return_exceptions=True
-            )
-            async with engine.begin() as conn:
-                await reset(conn)
-        finally:
-            await engine.dispose()
+        async with postgres_sessions() as session:
+            user = User(email="a@b.c", username="a", hashed_password="x")
+            session.add(user)
+            await session.commit()
+        answers = await asyncio.gather(
+            *(ask(user, 27205 + n % 4) for n in range(10)), return_exceptions=True
+        )
         assert answers.count(None) == 3
         assert sum(isinstance(a, RequestQuotaError) for a in answers) == 7
 

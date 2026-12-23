@@ -44,7 +44,6 @@ os.environ.update(
         # test tightens them itself.
         "LOGIN_RATE_LIMIT": "1000",
         "REGISTER_RATE_LIMIT": "1000",
-        "PASSWORD_RESET_RATE_LIMIT": "1000",
         # Small enough that the quota tests don't have to make ten requests
         # to reach it. The quota test asserts against this number, not the
         # code default.
@@ -69,6 +68,7 @@ os.environ.update(
 import httpx  # noqa: E402
 import pytest  # noqa: E402
 import responses as responses_lib  # noqa: E402
+from sqlalchemy import text  # noqa: E402
 from sqlalchemy.ext.asyncio import (  # noqa: E402
     AsyncSession,
     async_sessionmaker,
@@ -137,6 +137,34 @@ async def db(session_factory):
     """A session for tests that need to touch the database directly."""
     async with session_factory() as session:
         yield session
+
+
+@pytest.fixture
+async def postgres_sessions():
+    """
+    Sessions on a real, empty Postgres, for tests of what SQLite can't do.
+
+    Wipes the throwaway database, which test_migrations.py says how to make.
+    """
+    url = os.environ.get("MIGRATION_TEST_DATABASE_URL", "")
+    if not url:
+        pytest.skip("MIGRATION_TEST_DATABASE_URL is not set")
+    engine = create_async_engine(url.replace("postgresql://", "postgresql+asyncpg://"))
+    assert engine.url.database.endswith("_test"), "refusing to wipe this database"
+
+    async def reset(conn):
+        await conn.execute(text("DROP SCHEMA public CASCADE"))
+        await conn.execute(text("CREATE SCHEMA public"))
+
+    try:
+        async with engine.begin() as conn:
+            await reset(conn)
+            await conn.run_sync(Base.metadata.create_all)
+        yield async_sessionmaker(engine, expire_on_commit=False)
+        async with engine.begin() as conn:
+            await reset(conn)
+    finally:
+        await engine.dispose()
 
 
 @pytest.fixture
@@ -269,7 +297,6 @@ def fake_sonarr(mock_requests):
         library: list[dict] | None = None,
         queue: list[dict] | None = None,
         episodes: list[dict] | None = None,
-        delete_status: int = 200,
         lookup: dict | None = None,
         add_status: int = 201,
         added: dict | None = None,
@@ -293,14 +320,6 @@ def fake_sonarr(mock_requests):
             json=episodes or [],
             status=200,
         )
-        for item in library:
-            mock_requests.add(
-                responses_lib.DELETE,
-                f"{SONARR_URL}/series/{item['id']}",
-                body="",
-                status=delete_status,
-            )
-
         # The request path: lookup by tvdb id, add, then monitor and search
         # specific episodes. `/series/lookup` is registered after `/series`
         # above because `responses` matches on the full path, not a prefix.
@@ -354,7 +373,6 @@ def fake_radarr(mock_requests):
     def _fake_radarr(
         library: list[dict] | None = None,
         queue: list[dict] | None = None,
-        delete_status: int = 200,
         lookup: dict | None = None,
         add_status: int = 201,
         added: dict | None = None,
@@ -372,14 +390,6 @@ def fake_radarr(mock_requests):
             json={"records": queue},
             status=200,
         )
-        for item in library:
-            mock_requests.add(
-                responses_lib.DELETE,
-                f"{RADARR_URL}/movie/{item['id']}",
-                body="",
-                status=delete_status,
-            )
-
         # The request path: lookup by tmdb id, then add.
         def look_up(request):
             tmdb_id = int(request.params["tmdbId"])

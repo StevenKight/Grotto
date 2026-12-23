@@ -94,10 +94,8 @@ def relevance_tier(text: str, term: str) -> int | None:
     """
     How well a name matches what was typed, or None if it doesn't.
 
-    The same four tiers the Sonarr/Radarr search has always ranked by
-    (``MediaClient._relevance_key``), with one addition: a word in the middle
-    of a title starting with the term beats the term merely appearing inside
-    it, because "bad" should find Breaking Bad before Badlands.
+    A word in the middle of a title starting with the term beats the term
+    merely appearing inside it.
 
     Returns:
         TIER_EXACT, TIER_STARTS, TIER_WORD, or TIER_CONTAINS - lower is a

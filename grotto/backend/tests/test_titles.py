@@ -604,7 +604,7 @@ class TestSeasons:
 
     async def test_unaired_episodes_are_upcoming(self, client, user_headers):
         """
-        An episode that hasn't aired gets "Notify me" rather than a Request
+        An episode that hasn't aired gets no Request
         button, so it can't be lumped in with missing.
         """
         response = await client.get(

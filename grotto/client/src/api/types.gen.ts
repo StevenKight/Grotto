@@ -332,60 +332,6 @@ export type CrewCredit = {
 };
 
 /**
- * DownloadStatusResponse
- */
-export type DownloadStatusResponse = {
-    /**
-     * Status
-     */
-    status: string;
-    /**
-     * Tracked Download State
-     */
-    tracked_download_state: string | null;
-    /**
-     * Tracked Download Status
-     */
-    tracked_download_status: string | null;
-    /**
-     * Title
-     */
-    title: string | null;
-    /**
-     * Size
-     */
-    size: number;
-    /**
-     * Size Remaining
-     */
-    size_remaining: number | null;
-    /**
-     * Time Remaining
-     */
-    time_remaining: string | null;
-    /**
-     * Estimated Completion
-     */
-    estimated_completion: string | null;
-    /**
-     * Protocol
-     */
-    protocol: string | null;
-    /**
-     * Download Client
-     */
-    download_client: string | null;
-    /**
-     * Indexer
-     */
-    indexer: string | null;
-    /**
-     * Error Message
-     */
-    error_message: string | null;
-};
-
-/**
  * EpisodeDetail
  *
  * One episode row in the detail page's season list.
@@ -627,130 +573,6 @@ export type Markers = {
 };
 
 /**
- * MediaResultResponse
- */
-export type MediaResultResponse = {
-    media_type: MediaType;
-    /**
-     * Id
-     */
-    id: number;
-    /**
-     * Title
-     */
-    title: string;
-    /**
-     * Monitored
-     */
-    monitored: boolean;
-    /**
-     * External Id
-     */
-    external_id: number;
-    /**
-     * Tmdb Id
-     */
-    tmdb_id: number | null;
-    /**
-     * Year
-     */
-    year: number | null;
-    /**
-     * Overview
-     */
-    overview: string | null;
-    /**
-     * Poster Url
-     */
-    poster_url: string | null;
-    /**
-     * Fanart Url
-     */
-    fanart_url: string | null;
-    /**
-     * Genres
-     */
-    genres: Array<string>;
-    /**
-     * Runtime
-     */
-    runtime: number | null;
-    /**
-     * Rating
-     */
-    rating: number | null;
-    /**
-     * Network
-     */
-    network: string | null;
-    /**
-     * Studio
-     */
-    studio: string | null;
-    download_status: DownloadStatusResponse | null;
-};
-
-/**
- * MediaSearchResultResponse
- */
-export type MediaSearchResultResponse = {
-    media_type: MediaType;
-    /**
-     * Title
-     */
-    title: string;
-    /**
-     * Year
-     */
-    year: number | null;
-    /**
-     * Overview
-     */
-    overview: string | null;
-    /**
-     * Already In Library
-     */
-    already_in_library: boolean;
-    /**
-     * External Id
-     */
-    external_id: number;
-    /**
-     * Poster Url
-     */
-    poster_url: string | null;
-    /**
-     * Fanart Url
-     */
-    fanart_url: string | null;
-    /**
-     * Genres
-     */
-    genres: Array<string>;
-    /**
-     * Runtime
-     */
-    runtime: number | null;
-    /**
-     * Rating
-     */
-    rating: number | null;
-    /**
-     * Network
-     */
-    network: string | null;
-    /**
-     * Studio
-     */
-    studio: string | null;
-};
-
-/**
- * MediaType
- */
-export type MediaType = 'series' | 'movie';
-
-/**
  * MessageResponse
  */
 export type MessageResponse = {
@@ -862,8 +684,7 @@ export type MyListPage = {
  * What follows the episode being played.
  *
  * Returned even when it isn't playable, because the end card has something
- * to say either way: a countdown when it's ready, and Request or Notify me
- * when it isn't.
+ * to say either way: a countdown when it's ready, and why not when it isn't.
  */
 export type NextEpisode = {
     /**
@@ -902,34 +723,6 @@ export type NextEpisode = {
 };
 
 /**
- * PasswordResetRequest
- *
- * Redeem a reset token and set a new password.
- */
-export type PasswordResetRequest = {
-    /**
-     * Token
-     */
-    token: string;
-    /**
-     * New Password
-     */
-    new_password: string;
-};
-
-/**
- * PasswordResetTokenRequest
- *
- * Request a reset token for an email address.
- */
-export type PasswordResetTokenRequest = {
-    /**
-     * Email
-     */
-    email: string;
-};
-
-/**
  * PlayRequest
  *
  * What to play.
@@ -960,7 +753,7 @@ export type PlayRequest = {
     /**
      * Audio Track
      *
-     * The ffmpeg stream index of the audio track to use. Only honoured on an HLS stream, where the server picks the track; direct play hands the browser the whole file and it chooses.
+     * The ffmpeg stream index of the audio track to use. Always an HLS stream, because a browser can't pick a track out of a whole file.
      */
     audio_track?: number | null;
 };
@@ -1180,7 +973,7 @@ export type QualityOption = {
     /**
      * Note
      *
-     * "Direct play", "Repackaged", or "Converted".
+     * "Direct play" or "Converted".
      */
     note: string;
     /**
@@ -1221,25 +1014,6 @@ export type RatingResponse = {
      * Value
      */
     value: number | null;
-};
-
-/**
- * RemoveMediaRequest
- */
-export type RemoveMediaRequest = {
-    media_type: MediaType;
-    /**
-     * Id
-     */
-    id: number;
-    /**
-     * Delete Files
-     */
-    delete_files?: boolean;
-    /**
-     * Add Exclusion
-     */
-    add_exclusion?: boolean;
 };
 
 /**
@@ -2094,56 +1868,6 @@ export type ReadUsersMeApiAuthMeGetResponses = {
 
 export type ReadUsersMeApiAuthMeGetResponse = ReadUsersMeApiAuthMeGetResponses[keyof ReadUsersMeApiAuthMeGetResponses];
 
-export type RequestPasswordResetApiAuthRequestPasswordResetPostData = {
-    body: PasswordResetTokenRequest;
-    path?: never;
-    query?: never;
-    url: '/api/auth/request-password-reset';
-};
-
-export type RequestPasswordResetApiAuthRequestPasswordResetPostErrors = {
-    /**
-     * Validation Error
-     */
-    422: HttpValidationError;
-};
-
-export type RequestPasswordResetApiAuthRequestPasswordResetPostError = RequestPasswordResetApiAuthRequestPasswordResetPostErrors[keyof RequestPasswordResetApiAuthRequestPasswordResetPostErrors];
-
-export type RequestPasswordResetApiAuthRequestPasswordResetPostResponses = {
-    /**
-     * Successful Response
-     */
-    200: MessageResponse;
-};
-
-export type RequestPasswordResetApiAuthRequestPasswordResetPostResponse = RequestPasswordResetApiAuthRequestPasswordResetPostResponses[keyof RequestPasswordResetApiAuthRequestPasswordResetPostResponses];
-
-export type ResetPasswordApiAuthResetPasswordPostData = {
-    body: PasswordResetRequest;
-    path?: never;
-    query?: never;
-    url: '/api/auth/reset-password';
-};
-
-export type ResetPasswordApiAuthResetPasswordPostErrors = {
-    /**
-     * Validation Error
-     */
-    422: HttpValidationError;
-};
-
-export type ResetPasswordApiAuthResetPasswordPostError = ResetPasswordApiAuthResetPasswordPostErrors[keyof ResetPasswordApiAuthResetPasswordPostErrors];
-
-export type ResetPasswordApiAuthResetPasswordPostResponses = {
-    /**
-     * Successful Response
-     */
-    200: MessageResponse;
-};
-
-export type ResetPasswordApiAuthResetPasswordPostResponse = ResetPasswordApiAuthResetPasswordPostResponses[keyof ResetPasswordApiAuthResetPasswordPostResponses];
-
 export type GetHomeApiHomeGetData = {
     body?: never;
     path?: never;
@@ -2526,110 +2250,6 @@ export type UpdatePreferencesApiMePreferencesPutResponses = {
 };
 
 export type UpdatePreferencesApiMePreferencesPutResponse = UpdatePreferencesApiMePreferencesPutResponses[keyof UpdatePreferencesApiMePreferencesPutResponses];
-
-export type SearchMediaApiMediaSearchGetData = {
-    body?: never;
-    path?: never;
-    query: {
-        /**
-         * Term
-         */
-        term: string;
-    };
-    url: '/api/media/search';
-};
-
-export type SearchMediaApiMediaSearchGetErrors = {
-    /**
-     * Validation Error
-     */
-    422: HttpValidationError;
-};
-
-export type SearchMediaApiMediaSearchGetError = SearchMediaApiMediaSearchGetErrors[keyof SearchMediaApiMediaSearchGetErrors];
-
-export type SearchMediaApiMediaSearchGetResponses = {
-    /**
-     * Response Search Media Api Media Search Get
-     *
-     * Successful Response
-     */
-    200: Array<MediaSearchResultResponse>;
-};
-
-export type SearchMediaApiMediaSearchGetResponse = SearchMediaApiMediaSearchGetResponses[keyof SearchMediaApiMediaSearchGetResponses];
-
-export type ListLibraryApiMediaLibraryGetData = {
-    body?: never;
-    path?: never;
-    query?: never;
-    url: '/api/media/library';
-};
-
-export type ListLibraryApiMediaLibraryGetResponses = {
-    /**
-     * Response List Library Api Media Library Get
-     *
-     * Successful Response
-     */
-    200: Array<MediaResultResponse>;
-};
-
-export type ListLibraryApiMediaLibraryGetResponse = ListLibraryApiMediaLibraryGetResponses[keyof ListLibraryApiMediaLibraryGetResponses];
-
-export type GetLibraryItemApiMediaLibraryMediaTypeIdGetData = {
-    body?: never;
-    path: {
-        media_type: MediaType;
-        /**
-         * Id
-         */
-        id: number;
-    };
-    query?: never;
-    url: '/api/media/library/{media_type}/{id}';
-};
-
-export type GetLibraryItemApiMediaLibraryMediaTypeIdGetErrors = {
-    /**
-     * Validation Error
-     */
-    422: HttpValidationError;
-};
-
-export type GetLibraryItemApiMediaLibraryMediaTypeIdGetError = GetLibraryItemApiMediaLibraryMediaTypeIdGetErrors[keyof GetLibraryItemApiMediaLibraryMediaTypeIdGetErrors];
-
-export type GetLibraryItemApiMediaLibraryMediaTypeIdGetResponses = {
-    /**
-     * Successful Response
-     */
-    200: MediaResultResponse;
-};
-
-export type GetLibraryItemApiMediaLibraryMediaTypeIdGetResponse = GetLibraryItemApiMediaLibraryMediaTypeIdGetResponses[keyof GetLibraryItemApiMediaLibraryMediaTypeIdGetResponses];
-
-export type RemoveMediaApiMediaRemovePostData = {
-    body: RemoveMediaRequest;
-    path?: never;
-    query?: never;
-    url: '/api/media/remove';
-};
-
-export type RemoveMediaApiMediaRemovePostErrors = {
-    /**
-     * Validation Error
-     */
-    422: HttpValidationError;
-};
-
-export type RemoveMediaApiMediaRemovePostError = RemoveMediaApiMediaRemovePostErrors[keyof RemoveMediaApiMediaRemovePostErrors];
-
-export type RemoveMediaApiMediaRemovePostResponses = {
-    /**
-     * Successful Response
-     */
-    200: unknown;
-};
 
 export type StartPlayApiPlayPostData = {
     body: PlayRequest;

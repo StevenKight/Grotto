@@ -181,7 +181,7 @@ async def start_play(
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e))
 
     quality = body.quality if body.quality in QUALITY_PRESETS else "original"
-    mode = choose_mode(media_file, quality)
+    mode = choose_mode(media_file, quality, body.audio_track)
 
     try:
         payload = await _play_start(
@@ -297,7 +297,7 @@ def _audio_tracks(probe: ProbeResult) -> list[AudioTrack]:
             language=track.get("language"),
             codec=track.get("codec"),
             channels=track.get("channels"),
-            default=bool(track.get("default")),
+            default=track is probe.default_audio,
         )
         for track in probe.audio_tracks
         if track.get("index") is not None

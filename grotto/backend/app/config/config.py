@@ -22,7 +22,6 @@ class Settings(BaseSettings):
     APP_NAME: str = "FastAPI"
     APP_DESCRIPTION: str = "FastAPI"
     ENVIRONMENT: str = "development"
-    DATABASE_URL: str = ""
     TEST_DATABASE_URL: str | None = "sqlite+aiosqlite:///./test_app.db"
     CORS_ORIGINS: list[str] = ["http://localhost:5173", "http://localhost:3000"]
     API_PREFIX: str = "/api"
@@ -33,11 +32,6 @@ class Settings(BaseSettings):
     DB_PASSWORD: str | None = None
     DB_HOST: str | None = None
     DB_PORT: int | None = None
-    DB_POOL_SIZE: int = 20
-    DB_MAX_OVERFLOW: int = 10
-    DB_POOL_TIMEOUT: int = 30
-    DB_ECHO: bool = False
-    DB_SSL_MODE: str | None = None
 
     # JWT Settings
     SECRET_KEY: str | None = None
@@ -52,17 +46,12 @@ class Settings(BaseSettings):
     REFRESH_COOKIE_SAMESITE: str = "lax"
     REFRESH_COOKIE_DOMAIN: str | None = None
 
-    # Password reset settings
-    PASSWORD_RESET_TOKEN_EXPIRE_MINUTES: int = 60
-
     # Rate limiting (requests per window, per client IP, per route)
     RATE_LIMIT_ENABLED: bool = True
     LOGIN_RATE_LIMIT: int = 10
     LOGIN_RATE_LIMIT_WINDOW_SECONDS: int = 300
     REGISTER_RATE_LIMIT: int = 5
     REGISTER_RATE_LIMIT_WINDOW_SECONDS: int = 3600
-    PASSWORD_RESET_RATE_LIMIT: int = 5
-    PASSWORD_RESET_RATE_LIMIT_WINDOW_SECONDS: int = 3600
 
     # Sonarr Settings
     SONARR_HOST: str = "localhost"
@@ -137,8 +126,7 @@ class Settings(BaseSettings):
     # Seconds per HLS segment. Short enough that seeking lands quickly,
     # long enough that a 2-hour film isn't thousands of files.
     HLS_SEGMENT_SECONDS: int = 6
-    # How long one ffmpeg transcode may sit idle - nobody has asked for a
-    # segment - before it is killed and its cache swept.
+    # How long a converted segment is kept after somebody last asked for it.
     HLS_IDLE_TIMEOUT_SECONDS: int = 120
     # How long a signed stream URL stays valid. The plan's 6 hours: long
     # enough to cover a film without re-signing, short enough that a URL
@@ -159,9 +147,6 @@ class Settings(BaseSettings):
     # How many titles the Continue watching row holds.
     CONTINUE_WATCHING_LIMIT: int = 20
 
-    # Webhooks
-    WEBHOOK_SECRET: str = ""
-
     # Limits
     REQUEST_DAILY_LIMIT: int = 10
     # How long a dispatched request is given before a title that isn't in
@@ -178,13 +163,25 @@ class Settings(BaseSettings):
     class Config:
         env_file = ENV_FILE
         case_sensitive = True
+        # Compose passes a setting left out of .env as an empty string.
+        env_ignore_empty = True
         # A setting that has been removed must not stop the app on an old .env.
         extra = "ignore"
 
 
 @lru_cache
 def get_settings() -> Settings:
-    return Settings()
+    settings = Settings()
+    if settings.ENVIRONMENT.lower() == "production":
+        # The examples are public, so whoever knows one could sign an admin in.
+        for name in ("SECRET_KEY", "STREAM_SIGNING_KEY"):
+            value = getattr(settings, name) or ""
+            # An older README had one that starts with "your_".
+            if not value or value.startswith(("change_me", "your_")):
+                raise RuntimeError(
+                    f"{name} is not set. Make one with: openssl rand -hex 32"
+                )
+    return settings
 
 
 BASE_DIR = Path(__file__).parent.parent

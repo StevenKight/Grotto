@@ -12,6 +12,7 @@ subprocess that feeds it.
 """
 
 import asyncio
+import os
 import subprocess
 import threading
 import time
@@ -22,6 +23,7 @@ from fastapi import HTTPException
 
 from app.config import get_settings
 from app.db.models import PLAY_DIRECT, PLAY_HLS, SUBTITLE_EMBEDDED, SUBTITLE_EXTERNAL
+from app.routes.play import _audio_tracks
 from app.routes.turns import in_turn
 from app.services.availability import resolve_series
 from app.services.probe import (
@@ -43,7 +45,9 @@ from app.services.stream import (
     SignatureError,
     StreamError,
     StreamService,
+    available_qualities,
     build_playlist,
+    choose_mode,
     encoder_probe,
     open_files,
     parse_range,
@@ -188,6 +192,38 @@ class TestDirectPlayDecision:
         assert result.can_direct_play is True
         assert result.needs_transcode is False
 
+    def test_10_bit_h264_needs_a_real_transcode(self):
+        """The codec's name is right, but most browsers can't decode it."""
+        payload = ffprobe_payload()
+        payload["format"]["format_name"] = "mov,mp4,m4a,3gp,3g2,mj2"
+        payload["streams"][0].update(codec_name="h264", pix_fmt="yuv420p10le")
+        payload["streams"][1]["codec_name"] = "aac"
+        result = parse_probe(payload)
+        assert result.can_direct_play is False
+        assert result.needs_transcode is True
+
+        payload["streams"][0]["pix_fmt"] = "yuv420p"
+        assert parse_probe(payload).can_direct_play is True
+
+    @pytest.mark.parametrize(
+        ("width", "height", "offered"),
+        [
+            (640, 360, ["original"]),
+            (1280, 720, ["original", "720p", "480p"]),
+            (1280, 536, ["original", "720p", "480p"]),
+            (1916, 796, ["original", "1080p", "720p", "480p"]),
+            (1440, 1080, ["original", "1080p", "720p", "480p"]),
+            (3840, 2160, ["original", "1080p", "720p", "480p"]),
+            (None, None, ["original", "1080p", "720p", "480p"]),
+        ],
+    )
+    def test_no_quality_above_the_files_own(self, width, height, offered):
+        payload = ffprobe_payload()
+        payload["streams"][0].update(width=width, height=height)
+        probe = parse_probe(payload)
+        file = MediaFile(FileId("movie", 1, 0, 0, 1), "/media/x.mp4", probe)
+        assert [q["id"] for q in available_qualities(file)] == offered
+
     def test_hevc_needs_a_real_transcode(self):
         result = ProbeResult(
             container="matroska,webm", video_codec="hevc", audio_tracks=[{"codec": "eac3"}]
@@ -195,11 +231,8 @@ class TestDirectPlayDecision:
         assert result.can_direct_play is False
         assert result.needs_transcode is True
 
-    def test_h264_in_matroska_is_a_remux_not_a_transcode(self):
-        """
-        The container is wrong and the picture isn't. The plan's distinction:
-        remux when only the container is wrong.
-        """
+    def test_h264_in_matroska_is_not_direct_play(self):
+        """The container is wrong and the picture isn't."""
         result = ProbeResult(
             container="matroska,webm", video_codec="h264", audio_tracks=[{"codec": "aac"}]
         )
@@ -545,10 +578,41 @@ class TestSegmentCommand:
         command = self.command(5)
         assert command.index("-ss") < command.index("-i")
 
-    def test_the_browser_ready_codec_is_copied_rather_than_re_encoded(self):
-        """A remux, per the plan: only the container was wrong."""
+    def test_a_browser_ready_codec_is_still_re_encoded(self):
+        """
+        A copy starts on the file's own keyframe, seconds before the segment
+        does, and the player showed the wrong part of the film.
+        """
         command = self.command(1, codec="h264")
-        assert command[command.index("-c:v") + 1] == "copy"
+        assert command[command.index("-c:v") + 1] == "libx264"
+
+    @pytest.mark.parametrize(
+        ("defaults", "asked", "played", "mode"),
+        [
+            # Firefox would play the first one if it got the file as it is.
+            ((False, True), None, "0:2", PLAY_HLS),
+            ((True, False), 1, "0:1", PLAY_DIRECT),
+            ((True, False), 2, "0:2", PLAY_HLS),
+            ((True, True), None, "0:1", PLAY_DIRECT),
+            ((False, False), 1, "0:1", PLAY_DIRECT),
+        ],
+    )
+    def test_the_default_audio_track_plays_until_another_is_chosen(
+        self, defaults, asked, played, mode
+    ):
+        """And choosing the one already playing doesn't convert the film."""
+        tracks = [
+            {"index": index, "codec": "aac", "default": default}
+            for index, default in enumerate(defaults, start=1)
+        ]
+        probe = ProbeResult(container="mp4", video_codec="h264", audio_tracks=tracks)
+        file = MediaFile(FileId("movie", 1, 0, 0, 1), "/media/x.mp4", probe)
+        assert choose_mode(file, "original", asked) == mode
+        assert sum(track.default for track in _audio_tracks(probe)) == 1
+        command = HlsService()._command(
+            file, Path("/tmp/0.ts"), "original", 0, 6, asked, "libx264"
+        )
+        assert played in command
 
     def test_asking_for_a_preset_re_encodes_even_a_ready_codec(self):
         command = self.command(1, quality="720p", codec="h264")
@@ -600,10 +664,51 @@ class TestSegmentsMadeTogether:
         await self.make([3] * 5)
         assert ffmpeg["runs"] == 1
 
+    async def test_one_that_is_swept_as_it_is_asked_for_is_made_again(
+        self, ffmpeg, monkeypatch
+    ):
+        await self.make([3])
+
+        def swept(path):
+            Path(path).unlink()
+            raise FileNotFoundError(path)
+
+        monkeypatch.setattr(os, "utime", swept)
+        await self.make([3])
+        assert ffmpeg["runs"] == 2
+
     async def test_only_a_few_are_made_at_once(self, ffmpeg):
         await self.make(range(24))
         assert ffmpeg["runs"] == 24
         assert 1 < ffmpeg["most"] <= 8
+
+
+class TestSweep:
+    def test_each_segment_goes_by_its_own_age(self, monkeypatch, tmp_path):
+        """A film being watched must not keep what was watched an hour ago."""
+        monkeypatch.setattr(get_settings(), "HLS_CACHE_DIR", str(tmp_path))
+        hour_ago = time.time() - 3600
+
+        def cached(name, modified):
+            path = tmp_path / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"x")
+            os.utime(path, (modified, modified))
+            return path
+
+        watched = cached("movie-1-1/original/000000.ts", hour_ago)
+        current = cached("movie-1-1/original/000009.ts", time.time())
+        subtitles = cached("subtitles/movie-1-1-a.vtt", hour_ago)
+        forgotten = cached("subtitles/movie-2-1-b.vtt", hour_ago - 86400)
+
+        assert HlsService().sweep() == 2
+        assert [p.exists() for p in (watched, current, subtitles, forgotten)] == [
+            False, True, True, False,
+        ]
+
+    def test_nothing_cached_yet_is_fine(self, monkeypatch, tmp_path):
+        monkeypatch.setattr(get_settings(), "HLS_CACHE_DIR", str(tmp_path / "none"))
+        assert HlsService().sweep() == 0
 
 
 class TestTurns:
@@ -712,12 +817,6 @@ class TestToneMapping:
         )
         chain = command[command.index("-vf") + 1]
         assert chain.index("tonemap_opencl") < chain.index("scale=-2:")
-
-    def test_a_remux_needs_no_filter_at_all(self):
-        """Copying the picture through means there is nothing to filter."""
-        command = self.command(1, codec="h264", transfer="smpte2084")
-        assert "-vf" not in command
-        assert "-init_hw_device" not in command
 
     def test_the_gpu_path_hands_nv12_straight_to_the_encoder(self):
         """
@@ -928,7 +1027,7 @@ class TestPlayMovie:
         assert original["id"] == "original"
         assert original["note"] == "Direct play"
 
-    async def test_a_remux_is_labelled_as_repackaged(
+    async def test_a_file_that_goes_through_ffmpeg_says_so(
         self, client, user_headers, movie_server
     ):
         movie_server(video_codec="h264", container="matroska,webm")
@@ -937,7 +1036,7 @@ class TestPlayMovie:
                 "/api/play", json={"title_id": "movie-603"}, headers=user_headers
             )
         ).json()
-        assert payload["qualities"][0]["note"] == "Repackaged"
+        assert payload["qualities"][0]["note"] == "Converted"
 
     async def test_an_unknown_preset_falls_back_to_original(
         self, client, user_headers, movie_server
@@ -1026,6 +1125,20 @@ class TestPlayMovie:
             "/api/play", json={"title_id": "movie-603"}, headers=user_headers
         )
         assert response.status_code == 409
+
+    async def test_choosing_an_audio_track_uses_the_stream_that_can(
+        self, client, user_headers, movie_server
+    ):
+        """This film plays directly, where the browser picks the track itself."""
+        movie_server()
+        response = await client.post(
+            "/api/play",
+            json={"title_id": "movie-603", "audio_track": 2},
+            headers=user_headers,
+        )
+        payload = response.json()
+        assert payload["mode"] == "hls"
+        assert payload["url"].endswith("&audio=2")
 
     async def test_playback_needs_a_signed_in_user(self, client, movie_server):
         response = await client.post("/api/play", json={"title_id": "movie-603"})
@@ -1261,6 +1374,14 @@ class TestSubtitleRoute:
         assert response.text.startswith("WEBVTT")
         assert "00:00:01.500 --> 00:00:04.000" in response.text
         assert "Wake up, Neo." in response.text
+
+        # Bazarr replaces a bad sidecar with a better one of the same name.
+        Path(with_sidecar).write_text(
+            "1\n00:00:02,500 --> 00:00:04,000\nFollow the white rabbit.\n"
+        )
+        os.utime(with_sidecar, (1, 1))
+        response = await client.get(payload["subtitle_tracks"][0]["url"])
+        assert "Follow the white rabbit." in response.text
 
     async def test_a_track_that_does_not_exist_is_a_404(
         self, client, user_headers, with_sidecar
@@ -1709,7 +1830,7 @@ class TestPlayEpisode:
     ):
         """
         The end card has something to say either way: a countdown when it is
-        ready, Request or Notify me when it isn't. Silence is not useful.
+        ready, the reason when it isn't. Silence is not useful.
         """
         payload = (
             await client.post(

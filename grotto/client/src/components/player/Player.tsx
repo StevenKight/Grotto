@@ -103,7 +103,6 @@ function Stage({ target }: { target: PlayerTarget }) {
   const [fullscreen, setFullscreen] = useState(false)
   const [scrubbing, setScrubbing] = useState(false)
   const [cardDismissed, setCardDismissed] = useState(false)
-  const [notified, setNotified] = useState(false)
 
   const rootRef = useRef<HTMLDivElement>(null)
   const idleTimer = useRef(0)
@@ -618,16 +617,9 @@ function Stage({ target }: { target: PlayerTarget }) {
           // there is something to count down to. A paused player sitting on
           // the card should stay there.
           autoplay={autoplayNext && state.playing && Boolean(payload.next_episode?.playable)}
-          notified={notified}
           onPlayNext={startNext}
           onDismiss={() => setCardDismissed(true)}
           onClose={leave}
-          onNotify={() => {
-            // Notify me is inert until the notifications slice: the button
-            // says what it will do rather than pretending it already has.
-            setNotified(true)
-            showToast("We'll let you know when it's ready.")
-          }}
         />
       )}
 
@@ -640,10 +632,6 @@ function Stage({ target }: { target: PlayerTarget }) {
           captionSize={captionSize}
           captionBox={captionBox}
           onAudio={(index) => {
-            // Changing track re-opens the stream, and it comes back at the
-            // last *saved* position - so write the current one first, or the
-            // switch jumps back by however long ago the last save was.
-            controls.flush()
             setAudioIndex(index)
             showToast('Switching audio track…')
           }}

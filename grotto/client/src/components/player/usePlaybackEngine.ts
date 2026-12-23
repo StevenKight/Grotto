@@ -10,8 +10,8 @@ import type { PlayStart } from '@/api'
  * component is only layout and input. Three jobs:
  *
  * 1. **Attach the source.** A direct-play URL goes straight on the element.
- *    An HLS playlist needs hls.js, except on Safari, which plays HLS natively
- *    and does it better than a JavaScript player can.
+ *    An HLS playlist goes through hls.js, or straight on the element in the
+ *    few browsers hls.js can't run in.
  * 2. **Mirror the element's state into React.** The `<video>` element is the
  *    source of truth for time, duration, and whether it is playing - reading
  *    it through events rather than keeping a parallel copy is what stops the
@@ -80,6 +80,9 @@ export function usePlaybackEngine(
   // whatever it was when the effect ran.
   const positionRef = useRef(0)
   const durationRef = useRef(0)
+  // Which file that position is in, and where the current source starts.
+  const fileRef = useRef<string | null>(null)
+  const resumeRef = useRef(0)
   // The chosen playback rate. Loading a source resets the element's own
   // playbackRate to 1, so the rate has to be re-applied once the new one is
   // ready - and that means remembering it somewhere the element isn't.
@@ -170,20 +173,27 @@ export function usePlaybackEngine(
     // fires, and setting state synchronously in an effect body is what
     // causes a cascading render. The element's own `loadstart` and
     // `loadedmetadata` events are what put the new file's numbers on screen.
-    positionRef.current = payload.resume_position_s
+    //
+    // The same file at another quality or audio track carries on from where it
+    // was. The server's answer would be the start, once past the point where a
+    // title counts as watched.
+    if (fileRef.current !== payload.file_id) {
+      fileRef.current = payload.file_id
+      positionRef.current = payload.resume_position_s
+    }
+    resumeRef.current = positionRef.current
     durationRef.current = payload.duration_s ?? 0
-    savedAt.current = payload.resume_position_s
+    savedAt.current = positionRef.current
 
     const fail = (message: string) => {
       if (!cancelled) setState((current) => ({ ...current, error: message, loading: false }))
     }
 
     if (payload.mode === 'hls') {
-      // Safari plays HLS natively and does it better than hls.js can - it has
-      // the hardware decoder. Everywhere else needs the JavaScript player.
-      if (video.canPlayType('application/vnd.apple.mpegurl')) {
-        video.src = payload.url
-      } else if (Hls.isSupported()) {
+      // hls.js first, even where the browser plays HLS itself: Chrome's own
+      // player misses the exact spot on a jump, and converts the start of the
+      // film on a resume. An iPhone too old for hls.js has only its own.
+      if (Hls.isSupported()) {
         const hls = new Hls({
           // The segments are transcoded on demand, so the first one of a
           // fresh seek takes as long as ffmpeg takes. The defaults give up
@@ -191,6 +201,8 @@ export function usePlaybackEngine(
           manifestLoadingTimeOut: 30_000,
           fragLoadingTimeOut: 60_000,
           fragLoadingMaxRetry: 4,
+          // Or it converts the start of the film before the seek below.
+          startPosition: resumeRef.current,
         })
         hlsRef.current = hls
         hls.on(Hls.Events.ERROR, (_event, data) => {
@@ -198,6 +210,8 @@ export function usePlaybackEngine(
           // A fatal media error is often recoverable by re-attaching, which
           // is cheaper than making the viewer press Play again.
           if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
+            // Re-attaching loads the metadata again, which seeks to this.
+            resumeRef.current = positionRef.current
             hls.recoverMediaError()
             return
           }
@@ -205,6 +219,8 @@ export function usePlaybackEngine(
         })
         hls.loadSource(payload.url)
         hls.attachMedia(video)
+      } else if (video.canPlayType('application/vnd.apple.mpegurl')) {
+        video.src = payload.url
       } else {
         fail("This browser can't play the converted stream.")
       }
@@ -233,8 +249,6 @@ export function usePlaybackEngine(
     const video = videoRef.current
     if (!video || !payload) return
 
-    const resume = payload.resume_position_s
-
     // A fresh source - a new episode, or the same one at another quality -
     // starts over from the resume point with nothing buffered. Done on the
     // element's own event rather than in the attaching effect's body, so the
@@ -242,7 +256,7 @@ export function usePlaybackEngine(
     const onLoadStart = () =>
       setState((current) => ({
         ...current,
-        position: resume,
+        position: resumeRef.current,
         duration: payload.duration_s ?? 0,
         playing: false,
         loading: true,
@@ -251,6 +265,7 @@ export function usePlaybackEngine(
       }))
 
     const onLoadedMetadata = () => {
+      const resume = resumeRef.current
       // Seeking to the resume point has to wait for metadata: before that the
       // element has no duration and the seek is silently dropped.
       if (resume > 0 && Math.abs(video.currentTime - resume) > 1) {

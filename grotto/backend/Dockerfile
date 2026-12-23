@@ -5,9 +5,13 @@ WORKDIR /app
 # Install system dependencies
 RUN apt-get update && apt-get install -y \
     curl \
+    ffmpeg \
     libpq-dev \
     gcc \
     && rm -rf /var/lib/apt/lists/*
+
+# Nothing plays without these, and no test would notice them missing.
+RUN ffmpeg -version && ffprobe -version
 
 # Set environment variables
 ENV PYTHONDONTWRITEBYTECODE=1 \

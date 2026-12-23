@@ -39,7 +39,6 @@ import hashlib
 import hmac
 import os
 import re
-import shutil
 import subprocess
 import time
 from dataclasses import dataclass
@@ -62,8 +61,7 @@ from app.utils.logger import setup_logger
 logger = setup_logger(__name__)
 
 # The quality presets the player's settings panel offers, in its order. The
-# first is always direct play or a straight remux - "Original" - and the rest
-# re-encode down. Each is (height, video kbps, audio kbps).
+# first keeps the file's own size - "Original" - and the rest go down. Each is (height, video kbps, audio kbps).
 #
 # Nothing here goes *up*: transcoding 1080p to 4K would cost the GPU a great
 # deal to invent detail that isn't in the file.
@@ -93,6 +91,9 @@ SOFTWARE_ENCODER = "libx264"
 # How long one segment transcode gets. A six-second segment that takes two
 # minutes means something is badly wrong, and the client has given up anyway.
 SEGMENT_TIMEOUT_SECONDS = 120
+
+# How long the cache keeps anything that isn't a segment.
+SUBTITLE_KEEP_SECONDS = 86400
 
 # Segments are named by their index so the playlist and the cache agree
 # without storing a manifest.
@@ -474,16 +475,18 @@ _opening = asyncio.Semaphore(8)
 # ---------------------------------------------------------------------------
 
 
-def choose_mode(file: MediaFile, quality: str) -> str:
+def choose_mode(file: MediaFile, quality: str, audio_track: int | None = None) -> str:
     """
     Direct play or HLS, for a file and a requested quality.
 
     Asking for anything but "original" is asking for a re-encode, so it is
     always HLS however browser-ready the file is - that is what the quality
-    menu means. "original" is direct play when the browser can take the file,
-    and HLS otherwise.
+    menu means. So is asking for another audio track, because a browser only
+    plays a file's default one. "original" is direct play when the browser can take the
+    file, and HLS otherwise.
     """
-    if quality != "original":
+    default = (file.probe.default_audio or {}).get("index")
+    if quality != "original" or audio_track not in (None, default):
         return PLAY_HLS
     return PLAY_DIRECT if file.probe.can_direct_play else PLAY_HLS
 
@@ -492,24 +495,24 @@ def available_qualities(file: MediaFile) -> list[dict[str, Any]]:
     """
     The quality options the settings panel shows for this file, in its order.
 
-    "Original" is labelled with what actually happens to it - direct play, a
-    remux, or a convert - because the panel's note is the only place the user
-    finds out whether the server is working hard for them. Presets above the
-    file's own resolution are dropped: there is nothing to gain.
+    "Original" is labelled with what actually happens to it - direct play or a
+    convert - because the panel's note is the only place the user finds out
+    whether the server is working hard for them. Presets above the file's own
+    resolution are dropped: there is nothing to gain.
     """
     result = file.probe
-    if result.can_direct_play:
-        note = "Direct play"
-    elif result.needs_transcode:
-        note = "Converted"
-    else:
-        note = "Repackaged"
+    note = "Direct play" if result.can_direct_play else "Converted"
+    # A widescreen 1080p film is 1920x800 or so, and 1916x796 with its edges
+    # trimmed, so the width counts too and 10% short is still that size.
+    size = max(result.height or 0, (result.width or 0) * 9 / 16) * 1.1
 
     options: list[dict[str, Any]] = [
         {"id": "original", "label": "Original", "note": note}
     ]
     for key in QUALITY_ORDER[1:]:
         height, _, _ = QUALITY_PRESETS[key]
+        if size and height > size:
+            continue
         options.append({"id": key, "label": key, "note": "Converted", "height": height})
     return options
 
@@ -866,8 +869,12 @@ class HlsService:
         # mid-film must not be answered out of the previous track's segments.
         suffix = "" if audio_index is None else f"-a{audio_index}"
         path = self.segment_path(str(file.id), f"{quality}{suffix}", index)
-        if path.exists() and path.stat().st_size > 0:
-            return path
+        try:
+            if path.stat().st_size > 0:
+                os.utime(path)  # The sweep takes the ones not asked for lately.
+                return path
+        except FileNotFoundError:
+            pass  # Never made, or swept just now.
 
         async with lock_for(str(path)):
             # Another request may have produced it while this one waited.
@@ -960,14 +967,13 @@ class HlsService:
             quality, QUALITY_PRESETS["original"]
         )
         result = file.probe
+        if audio_index is None:
+            audio_index = (result.default_audio or {}).get("index")
 
         # The filter chain, and whatever has to be set up before the input is
         # opened for it to work (an OpenCL device, when tone mapping on GPU).
-        transcoding = quality != "original" or result.needs_transcode
-        hw_init, video_filter, pixel_format = (
-            _filter_chain(height, result.is_hdr, tonemap)
-            if transcoding
-            else ([], "", "yuv420p")
+        hw_init, video_filter, pixel_format = _filter_chain(
+            height, result.is_hdr, tonemap
         )
 
         command = [
@@ -1004,14 +1010,12 @@ class HlsService:
             "disabled",
         ]
 
-        if quality == "original" and not result.needs_transcode:
-            # Only the container was wrong, so the picture is copied through
-            # untouched - a remux rather than a transcode, as the plan has it.
-            command += ["-c:v", "copy"]
-        else:
-            command += self._video_encode_args(
-                encoder, video_kbps, start, video_filter, pixel_format
-            )
+        # Never copied, even when the browser could decode it: a copy can only
+        # start on one of the file's own keyframes, often seconds before the
+        # segment does, and the player then shows the wrong part of the film.
+        command += self._video_encode_args(
+            encoder, video_kbps, video_filter, pixel_format
+        )
 
         # Audio is always re-encoded to AAC stereo. The codecs that turn up in
         # the files that need HLS at all - E-AC3, TrueHD, DTS - are ones no
@@ -1035,11 +1039,10 @@ class HlsService:
     def _video_encode_args(
         encoder: str,
         video_kbps: int,
-        start: float,
         video_filter: str,
         pixel_format: str,
     ) -> list[str]:
-        """Encoder-specific flags, plus the filter chain and the keyframe."""
+        """Encoder-specific flags, plus the filter chain."""
         args = ["-c:v", encoder]
 
         if encoder == SOFTWARE_ENCODER:
@@ -1056,14 +1059,8 @@ class HlsService:
 
         args += ["-vf", video_filter]
 
-        # Every segment has to open on a keyframe, or a player seeking to it
-        # shows nothing until the next one happens to contain one.
-        args += [
-            "-force_key_frames",
-            f"expr:gte(t,{start:.6f})",
-            "-g",
-            "72",
-        ]
+        # Every segment opens on a keyframe, because each is its own encode.
+        args += ["-g", "72"]
         # Whatever the filter chain actually ends on, which is always an
         # 8-bit 4:2:0 format - all a browser's H.264 decoder accepts. Stated
         # explicitly so the encoder doesn't pick something else, and matched
@@ -1073,26 +1070,26 @@ class HlsService:
 
     def sweep(self) -> int:
         """
-        Delete cached segments nothing has asked for recently.
+        Delete what nothing has asked for recently.
 
-        Called by the cleanup job. The cache is pure derived data, so there is
-        nothing to preserve: the worst a wrong sweep costs is one segment's
-        worth of ffmpeg.
+        Called by the cleanup job. Each segment goes by its own age, or a film
+        would keep all of its own until it ends, which can be as much as the
+        film itself. The cache is pure derived data, so there is nothing to
+        preserve: the worst a wrong sweep costs is one segment's worth of
+        ffmpeg.
         """
-        if not self.cache_dir.exists():
-            return 0
-
-        cutoff = time.time() - get_settings().HLS_IDLE_TIMEOUT_SECONDS
+        now = time.time()
+        idle = get_settings().HLS_IDLE_TIMEOUT_SECONDS
         removed = 0
-        for file_dir in self.cache_dir.iterdir():
-            if not file_dir.is_dir():
-                continue
-            newest = 0.0
-            for segment in file_dir.rglob(f"*{SEGMENT_SUFFIX}"):
-                newest = max(newest, segment.stat().st_mtime)
-            if newest and newest < cutoff:
-                shutil.rmtree(file_dir, ignore_errors=True)
-                removed += 1
+        for path in self.cache_dir.rglob("*"):
+            # Subtitles are small, and slow to read out of a large file again.
+            keep = idle if path.suffix == SEGMENT_SUFFIX else SUBTITLE_KEEP_SECONDS
+            try:
+                if path.is_file() and path.stat().st_mtime < now - keep:
+                    path.unlink()
+                    removed += 1
+            except FileNotFoundError:
+                continue  # Half-written ones are renamed when they are done.
         return removed
 
 

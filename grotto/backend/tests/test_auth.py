@@ -2,18 +2,28 @@
 test_auth.py
 
 Tests for the auth changes this slice brings in: 15-minute access tokens, the
-rotating refresh cookie, hashed and expiring password reset tokens, role
-assignment, and rate limiting.
+rotating refresh cookie, role assignment, and rate limiting.
 """
 
+import asyncio
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from fastapi import HTTPException, Response
 from jose import jwt
 from sqlalchemy import select
 
+import manage
 from app.config import get_settings
-from app.db.models import RefreshToken, utcnow
+from app.db.models import RefreshToken, User, utcnow
+from app.routes import auth as auth_routes
+from app.schemas.auth import LoginRequest
+from app.services.auth import (
+    issue_refresh_token,
+    revoke_user_refresh_tokens,
+    rotate_refresh_token,
+)
+from manage import _set_password
 from tests.conftest import PASSWORD, TEST_HOST
 
 settings = get_settings()
@@ -190,7 +200,12 @@ async def test_reusing_a_refresh_token_revokes_every_token(client, db, make_user
     assert first.status_code == 200
     rotated = client.cookies.get(COOKIE)
 
-    # Someone replays the old cookie.
+    # Later, someone replays the old cookie.
+    redeemed = await db.scalar(
+        select(RefreshToken).filter(RefreshToken.revoked_at.is_not(None))
+    )
+    redeemed.revoked_at = utcnow() - timedelta(minutes=1)
+    await db.commit()
     set_refresh_cookie(client, stolen)
     replay = await client.post("/api/auth/refresh")
     assert replay.status_code == 401
@@ -204,7 +219,27 @@ async def test_reusing_a_refresh_token_revokes_every_token(client, db, make_user
     result = await db.execute(
         select(RefreshToken).filter(RefreshToken.user_id == user.id)
     )
-    assert all(token.revoked_at is not None for token in result.scalars().all())
+    assert result.scalars().all() == []
+
+
+async def test_two_tabs_refreshing_at_once_both_stay_signed_in(client, make_user):
+    await make_user(email="watcher@example.com", username="watcher")
+    await client.post(
+        "/api/auth/login",
+        json={"email": "watcher@example.com", "password": PASSWORD},
+    )
+    shared = client.cookies.get(COOKIE)
+
+    assert (await client.post("/api/auth/refresh")).status_code == 200
+    first = client.cookies.get(COOKIE)
+    set_refresh_cookie(client, shared)
+    second = await client.post("/api/auth/refresh")
+    assert second.status_code == 200
+    # A cookie of its own would be a lasting session for whoever copied one.
+    assert "set-cookie" not in second.headers
+
+    set_refresh_cookie(client, first)
+    assert (await client.post("/api/auth/refresh")).status_code == 200
 
 
 async def test_refresh_rejects_an_expired_token(client, db, make_user):
@@ -248,109 +283,70 @@ async def test_logout_revokes_the_refresh_token(client, make_user):
     assert (await client.post("/api/auth/logout")).status_code == 200
 
 
-# ---------------------------------------------------------------------------
-# Password reset
-# ---------------------------------------------------------------------------
-
-
-async def test_request_password_reset_stores_a_hashed_token(client, db, make_user):
-    user = await make_user(email="watcher@example.com", username="watcher")
-
-    response = await client.post(
-        "/api/auth/request-password-reset", json={"email": "watcher@example.com"}
-    )
-
-    assert response.status_code == 200
-    await db.refresh(user)
-    assert user.reset_token_hash is not None
-    assert len(user.reset_token_hash) == 64  # hex-encoded SHA-256
-    assert user.reset_token_expires_at > utcnow()
-
-
-async def test_request_password_reset_hides_whether_the_account_exists(client):
-    known = await client.post(
-        "/api/auth/request-password-reset", json={"email": "nobody@example.com"}
-    )
-
-    assert known.status_code == 200
-    assert "If an account exists" in known.json()["message"]
-
-
-async def test_reset_password_accepts_a_valid_token_once(client, db, make_user):
-    user = await make_user(email="watcher@example.com", username="watcher")
-    token = user.generate_reset_token(60)
-    await db.commit()
-
-    response = await client.post(
-        "/api/auth/reset-password",
-        json={"token": token, "new_password": "a-brand-new-password"},
-    )
-    assert response.status_code == 200, response.text
-
-    # The new password works and the old one doesn't.
-    assert (
-        await client.post(
-            "/api/auth/login",
-            json={"email": "watcher@example.com", "password": "a-brand-new-password"},
-        )
-    ).status_code == 200
-    assert (
-        await client.post(
-            "/api/auth/login",
-            json={"email": "watcher@example.com", "password": PASSWORD},
-        )
-    ).status_code == 401
-
-    # The token is single use.
-    replay = await client.post(
-        "/api/auth/reset-password",
-        json={"token": token, "new_password": "another-password"},
-    )
-    assert replay.status_code == 400
-
-
-async def test_reset_password_rejects_an_expired_token(client, db, make_user):
-    user = await make_user(email="watcher@example.com", username="watcher")
-    token = user.generate_reset_token(60)
-    user.reset_token_expires_at = utcnow() - timedelta(minutes=1)
-    await db.commit()
-
-    response = await client.post(
-        "/api/auth/reset-password",
-        json={"token": token, "new_password": "a-brand-new-password"},
-    )
-
-    assert response.status_code == 400
-    assert response.json()["detail"] == "Invalid or expired reset token"
-
-
-async def test_reset_password_rejects_an_unknown_token(client, make_user):
+async def test_logout_with_a_redeemed_token_ends_every_session(client, make_user):
+    """Somebody else may have redeemed a copy of it."""
     await make_user(email="watcher@example.com", username="watcher")
-
-    response = await client.post(
-        "/api/auth/reset-password",
-        json={"token": "never-issued", "new_password": "a-brand-new-password"},
-    )
-
-    assert response.status_code == 400
-
-
-async def test_reset_password_cuts_off_existing_sessions(client, db, make_user):
-    user = await make_user(email="watcher@example.com", username="watcher")
     await client.post(
         "/api/auth/login",
         json={"email": "watcher@example.com", "password": PASSWORD},
     )
+    mine = client.cookies.get(COOKIE)
+    await client.post("/api/auth/refresh")
+    theirs = client.cookies.get(COOKIE)
 
-    token = user.generate_reset_token(60)
-    await db.commit()
-    await client.post(
-        "/api/auth/reset-password",
-        json={"token": token, "new_password": "a-brand-new-password"},
-    )
+    set_refresh_cookie(client, mine)
+    assert (await client.post("/api/auth/logout")).status_code == 200
+    set_refresh_cookie(client, theirs)
+    assert (await client.post("/api/auth/refresh")).status_code == 401
 
-    response = await client.post("/api/auth/refresh")
-    assert response.status_code == 401
+
+async def test_only_one_of_many_refreshes_at_once_gets_a_new_token(postgres_sessions):
+    """On Postgres, because SQLite ignores the lock this is about."""
+    async with postgres_sessions() as session:
+        user = User(email="a@b.c", username="a", hashed_password="x")
+        session.add(user)
+        await session.flush()
+        token = await issue_refresh_token(session, user)
+        await session.commit()
+
+    async def refresh():
+        async with postgres_sessions() as session:
+            _, new_token = await rotate_refresh_token(session, token)
+            await asyncio.sleep(0.05)
+            await session.commit()
+            return new_token
+
+    answers = await asyncio.gather(*(refresh() for _ in range(6)))
+    assert sum(answer is not None for answer in answers) == 1
+
+
+async def test_a_refresh_under_way_doesnt_outlive_ending_every_session(
+    postgres_sessions,
+):
+    """On Postgres, because SQLite in memory has only one connection."""
+    async with postgres_sessions() as session:
+        user = User(email="a@b.c", username="a", hashed_password="x")
+        session.add(user)
+        await session.flush()
+        token = await issue_refresh_token(session, user)
+        await session.commit()
+
+    async def end_every_session():
+        async with postgres_sessions() as session:
+            await revoke_user_refresh_tokens(session, user.id)
+            await session.commit()
+
+    async with postgres_sessions() as session:
+        await rotate_refresh_token(session, token)
+        await session.flush()
+        ending = asyncio.create_task(end_every_session())
+        await asyncio.sleep(0.2)  # It waits for the row this refresh holds.
+        assert not ending.done()
+        await session.commit()
+    await ending
+
+    async with postgres_sessions() as session:
+        assert (await session.execute(select(RefreshToken))).first() is None
 
 
 # ---------------------------------------------------------------------------
@@ -373,21 +369,98 @@ async def test_login_is_rate_limited(client, make_user, monkeypatch):
     assert "Retry-After" in throttled.headers
 
 
-@pytest.mark.parametrize(
-    "path,body",
-    [
-        ("/api/auth/request-password-reset", {"email": "watcher@example.com"}),
-        ("/api/auth/reset-password", {"token": "x", "new_password": "y" * 12}),
-    ],
-)
-async def test_password_reset_routes_are_rate_limited(
-    client, make_user, monkeypatch, path, body
+async def test_a_made_up_address_doesnt_get_around_the_limit(
+    client, make_user, monkeypatch
 ):
-    from app.services.rate_limit import password_reset_rate_limit
+    from app.services.rate_limit import login_rate_limit
 
+    monkeypatch.setattr(login_rate_limit, "limit", 2)
+    statuses = [
+        (
+            await client.post(
+                "/api/auth/login",
+                json={"email": "watcher@example.com", "password": "wrong"},
+                # What nginx sends on: the client's own entry comes first.
+                headers={
+                    "X-Forwarded-For": f"10.0.0.{n}, 192.168.1.50",
+                    "X-Real-IP": "192.168.1.50",
+                },
+            )
+        ).status_code
+        for n in range(3)
+    ]
+    assert statuses == [401, 401, 429]
+
+
+# ---------------------------------------------------------------------------
+# Setting a password from the command line
+# ---------------------------------------------------------------------------
+
+
+async def test_setting_a_password_ends_the_old_sessions(client, db, make_user):
     await make_user(email="watcher@example.com", username="watcher")
-    monkeypatch.setattr(password_reset_rate_limit, "limit", 1)
+    old = {"email": "watcher@example.com", "password": PASSWORD}
+    await client.post("/api/auth/login", json=old)
 
-    await client.post(path, json=body)
-    throttled = await client.post(path, json=body)
-    assert throttled.status_code == 429
+    assert await _set_password(db, "watcher@example.com", "a-new-password")
+
+    assert (await client.post("/api/auth/refresh")).status_code == 401
+    assert (await client.post("/api/auth/login", json=old)).status_code == 401
+    new = {**old, "password": "a-new-password"}
+    assert (await client.post("/api/auth/login", json=new)).status_code == 200
+
+
+@pytest.mark.parametrize("first", ["sign-in", "new password"])
+async def test_a_sign_in_doesnt_survive_a_password_set_meanwhile(
+    postgres_sessions, monkeypatch, first
+):
+    """On Postgres, because SQLite ignores the lock this is about."""
+    async with postgres_sessions() as session:
+        user = User(email="a@b.c", username="a")
+        user.set_password(PASSWORD)
+        session.add(user)
+        await session.commit()
+
+    async def sign_in():
+        # autoflush off, like the app's own sessions.
+        async with postgres_sessions(autoflush=False) as session:
+            data = LoginRequest(email="a@b.c", password=PASSWORD)
+            await auth_routes.login(data, Response(), session)
+
+    async def set_password():
+        async with postgres_sessions(autoflush=False) as session:
+            await _set_password(session, "a@b.c", "a-new-password")
+
+    # The second one starts when the first is about to commit.
+    if first == "sign-in":
+        module, step, running, other = (
+            auth_routes, "issue_refresh_token", sign_in, set_password
+        )
+    else:
+        module, step, running, other = (
+            manage, "revoke_user_refresh_tokens", set_password, sign_in
+        )
+    original = getattr(module, step)
+    started = []
+
+    async def then_the_other(*args):
+        result = await original(*args)
+        started.append(asyncio.create_task(other()))
+        await asyncio.sleep(0.3)
+        return result
+
+    monkeypatch.setattr(module, step, then_the_other)
+    await running()
+    if first == "sign-in":
+        await started[0]
+    else:
+        with pytest.raises(HTTPException) as refused:
+            await started[0]
+        assert refused.value.status_code == 401
+
+    async with postgres_sessions() as session:
+        assert (await session.execute(select(RefreshToken))).first() is None
+
+
+async def test_setting_a_password_needs_a_known_email(db):
+    assert not await _set_password(db, "nobody@example.com", "a-new-password")

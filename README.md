@@ -47,11 +47,17 @@ pip install -r requirements.txt
 pytest -q
 ```
 
-Tests cover auth, browse, search, titles, availability, requests, lists, playback and media roles. They run against an in-memory SQLite database with strict fakes for Sonarr, Radarr, Prowlarr, Shoko and TMDB, so no test can reach a live service. CI runs them, lints and builds the client, and builds both Docker images on every pull request and every push to `main`. The migration tests need a throwaway Postgres (`MIGRATION_TEST_DATABASE_URL`), which CI has, and are skipped without one.
+Tests cover auth, browse, search, titles, availability, requests, lists and playback. They run against an in-memory SQLite database with strict fakes for Sonarr, Radarr, Prowlarr, Shoko and TMDB, so no test can reach a live service. CI runs them, lints, tests and builds the client, and builds both Docker images on every pull request and every push to `main`. The migration tests need a throwaway Postgres (`MIGRATION_TEST_DATABASE_URL`), which CI has, and are skipped without one.
 
 ## Running it
 
 Grotto runs as part of the media stack below. Follow **Getting Started** below, then open `http://<server-ip>:8080` (or your `GROTTO_PORT`).
+
+If somebody forgets their password, set a new one with:
+
+```bash
+docker exec -it grotto-api python manage.py set-password
+```
 
 ---
 
@@ -125,7 +131,7 @@ Open `.env` and fill in:
 | `SONARR_API_KEY`, `RADARR_API_KEY`, `PROWLARR_API_KEY` | Keys Grotto uses to reach each app | Available after the first deploy, in each app under **Settings > General > API Key** |
 | `SHOKO_API_KEY` | Optional. Lets Grotto recognize fansub releases and show AniDB details | Create one in Shoko's web UI after its setup wizard |
 | `TMDB_API_KEY` | Optional. Cast, trailers, recommendations, and episodes of shows you don't have | [themoviedb.org/settings/api](https://www.themoviedb.org/settings/api) |
-| `GROTTO_DB_PASSWORD`, `GROTTO_SECRET_KEY`, `GROTTO_STREAM_SIGNING_KEY`, `GROTTO_WEBHOOK_SECRET` | Grotto's database password and secrets | Generate each with `openssl rand -hex 32` |
+| `GROTTO_DB_PASSWORD`, `GROTTO_SECRET_KEY`, `GROTTO_STREAM_SIGNING_KEY` | Grotto's database password and secrets | Generate each with `openssl rand -hex 32` |
 
 All other values (ports, config paths) have sensible defaults and can be left as-is unless you have conflicts. After adding a key later, run `docker compose up -d` so Grotto picks it up.
 

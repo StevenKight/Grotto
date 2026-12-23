@@ -447,7 +447,8 @@ def _resolve_episodes(
         elif queue_entry is not None:
             status = EpisodeStatus.DOWNLOADING
             progress = download_percent(queue_entry)
-        elif air_date is not None and air_date > today:
+        # Without a date it is only announced, as TMDB's episodes are read too.
+        elif air_date is None or air_date > today:
             status = EpisodeStatus.UPCOMING
             progress = None
         else:

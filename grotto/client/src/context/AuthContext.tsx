@@ -11,8 +11,6 @@ import {
   logoutApiAuthLogoutPost,
   readUsersMeApiAuthMeGet,
   registerApiAuthRegisterPost,
-  requestPasswordResetApiAuthRequestPasswordResetPost,
-  resetPasswordApiAuthResetPasswordPost,
 } from '@/api'
 import type { UserResponse } from '@/api'
 import { refreshAccessToken } from '@/lib/apiClient'
@@ -34,8 +32,6 @@ interface AuthContextValue {
   login: (email: string, password: string) => Promise<void>
   register: (email: string, username: string, password: string) => Promise<void>
   logout: () => Promise<void>
-  requestPasswordReset: (email: string) => Promise<void>
-  resetPassword: (token: string, newPassword: string) => Promise<void>
 }
 
 // ---------------------------------------------------------------------------
@@ -143,23 +139,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, [])
 
-  const requestPasswordReset = useCallback(async (email: string) => {
-    const { error } = await requestPasswordResetApiAuthRequestPasswordResetPost({
-      body: { email },
-    })
-    if (error) throw new Error(extractErrorMessage(error))
-  }, [])
-
-  const resetPassword = useCallback(
-    async (token: string, newPassword: string) => {
-      const { error } = await resetPasswordApiAuthResetPasswordPost({
-        body: { token, new_password: newPassword },
-      })
-      if (error) throw new Error(extractErrorMessage(error))
-    },
-    [],
-  )
-
   return (
     <AuthContext.Provider
       value={{
@@ -170,8 +149,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         login,
         register,
         logout,
-        requestPasswordReset,
-        resetPassword,
       }}
     >
       {children}

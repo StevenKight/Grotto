@@ -239,7 +239,7 @@ class TestSeriesRules:
 
     def test_unaired_episode_is_upcoming_not_missing(self):
         """
-        An episode that hasn't aired gets "Notify me", not "Request".
+        An episode that hasn't aired doesn't get "Request".
         Counting it as missing would also drag a current show down to
         partial forever.
         """
@@ -253,6 +253,12 @@ class TestSeriesRules:
         assert by_number[2].status is EpisodeStatus.UPCOMING
         assert snapshot.status is AvailabilityStatus.READY
         assert (snapshot.episodes_have, snapshot.episodes_total) == (1, 1)
+
+    def test_an_episode_without_a_date_is_upcoming(self):
+        """It has only been announced, so there is nothing to request yet."""
+        episode = {**sonarr_episode(2, has_file=False), "airDate": None}
+        snapshot = resolve_series(series_result(statistics=None), [episode], {})
+        assert snapshot.episodes[0].status is EpisodeStatus.UPCOMING
 
     def test_sonarr_statistics_win_over_counting_episodes(self):
         """

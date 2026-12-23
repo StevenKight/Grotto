@@ -161,7 +161,7 @@ function overlayNote(availability: Availability): string | null {
         : `Downloading · ${progress_pct ?? 0}%`
     case 'requested':
     case 'searching':
-      return "Requested · we'll let you know"
+      return 'Requested'
     case 'unavailable':
       return "Can't be requested yet"
     default:

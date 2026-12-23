@@ -9,14 +9,12 @@ Endpoints:
     POST /auth/refresh              - Exchange the refresh cookie for a new access token
     POST /auth/logout               - Revoke the refresh token and clear the cookie
     GET /auth/me                    - Get current authenticated user's profile
-    POST /auth/request-password-reset - Request a password reset token
-    POST /auth/reset-password       - Reset password using a valid reset token
 
 Security:
     Access tokens are 15-minute JWTs sent as a Bearer token. The 30-day
     refresh token lives in an httpOnly cookie scoped to these routes and
-    rotates on every use. Login, register, and both reset routes are rate
-    limited per client IP.
+    rotates on every use. Login and register are rate limited per client IP.
+    A forgotten password is set with `python manage.py set-password`.
 """
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
@@ -31,8 +29,6 @@ from app.db.models import ROLE_ADMIN, ROLE_USER, User
 from app.schemas.auth import (
     LoginRequest,
     MessageResponse,
-    PasswordResetRequest,
-    PasswordResetTokenRequest,
     Token,
     TokenData,
     UserCreate,
@@ -44,28 +40,16 @@ from app.services.auth import (
     create_access_token,
     issue_refresh_token,
     revoke_refresh_token,
-    revoke_user_refresh_tokens,
     rotate_refresh_token,
     set_refresh_cookie,
 )
-from app.services.rate_limit import (
-    login_rate_limit,
-    password_reset_rate_limit,
-    register_rate_limit,
-)
+from app.services.rate_limit import login_rate_limit, register_rate_limit
 from app.utils.logger import setup_logger
-from app.utils.security import hash_token
 
 settings = get_settings()
 logger = setup_logger(__name__)
 router = APIRouter(prefix="/auth", tags=["auth"])
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/auth/login")
-
-# Returned by both password reset routes, whether or not the email exists.
-RESET_REQUESTED_MESSAGE = (
-    "If an account exists with this email, a password reset link will be sent"
-)
-
 
 # ---------------------------------------------------------------------------
 # Dependencies
@@ -113,29 +97,6 @@ async def get_current_user(
     # a minute, and there are only so many to go round.
     await db.commit()
     return user
-
-
-async def get_current_admin(current_user: User = Depends(get_current_user)) -> User:
-    """
-    Dependency that only admits accounts with the admin role.
-
-    Use on destructive routes: removing titles and deleting files.
-
-    Args:
-        current_user: Current authenticated user.
-
-    Returns:
-        The user, when they are an admin.
-
-    Raises:
-        HTTPException: 403 Forbidden for any non-admin account.
-    """
-    if not current_user.is_admin:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="This action requires an admin account",
-        )
-    return current_user
 
 
 # ---------------------------------------------------------------------------
@@ -221,7 +182,13 @@ async def login(
     Raises:
         HTTPException: 401 Unauthorized if email/password combination is invalid.
     """
-    result = await db.execute(select(User).filter(User.email == login_data.email))
+    # Locked, or the old password could still sign in while it is being changed.
+    # key_share leaves refreshes free to run, which add rows that point here.
+    result = await db.execute(
+        select(User)
+        .filter(User.email == login_data.email)
+        .with_for_update(key_share=True)
+    )
     user = result.scalar_one_or_none()
 
     if not user or not user.verify_password(login_data.password):
@@ -253,8 +220,9 @@ async def refresh(
     Exchange the refresh cookie for a new access token.
 
     The presented refresh token is revoked and replaced, so each cookie is
-    good for exactly one refresh. A token that was already used is treated as
-    a leak: every refresh token for that user is revoked and the client has to
+    good for exactly one refresh. Moments later it still gets another tab an
+    access token, but no new cookie. After that, a used token is treated as a
+    leak: every refresh token for that user is revoked and the client has to
     sign in again.
 
     Args:
@@ -283,7 +251,8 @@ async def refresh(
 
     await db.commit()
 
-    set_refresh_cookie(response, new_token)
+    if new_token is not None:
+        set_refresh_cookie(response, new_token)
     return {"access_token": create_access_token(user), "token_type": "bearer"}
 
 
@@ -336,97 +305,3 @@ async def read_users_me(current_user: User = Depends(get_current_user)):
         HTTPException: 401 Unauthorized if no valid token provided.
     """
     return current_user
-
-
-# ---------------------------------------------------------------------------
-# Password Reset
-# ---------------------------------------------------------------------------
-
-
-@router.post(
-    "/request-password-reset",
-    response_model=MessageResponse,
-    dependencies=[Depends(password_reset_rate_limit)],
-)
-async def request_password_reset(
-    reset_request: PasswordResetTokenRequest, db: AsyncSession = Depends(get_db)
-):
-    """
-    Request a password reset token for the given email address.
-
-    If an account exists, a token is generated and stored as a hash with a
-    one-hour expiry. Email delivery isn't wired up yet, so outside production
-    the token is written to the log for testing; it is never returned in the
-    response.
-
-    Args:
-        reset_request: PasswordResetTokenRequest with the account's email.
-        db: Database session.
-
-    Returns:
-        JSON message indicating reset link will be sent if account exists.
-
-    Note:
-        Always returns the same message to prevent user enumeration attacks.
-    """
-    result = await db.execute(select(User).filter(User.email == reset_request.email))
-    user = result.scalar_one_or_none()
-
-    if user:
-        token = user.generate_reset_token(
-            settings.PASSWORD_RESET_TOKEN_EXPIRE_MINUTES
-        )
-        await db.commit()
-        if settings.ENVIRONMENT != "production":
-            logger.info(f"Password reset token for {user.email}: {token}")
-        else:
-            logger.info(f"Password reset token generated for {user.email}")
-
-    return {"message": RESET_REQUESTED_MESSAGE}
-
-
-@router.post(
-    "/reset-password",
-    response_model=MessageResponse,
-    dependencies=[Depends(password_reset_rate_limit)],
-)
-async def reset_password(
-    reset: PasswordResetRequest, db: AsyncSession = Depends(get_db)
-):
-    """
-    Reset a user's password using a valid reset token.
-
-    The token is single-use and expires an hour after it was issued. A
-    successful reset also revokes every refresh token for the account, so any
-    session opened with the old password is cut off.
-
-    Args:
-        reset: PasswordResetRequest with the token and the new password.
-        db: Database session.
-
-    Returns:
-        JSON message confirming password has been reset.
-
-    Raises:
-        HTTPException: 400 Bad Request if token is invalid, expired, or not found.
-    """
-    invalid_token_exception = HTTPException(
-        status_code=status.HTTP_400_BAD_REQUEST,
-        detail="Invalid or expired reset token",
-    )
-
-    # Tokens are stored hashed, so look the account up by the hash of what was
-    # presented rather than by a plain text match.
-    result = await db.execute(
-        select(User).filter(User.reset_token_hash == hash_token(reset.token))
-    )
-    user = result.scalar_one_or_none()
-    if user is None or not user.reset_token_is_valid(reset.token):
-        raise invalid_token_exception
-
-    user.set_password(reset.new_password)
-    user.clear_reset_token()
-    await revoke_user_refresh_tokens(db, user.id)
-    await db.commit()
-
-    return {"message": "Password has been reset successfully"}

@@ -25,9 +25,6 @@ Example:
 
     # Or, without a search, which is what a request does:
     client.add_series_by_tvdb_id(81189)
-
-Run this file directly for an interactive search-and-download prompt:
-    python -m app.services.sonarr
 """
 
 from __future__ import annotations
@@ -70,17 +67,8 @@ class DownloadStatus:
 
     status: str
     tracked_download_state: str | None
-    tracked_download_status: str | None
-    title: str | None
     size: float
     size_remaining: float | None
-    time_remaining: str | None
-    estimated_completion: str | None
-    protocol: str | None
-    download_client: str | None
-    indexer: str | None
-    error_message: str | None
-    raw: dict[str, Any]
 
 
 @dataclass
@@ -134,11 +122,6 @@ class SonarrClient:
                 f"Sonarr API request failed: {method} {path} -> {response.status_code} {response.text}"
             )
         return response.json() if response.content else None
-
-    def test_connection(self) -> bool:
-        """Verify the host, port, and API key are valid by hitting the status endpoint."""
-        self._request("GET", "/system/status")
-        return True
 
     # ------------------------------------------------------------------
     # Searching
@@ -208,9 +191,9 @@ class SonarrClient:
         data = self._request("GET", "/queue", params=params)
         return data.get("records") or []
 
-    def _download_status_by_series_id(self, series_ids: list[int] | None = None) -> dict[int, DownloadStatus]:
+    def _download_status_by_series_id(self) -> dict[int, DownloadStatus]:
         statuses: dict[int, DownloadStatus] = {}
-        for item in self.get_queue(series_ids=series_ids):
+        for item in self.get_queue():
             series_id = item.get("seriesId")
             if series_id is not None:
                 statuses[series_id] = self._to_download_status(item)
@@ -252,12 +235,6 @@ class SonarrClient:
             params["includeEpisodeFile"] = "true"
             params["includeImages"] = "true"
         return self._request("GET", "/episode", params=params) or []
-
-    def get_series_by_id(self, series_id: int) -> SeriesResult:
-        """Return a single library series by its Sonarr id, including its current download status."""
-        data = self._request("GET", f"/series/{series_id}")
-        download_status = self._download_status_by_series_id(series_ids=[series_id]).get(series_id)
-        return self._to_series_result(data, download_status)
 
     # ------------------------------------------------------------------
     # Library configuration helpers
@@ -459,87 +436,6 @@ class SonarrClient:
         )
 
     # ------------------------------------------------------------------
-    # Removing
-    # ------------------------------------------------------------------
-
-    def remove_series(
-        self,
-        series: SeriesResult | int,
-        delete_files: bool = False,
-        add_import_list_exclusion: bool = False,
-    ) -> None:
-        """
-        Remove a series from the Sonarr library.
-
-        Args:
-            series: A SeriesResult (e.g. from get_library_series()) or a raw
-                Sonarr series id.
-            delete_files: Whether to also delete the series' files from disk.
-            add_import_list_exclusion: Whether to add the series to the
-                import list exclusion list, preventing it from being
-                re-added automatically by list sync.
-
-        Raises:
-            SonarrError: If Sonarr rejects the delete request.
-        """
-        series_id = series.id if isinstance(series, SeriesResult) else series
-        self._request(
-            "DELETE",
-            f"/series/{series_id}",
-            params={
-                "deleteFiles": delete_files,
-                "addImportListExclusion": add_import_list_exclusion,
-            },
-        )
-
-    def remove_series_by_tvdb_id(
-        self,
-        tvdb_id: int,
-        delete_files: bool = False,
-        add_import_list_exclusion: bool = False,
-    ) -> None:
-        """
-        Convenience method: look up a library series by TVDB id and remove it.
-
-        Raises:
-            SonarrError: If no series with that TVDB id is in the library.
-        """
-        series = self.find_in_library_by_tvdb_id(tvdb_id)
-        if not series:
-            raise SonarrError(f"No series with tvdbId {tvdb_id} found in the Sonarr library")
-        self.remove_series(series, delete_files=delete_files, add_import_list_exclusion=add_import_list_exclusion)
-
-    def search_and_download(
-        self,
-        term: str,
-        match_index: int = 0,
-        **add_kwargs: Any,
-    ) -> SeriesResult:
-        """
-        Convenience method: search Sonarr for a title and add the chosen match.
-
-        Args:
-            term: Title to search Sonarr for.
-            match_index: Index into the search results to add (default: best match).
-            **add_kwargs: Extra arguments forwarded to add_series().
-
-        Returns:
-            The series record as added to the Sonarr library.
-
-        Raises:
-            SonarrError: If no matches are found for the given term, or
-                match_index is out of range.
-        """
-        results = self.search_series(term)
-        if not results:
-            raise SonarrError(f"No Sonarr search results found for '{term}'")
-        if match_index >= len(results):
-            raise SonarrError(
-                f"match_index {match_index} out of range, only {len(results)} results found"
-            )
-        return self.add_series(results[match_index], **add_kwargs)
-
-    # ------------------------------------------------------------------
     # Internal conversion helpers
     # ------------------------------------------------------------------
 
@@ -578,17 +474,8 @@ class SonarrClient:
         return DownloadStatus(
             status=item.get("status", "unknown"),
             tracked_download_state=item.get("trackedDownloadState"),
-            tracked_download_status=item.get("trackedDownloadStatus"),
-            title=item.get("title"),
             size=item.get("size", 0.0),
             size_remaining=item.get("sizeleft"),
-            time_remaining=item.get("timeleft"),
-            estimated_completion=item.get("estimatedCompletionTime"),
-            protocol=item.get("protocol"),
-            download_client=item.get("downloadClient"),
-            indexer=item.get("indexer"),
-            error_message=item.get("errorMessage"),
-            raw=item,
         )
 
     @staticmethod
@@ -609,31 +496,3 @@ class SonarrClient:
             download_status=download_status,
             raw=item,
         )
-
-
-def _interactive_main() -> None:
-    """Prompt for a show title, list matches, and add the chosen one to Sonarr."""
-    client = SonarrClient()
-    client.test_connection()
-
-    term = input("Search for a TV show: ").strip()
-    results = client.search_series(term)
-    if not results:
-        print(f"No results found for '{term}'")
-        return
-
-    for i, show in enumerate(results):
-        in_library = " (already in library)" if show.already_in_library else ""
-        print(f"[{i}] {show.title} ({show.year}){in_library}")
-
-    choice = input("Enter the number of the show to download (or blank to cancel): ").strip()
-    if not choice:
-        return
-
-    selected = results[int(choice)]
-    added = client.add_series(selected)
-    print(f"Added '{added.title}' to Sonarr and started searching for downloads.")
-
-
-if __name__ == "__main__":
-    _interactive_main()

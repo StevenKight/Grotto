@@ -46,18 +46,21 @@ logger = setup_logger(__name__)
 PROBE_TIMEOUT_SECONDS = 60
 
 # Codecs a browser can be relied on to decode in an MP4 container. Everything
-# else is remuxed or transcoded. This is deliberately conservative: guessing
-# wrong costs a black screen, while an unnecessary remux costs some CPU.
+# else is transcoded. This is deliberately conservative: guessing wrong costs a
+# black screen, while an unnecessary transcode costs some CPU.
 DIRECT_VIDEO_CODECS = frozenset({"h264", "avc1"})
+# The 8-bit formats every browser decodes. H.264 also comes in 10-bit, which
+# many anime releases use and most browsers show as a black screen.
+DIRECT_PIXEL_FORMATS = frozenset({"yuv420p", "yuvj420p"})
 DIRECT_AUDIO_CODECS = frozenset({"aac", "mp3", "opus", "flac"})
 
 # Containers a browser will accept as-is. Matroska is not one of them, however
-# browser-friendly its contents, which is what the remux path is for.
+# browser-friendly its contents.
 DIRECT_CONTAINERS = frozenset({"mp4", "m4v", "mov"})
 
 # ffprobe reports Matroska as "matroska,webm" - the two share a demuxer, so
 # the format name alone can't tell an MKV from a WebM. An MKV is the common
-# case by a very long way, so the whole family is treated as needing a remux.
+# case by a very long way, so the whole family is treated as needing ffmpeg.
 # Calling an MKV direct-playable because "webm" appeared in its format name
 # is a black screen in every browser, which is the worse way to be wrong.
 AMBIGUOUS_CONTAINERS = frozenset({"matroska"})
@@ -206,6 +209,9 @@ class ProbeResult:
 
     container: str | None = None
     video_codec: str | None = None
+    pixel_format: str | None = None
+    width: int | None = None
+    height: int | None = None
     duration_s: float | None = None
     size: int | None = None
     color_transfer: str | None = None
@@ -237,29 +243,34 @@ class ProbeResult:
         """
         Whether a browser can be handed this file as-is.
 
-        All three have to hold: the container, the video codec, and at least
-        one audio track it can decode. A file that fails any of them goes
-        through ffmpeg - a remux when only the container is wrong, a transcode
-        when the codec is.
+        All three have to hold: the container, the video codec, and the audio
+        track that plays by default. A file that fails any of them goes
+        through ffmpeg. That track has to be the first too, because Firefox
+        plays the first one whichever is the default.
         """
         if not _container_is_direct(self.container):
             return False
-        if (self.video_codec or "").casefold() not in DIRECT_VIDEO_CODECS:
+        if self.needs_transcode:
             return False
-        return any(
-            (track.get("codec") or "").casefold() in DIRECT_AUDIO_CODECS
-            for track in self.audio_tracks
-        )
+        track = self.default_audio
+        if track is None or track is not self.audio_tracks[0]:
+            return False
+        return (track.get("codec") or "").casefold() in DIRECT_AUDIO_CODECS
+
+    @property
+    def default_audio(self) -> dict[str, Any] | None:
+        """The audio track that plays until another is chosen."""
+        marked = [track for track in self.audio_tracks if track.get("default")]
+        return next(iter(marked or self.audio_tracks), None)
 
     @property
     def needs_transcode(self) -> bool:
         """
-        Whether the video itself has to be re-encoded rather than repackaged.
-
-        This is the expensive case and the one the GPU is for. A browser-ready
-        codec in the wrong container only needs its bytes moved.
+        Whether the video itself is something a browser can't decode.
         """
-        return (self.video_codec or "").casefold() not in DIRECT_VIDEO_CODECS
+        if (self.video_codec or "").casefold() not in DIRECT_VIDEO_CODECS:
+            return True
+        return bool(self.pixel_format) and self.pixel_format not in DIRECT_PIXEL_FORMATS
 
 
 def _container_is_direct(container: str | None) -> bool:
@@ -366,6 +377,9 @@ def parse_probe(payload: dict[str, Any]) -> ProbeResult:
             # and thumbnails, which is why this takes the first rather than
             # the last.
             result.video_codec = stream.get("codec_name")
+            result.pixel_format = stream.get("pix_fmt")
+            result.width = _as_int(stream.get("width"))
+            result.height = _as_int(stream.get("height"))
             result.color_transfer = stream.get("color_transfer")
         elif kind == "audio":
             result.audio_tracks.append(_audio_track(stream))

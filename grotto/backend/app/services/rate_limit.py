@@ -3,8 +3,7 @@ rate_limit.py
 
 A small in-process rate limiter for the auth routes.
 
-Login, register, and the password reset routes are the endpoints worth
-throttling, and the API runs as a single container, so an in-memory sliding
+Login and register are the endpoints worth throttling, and the API runs as a single container, so an in-memory sliding
 window is enough — there is no Redis in the stack to coordinate through. If
 Grotto ever runs more than one API replica this needs to move to a shared
 store, since each process would otherwise keep its own count.
@@ -37,8 +36,9 @@ def client_ip(request: Request) -> str:
     """
     Best-effort client IP for a request.
 
-    Behind the bundled nginx the real address arrives in X-Forwarded-For, so
-    that header wins when present; its first entry is the original client.
+    Behind the bundled nginx the real address arrives in X-Real-IP. Not
+    X-Forwarded-For: nginx only adds to what the client wrote there, so a new
+    made-up address for each try would get around the limit.
 
     Args:
         request: The incoming request.
@@ -46,9 +46,9 @@ def client_ip(request: Request) -> str:
     Returns:
         The client's IP address, or "unknown" if it can't be determined.
     """
-    forwarded = request.headers.get("x-forwarded-for")
-    if forwarded:
-        return forwarded.split(",")[0].strip()
+    real_ip = request.headers.get("x-real-ip")
+    if real_ip:
+        return real_ip
     return request.client.host if request.client else "unknown"
 
 
@@ -117,10 +117,4 @@ register_rate_limit = RateLimiter(
     limit=settings.REGISTER_RATE_LIMIT,
     window_seconds=settings.REGISTER_RATE_LIMIT_WINDOW_SECONDS,
 )
-password_reset_rate_limit = RateLimiter(
-    "password_reset",
-    limit=settings.PASSWORD_RESET_RATE_LIMIT,
-    window_seconds=settings.PASSWORD_RESET_RATE_LIMIT_WINDOW_SECONDS,
-)
-
-ALL_LIMITERS = (login_rate_limit, register_rate_limit, password_reset_rate_limit)
+ALL_LIMITERS = (login_rate_limit, register_rate_limit)

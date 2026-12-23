@@ -11,9 +11,13 @@ const BASE_URL = import.meta.env.VITE_API_URL ?? ''
 
 const REFRESH_PATH = '/api/auth/refresh'
 
-/** Auth routes must never trigger a refresh-and-retry of themselves. */
+/**
+ * Auth routes must never trigger a refresh-and-retry of themselves. Reading
+ * the profile is the exception: it needs a live access token like any page.
+ */
 function isAuthRequest(url: string): boolean {
-  return new URL(url, window.location.origin).pathname.startsWith('/api/auth/')
+  const { pathname } = new URL(url, window.location.origin)
+  return pathname.startsWith('/api/auth/') && pathname !== '/api/auth/me'
 }
 
 // One refresh at a time. Several requests failing with a 401 at once (which

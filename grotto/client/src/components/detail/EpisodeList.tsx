@@ -1,11 +1,10 @@
 import { useEffect, useState } from 'react'
-import { Bell, Download, Play } from 'lucide-react'
+import { Download, Play } from 'lucide-react'
 import {
   getTitleSeasonApiTitlesTitleIdSeasonsSeasonNumberGet as getSeason,
 } from '@/api'
 import type { EpisodeDetail, SeasonDetail, TitleDetail } from '@/api'
 import { usePlayer } from '@/context/PlayerContext'
-import { useToast } from '@/context/ToastContext'
 import { useTitleState } from '@/context/TitleStateContext'
 import { artUrl, formatAirDate } from '@/lib/format'
 import { cn } from '@/lib/utils'
@@ -256,8 +255,6 @@ function episodeRightNote(episode: EpisodeDetail): string {
 }
 
 function EpisodeState({ episode }: { episode: EpisodeDetail }) {
-  const { showToast } = useToast()
-
   switch (episode.status) {
     case 'downloading':
       return (
@@ -265,17 +262,6 @@ function EpisodeState({ episode }: { episode: EpisodeDetail }) {
           <Download className="size-[15px]" aria-hidden="true" />
           {episode.progress_pct ?? 0}%
         </span>
-      )
-    case 'upcoming':
-      return (
-        <button
-          type="button"
-          onClick={() => showToast('Coming soon.')}
-          className="inline-flex h-7.5 items-center gap-1.5 whitespace-nowrap rounded-full border border-st-requested/40 px-3 text-[12.5px] font-semibold text-st-requested hover:bg-st-requested/8"
-        >
-          <Bell className="size-3.5" aria-hidden="true" />
-          Notify me
-        </button>
       )
     case 'missing':
       return (

@@ -18,9 +18,6 @@ Example:
     # User login
     login_data = LoginRequest(email="user@example.com", password="secure_password")
 
-    # Password reset (token and password travel in the request body)
-    reset = PasswordResetRequest(token="…", new_password="new_secure_password")
-
     # User profile (returned from API)
     user = UserResponse(
         id=1,
@@ -57,19 +54,6 @@ class UserCreate(BaseModel):
 class LoginRequest(BaseModel):
     email: EmailStr
     password: str
-
-
-class PasswordResetTokenRequest(BaseModel):
-    """Request a reset token for an email address."""
-
-    email: EmailStr
-
-
-class PasswordResetRequest(BaseModel):
-    """Redeem a reset token and set a new password."""
-
-    token: str
-    new_password: str
 
 
 class MessageResponse(BaseModel):
