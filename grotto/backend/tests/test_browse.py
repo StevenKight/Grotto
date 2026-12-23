@@ -140,12 +140,12 @@ class TestHome:
         response = await client.get("/api/home", headers=user_headers)
         assert response.status_code == 200, response.text
         assert [r["id"] for r in response.json()["rows"]] == [
+            "new",
             "continue",
             "requests",
             "popular-movie",
             "popular-show",
             "popular-anime",
-            "new",
         ]
 
     async def test_rows_with_nothing_in_them_are_empty_not_absent(
@@ -207,13 +207,15 @@ class TestFeatured:
             await client.get("/api/browse/movie/featured", headers=user_headers)
         ).json()
         ids = [r["id"] for r in payload["rows"]]
-        # Continue watching leads, and is empty for a viewer who hasn't
-        # watched anything - the client drops empty rows, so the page still
-        # opens on New on Grotto.
-        assert ids[0] == "movie-continue"
+        assert ids[:4] == [
+            "movie-new",
+            "movie-continue",
+            "movie-popular",
+            "movie-coming",
+        ]
+        # Empty for a viewer who hasn't watched anything; the client drops it.
         assert row(payload, "movie-continue")["items"] == []
         assert row(payload, "movie-continue")["still"] is True
-        assert ids[1:4] == ["movie-popular", "movie-new", "movie-coming"]
         assert row(payload, "movie-new")["title"] == "New on Grotto"
 
     async def test_shows_say_new_episodes(self, client, user_headers, server):

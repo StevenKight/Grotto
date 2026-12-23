@@ -104,8 +104,8 @@ class BrowseService:
         self, db: AsyncSession, user_id: int | None = None, indexers: bool = True
     ) -> RowsPage:
         """
-        Home: a hero over Continue watching, Your requests, what's popular on
-        the indexers, and New on Grotto.
+        Home: a hero over New on Grotto, Continue watching, Your requests, and
+        what's popular on the indexers.
 
         Without ``indexers`` the popular rows are empty and nothing waits on
         Prowlarr.
@@ -124,6 +124,12 @@ class BrowseService:
 
         rows = [
             TitleRow(
+                id="new",
+                title="New on Grotto",
+                availability=BrowseAvailability.ON_SERVER,
+                items=[_card(e, state) for e in on_server[:ROW_LIMIT]],
+            ),
+            TitleRow(
                 id="continue", title="Continue watching", still=True, items=watching
             ),
             TitleRow(
@@ -141,12 +147,6 @@ class BrowseService:
                     ][:ROW_LIMIT],
                 )
                 for kind in TitleKind
-            ),
-            TitleRow(
-                id="new",
-                title="New on Grotto",
-                availability=BrowseAvailability.ON_SERVER,
-                items=[_card(e, state) for e in on_server[:ROW_LIMIT]],
             ),
         ]
 
@@ -279,8 +279,8 @@ class BrowseService:
         indexers: bool = True,
     ) -> RowsPage:
         """
-        A category page's Featured view: a hero over what's popular on the
-        indexers, what's new here, what's on its way, and the strongest
+        A category page's Featured view: a hero over what's new here, what's
+        popular on the indexers, what's on its way, and the strongest
         genres across all of it.
 
         Without ``indexers`` it is the server's own titles alone.
@@ -299,6 +299,16 @@ class BrowseService:
 
         rows: list[TitleRow] = [
             TitleRow(
+                id=f"{kind.value}-new",
+                title=(
+                    "New episodes on Grotto"
+                    if kind is TitleKind.SHOW
+                    else "New on Grotto"
+                ),
+                availability=BrowseAvailability.ON_SERVER,
+                items=[_card(e, state) for e in on_server[:ROW_LIMIT]],
+            ),
+            TitleRow(
                 id=f"{kind.value}-continue",
                 title="Continue watching",
                 still=True,
@@ -311,16 +321,6 @@ class BrowseService:
                 title="Popular right now",
                 subtitle="From your indexers",
                 items=[_card(e, state) for e in popular[:ROW_LIMIT]],
-            ),
-            TitleRow(
-                id=f"{kind.value}-new",
-                title=(
-                    "New episodes on Grotto"
-                    if kind is TitleKind.SHOW
-                    else "New on Grotto"
-                ),
-                availability=BrowseAvailability.ON_SERVER,
-                items=[_card(e, state) for e in on_server[:ROW_LIMIT]],
             ),
             TitleRow(
                 id=f"{kind.value}-coming",
