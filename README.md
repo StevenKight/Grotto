@@ -131,6 +131,7 @@ Open `.env` and fill in:
 | `SONARR_API_KEY`, `RADARR_API_KEY`, `PROWLARR_API_KEY` | Keys Grotto uses to reach each app | Available after the first deploy, in each app under **Settings > General > API Key** |
 | `SHOKO_API_KEY` | Optional. Lets Grotto recognize fansub releases and show AniDB details | Create one in Shoko's web UI after its setup wizard |
 | `TMDB_API_KEY` | Optional. Cast, trailers, recommendations, and episodes of shows you don't have | [themoviedb.org/settings/api](https://www.themoviedb.org/settings/api) |
+| `BAZARR_PASS` | Password for Bazarr's web UI, with the username in `BAZARR_USER` | Choose your own. The deploy stops while it's empty or the example |
 | `GROTTO_DB_PASSWORD`, `GROTTO_SECRET_KEY`, `GROTTO_STREAM_SIGNING_KEY` | Grotto's database password and secrets | Generate each with `openssl rand -hex 32` |
 
 All other values (ports, config paths) have sensible defaults and can be left as-is unless you have conflicts. After adding a key later, run `docker compose up -d` so Grotto picks it up.
@@ -150,7 +151,7 @@ This runs the full deployment in one shot:
   - Connects qBittorrent to Sonarr and Radarr as the download client
   - Registers Prowlarr with Sonarr and Radarr for indexer syncing
   - Configures root media folders in Sonarr and Radarr
-  - Connects Bazarr to Sonarr and Radarr
+  - Sets a login on Bazarr and connects it to Sonarr and Radarr
 
 ### 4. Verify everything is running
 
@@ -185,7 +186,7 @@ Shoko requires a one-time setup wizard before it can manage your library. Sonarr
 
 The wiring script connects Bazarr to Sonarr and Radarr, but subtitle providers require your account credentials and must be added manually.
 
-1. Open Bazarr at `http://<server-ip>:6767`
+1. Open Bazarr at `http://<server-ip>:6767` and log in with `BAZARR_USER` and `BAZARR_PASS` from `.env`
 2. Go to **Settings > Providers** and add at least one provider:
    - **OpenSubtitles.com** — free account required at opensubtitles.com
    - **Animetosho** — no account needed, recommended for anime

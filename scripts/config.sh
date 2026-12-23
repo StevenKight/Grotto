@@ -32,6 +32,7 @@ set +a
 
 SERVER_IP="${SERVER_IP:-localhost}"
 QBIT_USER="${QBIT_USER:-admin}"
+BAZARR_USER="${BAZARR_USER:-admin}"
 
 # ------------------------------------------------------------------------------
 #  Colours and helpers
@@ -92,6 +93,8 @@ echo ""
 
 [ -z "${QBIT_PASS:-}" ] && error "QBIT_PASS is not set in .env"
 [[ "$QBIT_PASS" == changeme* ]] && error "QBIT_PASS in .env is still the public example. Set your own."
+[ -z "${BAZARR_PASS:-}" ] && error "BAZARR_PASS is not set in .env"
+[[ "$BAZARR_PASS" == changeme* ]] && error "BAZARR_PASS in .env is still the public example. Set your own."
 
 # ------------------------------------------------------------------------------
 #  Wait for all services
@@ -359,8 +362,13 @@ add "Radarr root folder /media/movies" "${RADARR_API}/rootfolder" "$RADARR_KEY" 
 
 # ------------------------------------------------------------------------------
 #  Connect Bazarr to Sonarr and Radarr
-#  Bazarr has no settings API — we patch its config.yaml directly and
-#  restart the container so it boots with the correct connection details.
+#
+#  The login goes first: without one, Bazarr's page hands its own API key to any
+#  visitor, and with it the Sonarr and Radarr keys. It goes through the API
+#  because Bazarr hashes the password itself.
+#
+#  The connection details are patched into config.yaml, and the restart makes
+#  Bazarr boot with them.
 # ------------------------------------------------------------------------------
 
 echo ""
@@ -369,6 +377,24 @@ info "Configuring Bazarr to Sonarr and Radarr connections..."
 BAZARR_YAML="${BAZARR_CONFIG}/config/config.yaml"
 
 [ -f "$BAZARR_YAML" ] || error "Bazarr config not found at ${BAZARR_YAML}. Is the bazarr container running?"
+
+BAZARR_KEY=$(sed -n "/^auth:/,/^[a-z]/s/^  apikey: *//p" "$BAZARR_YAML" | tr -d "'\"")
+[ -n "$BAZARR_KEY" ] || error "No API key in ${BAZARR_YAML}"
+
+BAZARR_STATUS=$(curl -s \
+    -o /dev/null \
+    -w "%{http_code}" \
+    -H "X-API-KEY: ${BAZARR_KEY}" \
+    --data-urlencode "settings-auth-type=form" \
+    --data-urlencode "settings-auth-username=${BAZARR_USER}" \
+    --data-urlencode "settings-auth-password=${BAZARR_PASS}" \
+    "http://${SERVER_IP}:${BAZARR_PORT}/api/system/settings" \
+    2>/dev/null || true)
+[ "$BAZARR_STATUS" = "204" ] || error "Bazarr didn't take the login (HTTP ${BAZARR_STATUS}). It may still be open to anyone on the network."
+
+BAZARR_PAGE=$(curl -s "http://${SERVER_IP}:${BAZARR_PORT}/") || error "Bazarr's page can't be read to check the login"
+[[ "$BAZARR_PAGE" != *"$BAZARR_KEY"* ]] || error "Bazarr still shows its API key without a login"
+success "Bazarr login set, and nobody gets in without it"
 
 sed -i \
     -e 's/^  use_sonarr:.*/  use_sonarr: true/' \
@@ -406,6 +432,11 @@ echo "  qBittorrent WebUI:"
 echo ""
 echo "    User: ${QBIT_USER}"
 echo "    Pass: QBIT_PASS from .env (now set permanently)"
+echo ""
+echo "  Bazarr:"
+echo ""
+echo "    User: ${BAZARR_USER}"
+echo "    Pass: BAZARR_PASS from .env"
 echo ""
 echo "  Remaining manual steps:"
 echo ""
