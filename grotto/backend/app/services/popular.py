@@ -129,7 +129,6 @@ def _still_shared(
 
 async def _build(library: ServerLibrary) -> list[Title]:
     names: list[ReleaseName] = []
-    titles: list[Title] = []
     complete = True
     try:
         for term, category in _searches():
@@ -160,7 +159,12 @@ async def _build(library: ServerLibrary) -> list[Title]:
         search_cache.set(_KEY, known, LIST_TTL_SECONDS)
         return known
     named = sorted(named + _still_shared(known, unread), key=lambda pair: -pair[1])
-    titles = list({title.key: title for title, _ in reversed(named)}.values())[::-1]
+    by_key: dict = {}
+    for title, _ in named:
+        kept = by_key.setdefault(title.key, title)
+        # Another release's match may have learned a name this one didn't.
+        kept.aliases += [name for name in title.aliases if name not in kept.aliases]
+    titles = list(by_key.values())
     search_cache.set(_KEY, titles, LIST_TTL_SECONDS if titles else RETRY_SECONDS)
     if complete and titles:
         peers = {title.key: count for title, count in reversed(named)}

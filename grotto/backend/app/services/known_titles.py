@@ -180,9 +180,13 @@ async def _rows(db: AsyncSession, titles: list[Title]) -> dict[tuple, KnownTitle
             )
             db.add(row)
         row.kind, row.title, row.year = title.kind, title.title, title.year
-        names = [normal_name(n) for n in (title.title, *title.aliases)]
+        aliases = list(title.aliases)
+        if title.is_series:
+            # Sonarr alone doesn't say what Shoko taught us a release calls it.
+            aliases = list(dict.fromkeys([*aliases, *(row.aliases or [])]))
+        names = [normal_name(n) for n in (title.title, *aliases)]
         row.names = " ".join(dict.fromkeys([*names, str(title.year or "")])).strip()
-        row.aliases, row.genres = list(title.aliases), list(title.genres)
+        row.aliases, row.genres = aliases, list(title.genres)
         row.poster_path, row.backdrop_path = title.poster_path, title.backdrop_path
         row.rating, row.overview = title.rating, title.overview
         row.updated_at = now

@@ -8,10 +8,12 @@ start screen.
 import asyncio
 import json
 import time
+from datetime import UTC, datetime
 
 import pytest
 
 from app.config import get_settings
+from app.services import known_titles
 from app.services import search as search_service
 from app.services.indexer_check import checks
 from app.services.library import LibraryUnavailableError, release_cache, search_cache
@@ -428,6 +430,33 @@ class TestReleaseMatching:
         assert [t.title_id for t in popular_so_far()] == ["tv-42"]
 
 
+    async def test_a_title_is_placed_by_its_most_shared_release(
+        self, client, fake_sonarr, fake_radarr, fake_prowlarr
+    ):
+        fake_sonarr(library=[])
+        fake_radarr(library=[], search=[THE_MATRIX, film(2, "Heat", 1995)])
+        year = datetime.now(UTC).year
+        # Two of the searches find Heat, one a far less shared release of it.
+        found = {
+            str(year): [
+                release("Heat.1995.2160p", seeders=500),
+                release("The.Matrix.1999.1080p", seeders=50),
+            ],
+            str(year - 1): [release("Heat.1995.720p", seeders=5)],
+        }
+
+        def searched(request):
+            return 200, {}, json.dumps(found.get(request.params["query"], []))
+
+        mock = fake_prowlarr([])
+        mock.remove("GET", f"{PROWLARR_URL}/search")
+        mock.add_callback("GET", f"{PROWLARR_URL}/search", callback=searched)
+        await refresh_popular()
+        assert [t.title for t in popular_so_far()] == ["Heat", "The Matrix"]
+        saved = await known_titles.load_popular()
+        assert [t.title for t in saved] == ["Heat", "The Matrix"]
+
+
 class TestFansubReleases:
     """Ones named "Title - 05", which only Shoko can say are anime."""
 
@@ -463,12 +492,17 @@ class TestFansubReleases:
         # Several of the popular searches find it, and no other name is asked for.
         assert set(terms) == {"Solo Leveling"}
 
-    async def test_a_shoko_failure_keeps_the_anime_listed(self, client, shoko):
-        releases = [
-            release("[Group] Solo Leveling - 05 (1080p)", category=5040, seeders=50),
-            release("Some.Show.S01E01.1080p", category=5000),
-        ]
-        shoko.replace("GET", f"{PROWLARR_URL}/search", json=releases)
+    async def test_a_shoko_failure_keeps_the_anime_listed(
+        self, client, user_headers, shoko
+    ):
+        japanese = release(
+            "[Group] Ore dake Level Up na Ken 2nd Season - 05 (1080p)",
+            category=5040,
+            seeders=50,
+        )
+        releases = [japanese, release("Some.Show.S01E01.1080p", category=5000)]
+        english = release("[Group] Solo Leveling - 05 (1080p)", category=5040, seeders=90)
+        shoko.replace("GET", f"{PROWLARR_URL}/search", json=[english, *releases])
         shoko.replace(
             "GET",
             f"{SONARR_URL}/series/lookup",
@@ -477,11 +511,23 @@ class TestFansubReleases:
                 {"tvdbId": 8, "title": "Some Show"},
             ],
         )
-        names = [{"Name": "Solo Leveling", "Language": "en", "Type": "Official"}]
+        names = [
+            {
+                "Name": "Ore dake Level Up na Ken 2nd Season",
+                "Language": "x-jat",
+                "Type": "Main",
+            },
+            {"Name": "Solo Leveling Season 2", "Language": "en", "Type": "Official"},
+        ]
         shoko.add("GET", f"{SHOKO_URL}/Series/AniDB/Search", json={"List": [{"Titles": names}]})
         await refresh_popular()
         assert len(popular_so_far()) == 2
+        # A search saves the show again, as Sonarr alone names it.
+        await search(client, user_headers, q="solo leveling")
+        # A restart, with only the Japanese name still being shared.
+        search_cache.clear()
         release_cache.clear()
+        shoko.replace("GET", f"{PROWLARR_URL}/search", json=releases)
         shoko.replace("GET", f"{SHOKO_URL}/Series/AniDB/Search", status=500)
         await refresh_popular()
         assert [t.title for t in popular_so_far()] == ["Solo Leveling", "Some Show"]

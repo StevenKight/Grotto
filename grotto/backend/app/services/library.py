@@ -656,6 +656,11 @@ class ServerLibrary:
             if names:
                 known_as = [replace(release, name=name) for name in names]
                 title = self._match_series(names[0], known_as)
+                # Kept, so the release still matches while Shoko is down.
+                if title is not None and normal_name(release.name) not in map(
+                    normal_name, (title.title, *title.aliases)
+                ):
+                    title.aliases.append(release.name)
         return title
 
     def _match_series(self, term: str, releases: list[ReleaseName]) -> Title | None:
