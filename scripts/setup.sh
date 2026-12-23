@@ -84,6 +84,7 @@ echo ""
 
 [ -z "${PUID:-}" ] && error "PUID is not set in .env"
 [ -z "${PGID:-}" ] && error "PGID is not set in .env"
+[[ "${QBIT_PASS:-}" == changeme* ]] && error "QBIT_PASS in .env is still the public example. Set your own."
 
 # ------------------------------------------------------------------------------
 #  Privilege check — detect whether sudo is needed for directory ops

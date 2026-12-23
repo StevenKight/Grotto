@@ -184,7 +184,16 @@ class Settings(BaseSettings):
 
 @lru_cache
 def get_settings() -> Settings:
-    return Settings()
+    settings = Settings()
+    if settings.ENVIRONMENT.lower() == "production":
+        # The examples are public, so whoever knows one could sign an admin in.
+        for name in ("SECRET_KEY", "STREAM_SIGNING_KEY"):
+            value = getattr(settings, name) or ""
+            if not value or value.startswith("change_me"):
+                raise RuntimeError(
+                    f"{name} is not set. Make one with: openssl rand -hex 32"
+                )
+    return settings
 
 
 BASE_DIR = Path(__file__).parent.parent

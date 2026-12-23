@@ -395,6 +395,29 @@ async def test_login_is_rate_limited(client, make_user, monkeypatch):
     assert "Retry-After" in throttled.headers
 
 
+async def test_a_made_up_address_doesnt_get_around_the_limit(
+    client, make_user, monkeypatch
+):
+    from app.services.rate_limit import login_rate_limit
+
+    monkeypatch.setattr(login_rate_limit, "limit", 2)
+    statuses = [
+        (
+            await client.post(
+                "/api/auth/login",
+                json={"email": "watcher@example.com", "password": "wrong"},
+                # What nginx sends on: the client's own entry comes first.
+                headers={
+                    "X-Forwarded-For": f"10.0.0.{n}, 192.168.1.50",
+                    "X-Real-IP": "192.168.1.50",
+                },
+            )
+        ).status_code
+        for n in range(3)
+    ]
+    assert statuses == [401, 401, 429]
+
+
 @pytest.mark.parametrize(
     "path,body",
     [

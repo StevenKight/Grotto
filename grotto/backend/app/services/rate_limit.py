@@ -37,8 +37,9 @@ def client_ip(request: Request) -> str:
     """
     Best-effort client IP for a request.
 
-    Behind the bundled nginx the real address arrives in X-Forwarded-For, so
-    that header wins when present; its first entry is the original client.
+    Behind the bundled nginx the real address arrives in X-Real-IP. Not
+    X-Forwarded-For: nginx only adds to what the client wrote there, so a new
+    made-up address for each try would get around the limit.
 
     Args:
         request: The incoming request.
@@ -46,9 +47,9 @@ def client_ip(request: Request) -> str:
     Returns:
         The client's IP address, or "unknown" if it can't be determined.
     """
-    forwarded = request.headers.get("x-forwarded-for")
-    if forwarded:
-        return forwarded.split(",")[0].strip()
+    real_ip = request.headers.get("x-real-ip")
+    if real_ip:
+        return real_ip
     return request.client.host if request.client else "unknown"
 
 
