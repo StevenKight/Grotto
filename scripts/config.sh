@@ -188,14 +188,12 @@ qbit_authenticate
 # ------------------------------------------------------------------------------
 #  Harden qBittorrent WebUI auth
 #
-#  Two changes, both of which stop the *arrs from ever being locked out:
+#  Set QBIT_PASS as the permanent password. Until one is set, qBittorrent
+#  regenerates a temporary password on every restart, which silently
+#  invalidates the credentials stored in Sonarr/Radarr/Prowlarr.
 #
-#    1. Set QBIT_PASS as the permanent password. Until one is set, qBittorrent
-#       regenerates a temporary password on every restart, which silently
-#       invalidates the credentials stored in Sonarr/Radarr/Prowlarr.
-#    2. Whitelist the Docker subnet so the *arrs bypass WebUI auth entirely.
-#       Without this, a rotated password means repeated 401s, and qBittorrent
-#       eventually IP-bans the container.
+#  The subnet bypass is switched off because Docker can make a connection from
+#  outside look like one from its own network, which skipped the password.
 #
 #  setPreferences takes the password in the clear and hashes it itself, so we
 #  never have to generate a PBKDF2 digest here.
@@ -209,36 +207,8 @@ if [ -z "${QBIT_PASS:-}" ]; then
     warn "qBittorrent will keep regenerating a temporary password on each restart,"
     warn "which will break the download client connections below."
 else
-    AUTH_SUBNET="${QBIT_AUTH_SUBNET:-}"
-
-    if [ -z "$AUTH_SUBNET" ]; then
-        QBIT_NETWORK=$(docker inspect qbittorrent \
-            --format '{{range $name, $_ := .NetworkSettings.Networks}}{{$name}}{{"\n"}}{{end}}' \
-            2>/dev/null | head -1)
-        if [ -n "$QBIT_NETWORK" ]; then
-            AUTH_SUBNET=$(docker network inspect "$QBIT_NETWORK" \
-                --format '{{range .IPAM.Config}}{{.Subnet}}{{"\n"}}{{end}}' \
-                2>/dev/null | head -1)
-        fi
-    fi
-
-    if [ -z "$AUTH_SUBNET" ]; then
-        warn "Could not auto-detect the Docker subnet — set QBIT_AUTH_SUBNET in .env"
-        warn "Proceeding with the permanent password only"
-        QBIT_PREFS=$(jq -n \
-            --arg pass "$QBIT_PASS" \
-            '{web_ui_password: $pass}')
-    else
-        info "Docker subnet: ${AUTH_SUBNET}"
-        QBIT_PREFS=$(jq -n \
-            --arg pass "$QBIT_PASS" \
-            --arg subnet "$AUTH_SUBNET" \
-            '{
-                web_ui_password: $pass,
-                bypass_auth_subnet_whitelist_enabled: true,
-                bypass_auth_subnet_whitelist: $subnet
-            }')
-    fi
+    QBIT_PREFS=$(jq -n --arg pass "$QBIT_PASS" \
+        '{web_ui_password: $pass, bypass_auth_subnet_whitelist_enabled: false}')
 
     QB_STATUS=$(curl -s \
         -o /dev/null \
@@ -251,7 +221,6 @@ else
 
     if [[ "$QB_STATUS" == "200" || "$QB_STATUS" == "204" ]]; then
         success "Permanent password set — it now survives container restarts"
-        [ -n "$AUTH_SUBNET" ] && success "Auth bypass enabled for ${AUTH_SUBNET}"
     else
         warn "setPreferences returned HTTP ${QB_STATUS} — WebUI auth left unchanged"
     fi
@@ -274,211 +243,102 @@ PROWLARR_KEY=$(read_api_key "${PROWLARR_CONFIG}/config.xml")
 success "Prowlarr: ${PROWLARR_KEY:0:8}..."
 
 # ------------------------------------------------------------------------------
-#  Connect qBittorrent to Sonarr
+#  Adding things to Sonarr, Radarr and Prowlarr
 # ------------------------------------------------------------------------------
 
-echo ""
-info "Connecting qBittorrent to Sonarr..."
+# Usage: add <what> <url> <api key> <json>
+# Something that is already there is left alone. Anything else that goes wrong
+# stops the script, because the stack wouldn't work.
+add() {
+    local what="$1" url="$2" key="$3" json="$4"
+    local reply status
 
-RESULT=$(curl -sf -X POST \
-    "http://${SERVER_IP}:${SONARR_PORT}/api/v3/downloadclient" \
-    -H "X-Api-Key: ${SONARR_KEY}" \
-    -H "Content-Type: application/json" \
-    -d "{
-        \"name\": \"qBittorrent\",
-        \"implementation\": \"QBittorrent\",
-        \"configContract\": \"QBittorrentSettings\",
-        \"enable\": true,
-        \"protocol\": \"torrent\",
-        \"priority\": 1,
-        \"fields\": [
-            {\"name\": \"host\",       \"value\": \"qbittorrent\"},
-            {\"name\": \"port\",       \"value\": ${QBIT_PORT}},
-            {\"name\": \"username\",   \"value\": \"${QBIT_USER}\"},
-            {\"name\": \"password\",   \"value\": \"${QBIT_PASS:-}\"},
-            {\"name\": \"tvCategory\", \"value\": \"tv-sonarr\"}
-        ]
-    }" 2>/dev/null || echo "")
-
-if echo "$RESULT" | jq -e '.id' &>/dev/null; then
-    success "qBittorrent connected to Sonarr"
-else
-    warn "qBittorrent may already be connected to Sonarr — skipping"
-fi
-
-# ------------------------------------------------------------------------------
-#  Connect qBittorrent to Radarr
-# ------------------------------------------------------------------------------
-
-echo ""
-info "Connecting qBittorrent to Radarr..."
-
-RESULT=$(curl -sf -X POST \
-    "http://${SERVER_IP}:${RADARR_PORT}/api/v3/downloadclient" \
-    -H "X-Api-Key: ${RADARR_KEY}" \
-    -H "Content-Type: application/json" \
-    -d "{
-        \"name\": \"qBittorrent\",
-        \"implementation\": \"QBittorrent\",
-        \"configContract\": \"QBittorrentSettings\",
-        \"enable\": true,
-        \"protocol\": \"torrent\",
-        \"priority\": 1,
-        \"fields\": [
-            {\"name\": \"host\",          \"value\": \"qbittorrent\"},
-            {\"name\": \"port\",          \"value\": ${QBIT_PORT}},
-            {\"name\": \"username\",      \"value\": \"${QBIT_USER}\"},
-            {\"name\": \"password\",      \"value\": \"${QBIT_PASS:-}\"},
-            {\"name\": \"movieCategory\", \"value\": \"radarr\"}
-        ]
-    }" 2>/dev/null || echo "")
-
-if echo "$RESULT" | jq -e '.id' &>/dev/null; then
-    success "qBittorrent connected to Radarr"
-else
-    warn "qBittorrent may already be connected to Radarr — skipping"
-fi
-
-# ------------------------------------------------------------------------------
-#  Connect qBittorrent to Prowlarr
-#
-#  Sonarr and Radarr each hand their own grabs to qBittorrent, so this is not
-#  on the automated path. It is what makes the "Search" tab in Prowlarr's own
-#  UI able to grab a release directly, which is the main way to test an
-#  indexer in isolation.
-# ------------------------------------------------------------------------------
-
-echo ""
-info "Connecting qBittorrent to Prowlarr..."
-
-RESULT=$(curl -sf -X POST \
-    "http://${SERVER_IP}:${PROWLARR_PORT}/api/v1/downloadclient" \
-    -H "X-Api-Key: ${PROWLARR_KEY}" \
-    -H "Content-Type: application/json" \
-    -d "{
-        \"name\": \"qBittorrent\",
-        \"implementation\": \"QBittorrent\",
-        \"configContract\": \"QBittorrentSettings\",
-        \"enable\": true,
-        \"protocol\": \"torrent\",
-        \"priority\": 1,
-        \"categories\": [],
-        \"fields\": [
-            {\"name\": \"host\",     \"value\": \"qbittorrent\"},
-            {\"name\": \"port\",     \"value\": ${QBIT_PORT}},
-            {\"name\": \"username\", \"value\": \"${QBIT_USER}\"},
-            {\"name\": \"password\", \"value\": \"${QBIT_PASS:-}\"},
-            {\"name\": \"category\", \"value\": \"prowlarr\"}
-        ]
-    }" 2>/dev/null || echo "")
-
-if echo "$RESULT" | jq -e '.id' &>/dev/null; then
-    success "qBittorrent connected to Prowlarr"
-else
-    warn "qBittorrent may already be connected to Prowlarr — skipping"
-fi
-
-# ------------------------------------------------------------------------------
-#  Connect Prowlarr to Sonarr
-# ------------------------------------------------------------------------------
-
-echo ""
-info "Connecting Prowlarr to Sonarr..."
-
-RESULT=$(curl -sf -X POST \
-    "http://${SERVER_IP}:${PROWLARR_PORT}/api/v1/applications" \
-    -H "X-Api-Key: ${PROWLARR_KEY}" \
-    -H "Content-Type: application/json" \
-    -d "{
-        \"name\": \"Sonarr\",
-        \"implementation\": \"Sonarr\",
-        \"configContract\": \"SonarrSettings\",
-        \"syncLevel\": \"fullSync\",
-        \"fields\": [
-            {\"name\": \"prowlarrUrl\",    \"value\": \"http://prowlarr:${PROWLARR_PORT}\"},
-            {\"name\": \"baseUrl\",        \"value\": \"http://sonarr:${SONARR_PORT}\"},
-            {\"name\": \"apiKey\",         \"value\": \"${SONARR_KEY}\"},
-            {\"name\": \"syncCategories\", \"value\": [5000, 5010, 5020, 5030, 5040, 5045, 5050]}
-        ]
-    }" 2>/dev/null || echo "")
-
-if echo "$RESULT" | jq -e '.id' &>/dev/null; then
-    success "Prowlarr connected to Sonarr"
-else
-    warn "Prowlarr may already be connected to Sonarr — skipping"
-fi
-
-# ------------------------------------------------------------------------------
-#  Connect Prowlarr to Radarr
-# ------------------------------------------------------------------------------
-
-echo ""
-info "Connecting Prowlarr to Radarr..."
-
-RESULT=$(curl -sf -X POST \
-    "http://${SERVER_IP}:${PROWLARR_PORT}/api/v1/applications" \
-    -H "X-Api-Key: ${PROWLARR_KEY}" \
-    -H "Content-Type: application/json" \
-    -d "{
-        \"name\": \"Radarr\",
-        \"implementation\": \"Radarr\",
-        \"configContract\": \"RadarrSettings\",
-        \"syncLevel\": \"fullSync\",
-        \"fields\": [
-            {\"name\": \"prowlarrUrl\",    \"value\": \"http://prowlarr:${PROWLARR_PORT}\"},
-            {\"name\": \"baseUrl\",        \"value\": \"http://radarr:${RADARR_PORT}\"},
-            {\"name\": \"apiKey\",         \"value\": \"${RADARR_KEY}\"},
-            {\"name\": \"syncCategories\", \"value\": [2000, 2010, 2020, 2030, 2040, 2045, 2050, 2060, 2070, 2080]}
-        ]
-    }" 2>/dev/null || echo "")
-
-if echo "$RESULT" | jq -e '.id' &>/dev/null; then
-    success "Prowlarr connected to Radarr"
-else
-    warn "Prowlarr may already be connected to Radarr — skipping"
-fi
-
-# ------------------------------------------------------------------------------
-#  Configure Sonarr root folders
-# ------------------------------------------------------------------------------
-
-echo ""
-info "Configuring Sonarr root folders..."
-
-for folder in "/media/tvshows" "/media/anime"; do
-    RESULT=$(curl -sf -X POST \
-        "http://${SERVER_IP}:${SONARR_PORT}/api/v3/rootfolder" \
-        -H "X-Api-Key: ${SONARR_KEY}" \
+    reply=$(curl -s -w '\n%{http_code}' -X POST "$url" \
+        -H "X-Api-Key: ${key}" \
         -H "Content-Type: application/json" \
-        -d "{\"path\": \"${folder}\"}" \
-        2>/dev/null || echo "")
+        --data-binary "$json" || true)
+    status="${reply##*$'\n'}"
+    reply="${reply%$'\n'*}"
 
-    if echo "$RESULT" | jq -e '.id' &>/dev/null; then
-        success "Sonarr root folder added: ${folder}"
+    if [[ "$status" == 2* ]]; then
+        success "$what"
+    elif grep -qiE 'should be unique|already configured' <<< "$reply"; then
+        warn "Already there: ${what}"
     else
-        warn "Sonarr root folder may already exist: ${folder} — skipping"
+        error "${what} failed (HTTP ${status}):
+$(jq -r '.[]?.errorMessage // .message // .' <<< "$reply" 2>/dev/null || echo "$reply")"
     fi
-done
+}
 
-# ------------------------------------------------------------------------------
-#  Configure Radarr root folder
-# ------------------------------------------------------------------------------
+# Usage: qbit_client <category field> <category>
+qbit_client() {
+    jq -n --arg user "$QBIT_USER" --arg pass "${QBIT_PASS:-}" \
+        --argjson port "$QBIT_PORT" --arg field "$1" --arg category "$2" '{
+            name: "qBittorrent",
+            implementation: "QBittorrent",
+            configContract: "QBittorrentSettings",
+            enable: true,
+            protocol: "torrent",
+            priority: 1,
+            fields: [
+                {name: "host",     value: "qbittorrent"},
+                {name: "port",     value: $port},
+                {name: "username", value: $user},
+                {name: "password", value: $pass},
+                {name: $field,     value: $category}
+            ]
+        }'
+}
+
+# Usage: prowlarr_app <name> <url inside Docker> <api key> <categories>
+prowlarr_app() {
+    jq -n --arg name "$1" --arg url "$2" --arg key "$3" --argjson categories "$4" '{
+        name: $name,
+        implementation: $name,
+        configContract: ($name + "Settings"),
+        syncLevel: "fullSync",
+        fields: [
+            {name: "prowlarrUrl",    value: "http://prowlarr:9696"},
+            {name: "baseUrl",        value: $url},
+            {name: "apiKey",         value: $key},
+            {name: "syncCategories", value: $categories}
+        ]
+    }'
+}
+
+SONARR_API="http://${SERVER_IP}:${SONARR_PORT}/api/v3"
+RADARR_API="http://${SERVER_IP}:${RADARR_PORT}/api/v3"
+PROWLARR_API="http://${SERVER_IP}:${PROWLARR_PORT}/api/v1"
 
 echo ""
-info "Configuring Radarr root folder..."
+info "Connecting qBittorrent..."
+add "qBittorrent in Sonarr" "${SONARR_API}/downloadclient" "$SONARR_KEY" \
+    "$(qbit_client tvCategory tv-sonarr)"
+add "qBittorrent in Radarr" "${RADARR_API}/downloadclient" "$RADARR_KEY" \
+    "$(qbit_client movieCategory radarr)"
+# Sonarr and Radarr hand over their own grabs. This one is for the Search tab in
+# Prowlarr's own UI, the main way to test an indexer in isolation.
+add "qBittorrent in Prowlarr" "${PROWLARR_API}/downloadclient" "$PROWLARR_KEY" \
+    "$(qbit_client category prowlarr | jq '. + {categories: []}')"
 
-RESULT=$(curl -sf -X POST \
-    "http://${SERVER_IP}:${RADARR_PORT}/api/v3/rootfolder" \
-    -H "X-Api-Key: ${RADARR_KEY}" \
-    -H "Content-Type: application/json" \
-    -d "{\"path\": \"/media/movies\"}" \
-    2>/dev/null || echo "")
+# Inside Docker each app keeps its own port, whatever .env publishes it as.
+echo ""
+info "Connecting Prowlarr..."
+add "Sonarr in Prowlarr" "${PROWLARR_API}/applications" "$PROWLARR_KEY" \
+    "$(prowlarr_app Sonarr http://sonarr:8989 "$SONARR_KEY" \
+        '[5000, 5010, 5020, 5030, 5040, 5045, 5050]')"
+add "Radarr in Prowlarr" "${PROWLARR_API}/applications" "$PROWLARR_KEY" \
+    "$(prowlarr_app Radarr http://radarr:7878 "$RADARR_KEY" \
+        '[2000, 2010, 2020, 2030, 2040, 2045, 2050, 2060, 2070, 2080]')"
 
-if echo "$RESULT" | jq -e '.id' &>/dev/null; then
-    success "Radarr root folder added: /media/movies"
-else
-    warn "Radarr root folder may already exist: /media/movies — skipping"
-fi
+echo ""
+info "Configuring root folders..."
+for folder in /media/tvshows /media/anime; do
+    add "Sonarr root folder ${folder}" "${SONARR_API}/rootfolder" "$SONARR_KEY" \
+        "{\"path\": \"${folder}\"}"
+done
+add "Radarr root folder /media/movies" "${RADARR_API}/rootfolder" "$RADARR_KEY" \
+    '{"path": "/media/movies"}'
 
 # ------------------------------------------------------------------------------
 #  Connect Bazarr to Sonarr and Radarr
@@ -501,14 +361,14 @@ sed -i \
 sed -i "/^sonarr:/,/^[a-z]/{
     s|^  ip:.*|  ip: sonarr|
     s|^  apikey:.*|  apikey: ${SONARR_KEY}|
-    s|^  port:.*|  port: ${SONARR_PORT}|
+    s|^  port:.*|  port: 8989|
     s|^  base_url:.*|  base_url: ''|
 }" "$BAZARR_YAML"
 
 sed -i "/^radarr:/,/^[a-z]/{
     s|^  ip:.*|  ip: radarr|
     s|^  apikey:.*|  apikey: ${RADARR_KEY}|
-    s|^  port:.*|  port: ${RADARR_PORT}|
+    s|^  port:.*|  port: 7878|
     s|^  base_url:.*|  base_url: ''|
 }" "$BAZARR_YAML"
 
