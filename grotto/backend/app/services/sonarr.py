@@ -36,6 +36,10 @@ import requests
 
 from app.config import get_settings
 
+# "S01 to S03", "S01+S02". Sonarr catches "S01-S03" itself. The second S is what
+# tells it from an episode ("S2 - 05"), and "S01 S01" is one season said twice.
+SHOW_PACK = r"/\bS(\d{1,2})[\W_]*(?:to|thru|through|and)?[\W_]*S(?!\1\b)\d{1,2}\b/i"
+
 
 class SonarrError(Exception):
     """Raised when the Sonarr API returns an error response or an operation is invalid."""
@@ -427,6 +431,46 @@ class SonarrClient:
             "POST",
             "/command",
             json={"name": "EpisodeSearch", "episodeIds": episode_ids},
+        )
+
+    def search_season(self, series_id: int, season: int) -> None:
+        """Ask Sonarr to search for a whole season, which is what finds a pack."""
+        self._request(
+            "POST",
+            "/command",
+            json={"name": "SeasonSearch", "seriesId": series_id, "seasonNumber": season},
+        )
+
+    def is_searching(self, series_id: int) -> bool:
+        """Whether a search for a show or one of its seasons is still to finish."""
+        return any(
+            command["name"].endswith("Search")
+            and command["status"] in ("queued", "started")
+            and (command.get("body") or {}).get("seriesId") == series_id
+            for command in self._request("GET", "/command")
+        )
+
+    def reject_show_packs(self) -> None:
+        """Stop Sonarr downloading a whole show, which it files as one season."""
+        self._ensure_release_profile("Grotto: no full-show packs", [SHOW_PACK], [])
+
+    def _ensure_release_profile(
+        self, name: str, ignored: list[str], tags: list[int]
+    ) -> None:
+        """Have Sonarr refuse releases matching any of these, unless it already does."""
+        if any(p.get("name") == name for p in self._request("GET", "/releaseprofile")):
+            return
+        self._request(
+            "POST",
+            "/releaseprofile",
+            json={
+                "name": name,
+                "enabled": True,
+                "required": [],
+                "ignored": ignored,
+                "indexerId": 0,
+                "tags": tags,
+            },
         )
 
     # ------------------------------------------------------------------

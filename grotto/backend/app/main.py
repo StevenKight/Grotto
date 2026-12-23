@@ -65,9 +65,11 @@ async def _run_forever(
 
 
 async def dispatch_requests_pass() -> None:
-    """Retry requests that couldn't be sent when they were made."""
+    """Retry what couldn't be sent, and follow up on what season searches missed."""
     async with AsyncSessionLocal() as db:
-        sent = await RequestService().dispatch_pending(db)
+        service = RequestService()
+        sent = await service.dispatch_pending(db)
+        await service.search_missed_episodes(db)
     if sent:
         logger.info(f"Dispatched {sent} pending request(s)")
 

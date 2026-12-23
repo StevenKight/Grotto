@@ -316,6 +316,8 @@ def fake_sonarr(mock_requests):
         add_status: int = 201,
         added: dict | None = None,
         search: list[dict] | None = None,
+        commands: list[dict] | None = None,
+        profiles: list[dict] | None = None,
     ):
         library = SONARR_LIBRARY if library is None else library
         queue = [] if queue is None else queue
@@ -359,6 +361,19 @@ def fake_sonarr(mock_requests):
         )
         mock_requests.add(
             responses_lib.POST, f"{SONARR_URL}/command", json={"id": 1}, status=201
+        )
+
+        mock_requests.add(
+            responses_lib.GET, f"{SONARR_URL}/command", json=commands or [], status=200
+        )
+        mock_requests.add(
+            responses_lib.GET,
+            f"{SONARR_URL}/releaseprofile",
+            json=[{"name": "Grotto: no full-show packs"}] if profiles is None else profiles,
+            status=200,
+        )
+        mock_requests.add(
+            responses_lib.POST, f"{SONARR_URL}/releaseprofile", json={"id": 1}, status=201
         )
 
         # With no SONARR_QUALITY_PROFILE_ID configured - which is the default -

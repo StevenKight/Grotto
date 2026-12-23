@@ -415,6 +415,8 @@ class Request(StoredTitleMixin, Base):
             whether a request is old enough to be judged gone rather than
             merely not showing up in the library yet.
         fulfilled_at: When the title became watchable.
+        episode_search_at: When to search one by one for whatever a season search
+            didn't find. Null when there is nothing left to follow up.
     """
 
     __tablename__ = "requests"
@@ -434,6 +436,7 @@ class Request(StoredTitleMixin, Base):
     next_attempt_at = Column(DateTime, nullable=True)
     dispatched_at = Column(DateTime, nullable=True)
     fulfilled_at = Column(DateTime, nullable=True)
+    episode_search_at = Column(DateTime, nullable=True)
 
 
 class ListItem(StoredTitleMixin, Base):
