@@ -515,6 +515,7 @@ class TestSeasonPacks:
                 "title": "Show",
                 "kind": "show",
                 "status": REQUEST_SENT,
+                "dispatched_at": utcnow(),
                 "episode_search_at": utcnow(),
                 **fields,
             }
@@ -574,6 +575,14 @@ class TestSeasonPacks:
         fake_sonarr(library=[sonarr_series(12, 81189, "Show")], episodes=[])
         await RequestService().search_missed_episodes(db)
         assert request.episode_search_at > utcnow()
+
+    async def test_it_gives_up_on_a_show_without_episodes(self, db, make_user, fake_sonarr):
+        request = await self.searched(
+            db, make_user, dispatched_at=utcnow() - timedelta(days=2)
+        )
+        fake_sonarr(library=[sonarr_series(12, 81189, "Show")], episodes=[])
+        await RequestService().search_missed_episodes(db)
+        assert request.episode_search_at is None
 
     async def test_a_very_long_show_does_not_tie_sonarr_up(self, db, make_user, fake_sonarr):
         await self.searched(db, make_user)
@@ -668,6 +677,7 @@ GALACTICA_2003 = {
         (CARTOON, LIVE_ACTION, "Avatar The Last Airbender (2005) S01 1080p NF WEB-DL", False),
         (LIVE_ACTION, CARTOON, "Avatar The Last Airbender 2024 S02 2026 1080p NF WEB-DL", False),
         (LIVE_ACTION, CARTOON, "Avatar The Last Airbender 2005 S01 1080p BluRay", True),
+        (CARTOON, LIVE_ACTION, "Avatar The Last Airbender S01 (1920 x 1080)", False),
         (GALACTICA_2003, GALACTICA_1978, "Battlestar Galactica 2003 S01 1080p", False),
         (GALACTICA_2003, GALACTICA_1978, "Battlestar Galactica 1978 S01 1080p", True),
         (GALACTICA_1978, GALACTICA_2003, "Battlestar Galactica S01 2004 1080p", True),
@@ -804,6 +814,8 @@ class TestNamesakes:
         ("Show Season 1 & Season 2 1080p", True),
         ("Show Season 1 to 3 1080p", True),
         ("Show S01 to 03 1080p", True),
+        ("Show Season 1 & 2 1080p", True),
+        ("Show S01 and 02 1080p", True),
         ("Show S1 S10 1080p", True),
         ("Show S2 (S02) 1080p", False),
         ("Show Season 2 (S02) 1080p", False),

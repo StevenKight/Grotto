@@ -509,8 +509,9 @@ class RequestService:
         downloading = self.sonarr.download_status_by_episode_id([series.id])
         records = self.sonarr.get_episodes(series.id, include_episode_file=False)
         if not records:
-            # A new show's are read first, and only then searched for.
-            return False
+            # A new show's are read first, and only then searched for. One still
+            # without any after a day is only announced.
+            return request.dispatched_at < utcnow() - timedelta(days=1)
         whole_show = request.scope == SCOPE_TITLE
         asked_for = _part_asked_for(request)
         # The rest of a request for episodes was searched for one by one already.

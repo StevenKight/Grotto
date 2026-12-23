@@ -41,12 +41,12 @@ from app.services.prowlarr import normal_name
 # Word edges for release names, where "_" is a space.
 _START, _END = r"(?<![a-z\d])", r"(?![a-z\d])"
 
-# "S01 to S03", "Season 1 & Season 2", "S01 to 03". Sonarr catches "S01-S03" itself.
+# "S01 to S03", "Season 1 & 2", "S01 to 03". Sonarr catches "S01-S03" itself.
 # "S2 - 05" is an episode, and "S2 (S02)" is one season said twice.
 SHOW_PACK = (
-    rf"/{_START}S(?:eason[\W_]*)?0?(\d|[1-9]\d)[\W_]*"
-    r"(?:(?:to|thru|through)[\W_]*(?:S(?:eason[\W_]*)?)?|(?:and[\W_]*)?S(?:eason[\W_]*)?)"
-    rf"(?!0?\1(?!\d))\d{{1,2}}{_END}/i"
+    rf"/{_START}S(?:eason[\W_]*)?0?(\d|[1-9]\d)(?:(?!&)[\W_])*"
+    r"(?:(?:to|thru|through|and|&)[\W_]*(?:S(?:eason[\W_]*)?)?|S(?:eason[\W_]*)?)"
+    rf"(?!0?\1(?!\d))\d\d?{_END}/i"
 )
 
 # What TheTVDB adds to a name that is taken: "(2024)", "(US)", "(CA) (2012)".
@@ -644,8 +644,9 @@ def namesake_patterns(show: dict[str, Any], namesakes: list[dict[str, Any]]) -> 
         ended = show.get("status") == "ended" and show.get("lastAired")
         last = int(show["lastAired"][:4]) if ended else 2099
         years = sorted({*range(min(starts), last + 1), *starts, *named})
+        # From 1930, as "1920 x 1080" is a size.
         patterns.append(
-            rf"/{_START}(?!{'|'.join(map(str, years))})(?:19|20)\d\d{_END}/i"
+            rf"/{_START}(?!{'|'.join(map(str, years))})(?:19[3-9]|20\d)\d{_END}/i"
         )
     # Shows are streamed in more places than their own network, so a release
     # that says when this one started is let through.
