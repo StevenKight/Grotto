@@ -879,8 +879,6 @@ export type Preferences = {
     audio_lang?: string | null;
     /**
      * Subtitle Lang
-     *
-     * A language code, or "off" for no subtitles.
      */
     subtitle_lang?: string | null;
     /**

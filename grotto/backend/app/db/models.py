@@ -323,8 +323,7 @@ class UserPreferences(Base):
         id: Primary key.
         user_id: Whose preferences.
         audio_lang: Preferred audio language, as a track's language tag.
-        subtitle_lang: Preferred subtitle language, or "off" for none. Stored
-            rather than derived because "off" is a choice, not an absence.
+        subtitle_lang: Preferred subtitle language, the same way.
         subtitle_size: "S", "M", or "L".
         subtitle_bg: Whether captions are drawn on a box rather than a shadow.
         autoplay_next: Whether the end card counts down into the next episode.

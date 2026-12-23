@@ -199,9 +199,7 @@ class Preferences(BaseModel):
     """
 
     audio_lang: str | None = None
-    subtitle_lang: str | None = Field(
-        default=None, description='A language code, or "off" for no subtitles.'
-    )
+    subtitle_lang: str | None = None
     subtitle_size: str | None = Field(default=None, description='"S", "M", or "L".')
     subtitle_bg: bool | None = Field(
         default=None, description="Captions on a box rather than a shadow."

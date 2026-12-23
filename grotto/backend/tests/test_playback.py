@@ -2085,19 +2085,12 @@ class TestPreferences:
         body = (await client.get("/api/me/preferences", headers=user_headers)).json()
         assert body["audio_lang"] is None
 
-    async def test_subtitles_off_is_a_stored_choice(self, client, user_headers):
-        await client.put(
-            "/api/me/preferences", json={"subtitle_lang": "off"}, headers=user_headers
-        )
-        body = (await client.get("/api/me/preferences", headers=user_headers)).json()
-        assert body["subtitle_lang"] == "off"
-
     @pytest.mark.parametrize(
         "audio,subtitles,playing,shown",
         [
             (None, None, [1], [0]),
             ("ja", "en", [2], [2]),
-            ("ja", "off", [2], []),
+            ("ja", None, [2], [0]),
             # Nothing in that language, so the file's own defaults.
             ("fr", "fr", [1], [0]),
         ],

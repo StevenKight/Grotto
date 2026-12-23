@@ -354,8 +354,8 @@ def _subtitle_tracks(
     Identified by position in the list rather than by stream index, because
     the external Bazarr files in here have no stream index at all.
 
-    The default is the track in the preferred language, none at all when that
-    is "off", and the file's own when there is no such track.
+    The default is the track in the preferred language, or the file's own when
+    there is no such track.
     """
     preferred = _in_language(probe.subtitle_tracks, language)
     return [
@@ -366,9 +366,7 @@ def _subtitle_tracks(
             url=f"{prefix}/subtitles/{file_id}/{index}.vtt?{auth}",
             forced=bool(track.get("forced")),
             sdh=bool(track.get("sdh")),
-            default=track is preferred
-            if preferred or language == "off"
-            else bool(track.get("default")),
+            default=track is preferred if preferred else bool(track.get("default")),
         )
         for index, track in enumerate(probe.subtitle_tracks)
     ]

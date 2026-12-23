@@ -2262,7 +2262,6 @@ components:
           - type: string
           - type: 'null'
           title: Subtitle Lang
-          description: A language code, or "off" for no subtitles.
         subtitle_size:
           anyOf:
           - type: string
