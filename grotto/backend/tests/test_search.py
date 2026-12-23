@@ -208,7 +208,60 @@ class TestResults:
         )
         assert shown(await search(client, user_headers, q=typed)) == ["Spider-Man"]
 
-    async def test_the_better_name_then_the_more_shared_leads(
+    @pytest.mark.parametrize(
+        "typed",
+        ["severance s02", "Severance S02E05", "severance season 2", "severance s2 episode 5"],
+    )
+    async def test_a_season_in_the_search_still_finds_the_show(
+        self, client, user_headers, fake_sonarr, fake_radarr, typed
+    ):
+        mock = fake_sonarr(library=[])
+        fake_radarr(library=[])
+
+        def look_up(request):
+            # Sonarr knows shows by name, and no season words are part of one.
+            found = request.params["term"].casefold() == "severance"
+            return 200, {}, json.dumps([{"tvdbId": 5, "title": "Severance"}] if found else [])
+
+        mock.remove("GET", f"{SONARR_URL}/series/lookup")
+        mock.add_callback("GET", f"{SONARR_URL}/series/lookup", callback=look_up)
+        payload = await search(client, user_headers, q=typed)
+        assert shown(payload) == ["Severance"]
+        assert payload["top_result"]["title"] == "Severance"
+
+    async def test_a_title_with_a_season_in_its_name_is_found_in_full(
+        self, client, user_headers, fake_sonarr, fake_radarr
+    ):
+        fake_sonarr(library=[])
+        fake_radarr(library=[], search=[film(1, "Open"), film(2, "Open Season 2", 2008)])
+        payload = await search(client, user_headers, q="open season 2")
+        assert shown(payload) == ["Open Season 2", "Open"]
+
+    async def test_a_popular_film_beats_an_obscure_exact_name(
+        self, client, user_headers, fake_sonarr, fake_radarr, fake_prowlarr
+    ):
+        fake_sonarr(library=[])
+        fake_radarr(library=[], search=[film(1, "Matrix", 2003), THE_MATRIX])
+        fake_prowlarr(
+            [
+                release("Matrix.2003.DVDRip", seeders=1),
+                release("The.Matrix.1999.1080p", seeders=900),
+            ]
+        )
+        await refresh_popular()
+        assert shown(await search(client, user_headers, q="matrix")) == ["The Matrix", "Matrix"]
+
+    async def test_a_popular_longer_name_leads_what_was_typed(
+        self, client, user_headers, fake_sonarr, fake_radarr, fake_prowlarr
+    ):
+        fake_sonarr(library=[])
+        fake_radarr(library=[], search=[film(1, "The Od", 2003), film(2, "The Odyssey", 2026)])
+        fake_prowlarr([release("The.Odyssey.2026.1080p", seeders=900)])
+        await refresh_popular()
+        payload = await search(client, user_headers, q="the od")
+        assert shown(payload) == ["The Odyssey", "The Od"]
+
+    async def test_names_as_shared_are_ranked_by_how_well_they_match(
         self, client, user_headers, fake_sonarr, fake_radarr, fake_prowlarr
     ):
         fake_sonarr(library=[])
@@ -224,7 +277,8 @@ class TestResults:
         fake_prowlarr([release("Matrix.Two.2005.1080p", seeders=900)])
         await refresh_popular()
         payload = await search(client, user_headers, q="matrix")
-        assert shown(payload) == ["Matrix", "Matrix Two", "Matrix Zero", "Iron Matrix"]
+        # The shared one leads even the exact name; the rest go by the name.
+        assert shown(payload) == ["Matrix Two", "Matrix", "Matrix Zero", "Iron Matrix"]
 
     async def test_the_server_is_searched_too(
         self, client, user_headers, fake_sonarr, fake_radarr

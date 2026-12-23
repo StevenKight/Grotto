@@ -11,7 +11,7 @@ dozens for one title. ``release_name`` reads the name and year out of one, and
 Example:
     from app.services.prowlarr import ReleaseNames
 
-    search = ReleaseNames("2026", rank=lambda r: -r.popularity, categories=[CATEGORY_MOVIES])
+    search = ReleaseNames("2026", categories=[CATEGORY_MOVIES])
     names = await search.first(24)
     print([n.name for n in names])
 """
@@ -21,7 +21,6 @@ from __future__ import annotations
 import asyncio
 import re
 import unicodedata
-from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from functools import lru_cache
@@ -197,15 +196,9 @@ def release_name(release: dict[str, Any]) -> ReleaseName | None:
 class ReleaseNames:
     """The distinct titles one search term finds, fetched as they are needed."""
 
-    def __init__(
-        self,
-        term: str,
-        rank: Callable[[ReleaseName], Any],
-        categories: list[int],
-    ) -> None:
+    def __init__(self, term: str, categories: list[int]) -> None:
         self.term = term
         self._categories = categories
-        self._rank = rank
         self._names: dict[tuple[str, str, int | None], ReleaseName] = {}
         self._batches = 0
         self._more = True
@@ -257,5 +250,5 @@ class ReleaseNames:
             n >= RELEASE_LIMIT for n in per_indexer.values()
         )
         # Ranked within a batch only, so a later one never reorders what came before.
-        for key, found in sorted(batch.items(), key=lambda kv: self._rank(kv[1])):
+        for key, found in sorted(batch.items(), key=lambda kv: -kv[1].popularity):
             self._names.setdefault(key, found)

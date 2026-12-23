@@ -49,7 +49,7 @@ RETRY_SECONDS = 60
 # How many titles each search adds at most.
 TITLES_PER_SEARCH = 75
 
-# Searches are cached beside it by what was typed, which is never a tuple.
+# search.py keeps its lookups in the same cache, under keys that start "lookup".
 _KEY = ("popular titles",)
 # Building it twice at once would double the lookups.
 _lock = asyncio.Lock()
@@ -115,9 +115,7 @@ async def _build(library: ServerLibrary) -> list[Title]:
     complete = True
     try:
         for term, category in _searches():
-            search = ReleaseNames(
-                term, rank=lambda r: -r.popularity, categories=[category]
-            )
+            search = ReleaseNames(term, categories=[category])
             names += await search.first(TITLES_PER_SEARCH)
     except PROWLARR_ERRORS as e:
         logger.warning(f"Prowlarr couldn't say what's popular: {e}")

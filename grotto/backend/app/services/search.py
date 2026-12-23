@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import re
 import time
+from math import floor, log10
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -129,6 +130,26 @@ def relevance_tier(text: str, term: str) -> int | None:
     return None
 
 
+def magnitude(value: float) -> int:
+    """An order-of-magnitude band, for comparing popularity coarsely."""
+    return floor(log10(max(value, 0) + 1))
+
+
+# Which part of a show is wanted. An episode only counts at the end.
+_SEASON_WORDS = re.compile(
+    r"\b(?:s\d{1,2}(?:e\d{1,3})?|season\s*\d{1,2}|episode\s*\d{1,3}$)\b", re.I
+)
+
+
+def readings(term: str) -> list[str]:
+    """
+    A term as typed, and also without season and episode words, which are part
+    of few names, if other words are left.
+    """
+    short = " ".join(_SEASON_WORDS.sub(" ", term).split())
+    return [term, short] if words(short) not in ([], words(term)) else [term]
+
+
 def words(text: str) -> list[str]:
     """A name's words, without case, accents or punctuation."""
     text = re.sub(r"['’]", "", text.replace("&", " and "))
@@ -195,21 +216,30 @@ class SearchService:
             user_id: Whose list and ratings the cards report.
         """
         term = query.strip()
-        typed = words(term)
+        terms = readings(term)
+        queries = [words(t) for t in terms]
+        typed = queries[0]
         library = await self.library.snapshot()
         requested = await RequestService.open_by_title(db)
         state = await TitleService.user_state(db, user_id)
         await db.commit()  # Not held while anything else is read.
 
-        sources = [self._on_server(library, typed)]
+        sources = [self._on_server(library, queries)]
         peers: dict[TitleKey, int] = {}
         incomplete = False
         if not on_server and len(term) >= MIN_LOOKUP_TERM_LENGTH and typed:
             if indexers:
-                found, incomplete = await _ask_apps(term, films_first)
-                sources += found
+                for found, partial in await asyncio.gather(
+                    *(
+                        _ask_apps(t, films_first)
+                        for t in terms
+                        if len(t) >= MIN_LOOKUP_TERM_LENGTH
+                    )
+                ):
+                    sources += found
+                    incomplete = incomplete or partial
             sources.append(popular_so_far())
-            known = await known_titles.find(typed)
+            known = [pair for q in queries for pair in await known_titles.find(q)]
             sources.append([title for title, _ in known])
             peers = {title.key: count for title, count in known}
 
@@ -217,15 +247,26 @@ class SearchService:
         # Each source has its own order, and a title's best place in any counts.
         order: dict[TitleKey, int] = {}
         for source in sources:
-            for place, title in enumerate(t for t in source if matches(t, typed)):
+            found = (t for t in source if any(matches(t, q) for q in queries))
+            for place, title in enumerate(found):
                 titles.setdefault(title.key, title)
                 order[title.key] = min(order.get(title.key, place), place)
-        peers |= dict.fromkeys((t.key for t in sources[0]), OWNED_PEERS)
+        for title in sources[0]:
+            peers[title.key] = max(peers.get(title.key, 0), OWNED_PEERS)
 
-        ranked = sorted(
-            titles.values(),
-            key=lambda t: (name_tier(t, typed), -peers.get(t.key, 0), order[t.key]),
-        )
+        def relevance(t: Title) -> tuple[bool, int, int, int]:
+            """
+            Popularity is read before how well the name matches, because there
+            are obscure films named exactly "Matrix". It is read coarsely, so it
+            can't reorder titles of similar standing, and only among names that
+            match on a word.
+            """
+            full = matches(t, typed)
+            tier = name_tier(t, typed if full else queries[-1])
+            band = magnitude(peers.get(t.key, 0))
+            return not full, max(tier, TIER_WORD), -band, tier
+
+        ranked = sorted(titles.values(), key=lambda t: (relevance(t), order[t.key]))
         states = await checks.states([t.key for t in ranked])
         cards = {
             t.key: TitleCard(
@@ -256,7 +297,7 @@ class SearchService:
             cards = {key: card for key, card in cards.items() if card.kind is kind}
 
         top = next((t for t in ranked if t.key in cards), None)
-        if top is not None and name_tier(top, typed) > TIER_WORD:
+        if top is not None and relevance(top)[1] > TIER_WORD:
             top = None
 
         return SearchResults(
@@ -279,15 +320,15 @@ class SearchService:
         )
 
     @staticmethod
-    def _on_server(library: LibrarySnapshot, typed: list[str]) -> list[Title]:
+    def _on_server(library: LibrarySnapshot, queries: list[list[str]]) -> list[Title]:
         """What Sonarr and Radarr have, or are getting, by that name."""
         found = [
             entry.title
             for entry in library.entries.values()
             if entry.snapshot.status not in CHIP_STATUSES[BrowseAvailability.NOT_ON_SERVER]
-            and matches(entry.title, typed)
+            and any(matches(entry.title, q) for q in queries)
         ]
-        return sorted(found, key=lambda t: (name_tier(t, typed), t.title))
+        return sorted(found, key=lambda t: (name_tier(t, queries[-1]), t.title))
 
     # ------------------------------------------------------------------
     # Start screen
