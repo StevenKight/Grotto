@@ -124,8 +124,9 @@ async def mark(key: TitleKey, *, seen: bool, at: datetime) -> None:
 async def note_releases(releases: list[ReleaseName]) -> None:
     """
     Mark every known title that any of these releases is of as seen, and raise
-    its peers to the most any of them has. Never lowers them, since a narrow
-    search sees fewer releases.
+    its peers to the most of those that are of no other title: one that fits
+    two shows of a name doesn't say which is shared. Never lowers them, since a
+    narrow search sees fewer releases.
     """
     by_name: dict[str, list[ReleaseName]] = {}
     for release in releases:
@@ -140,15 +141,22 @@ async def note_releases(releases: list[ReleaseName]) -> None:
             rows = await db.scalars(
                 select(KnownTitle).where(or_(*(KnownTitle.names.contains(n) for n in some)))
             )
+            # This has every row of each of these names, whatever other names it has.
+            named: dict[str, list[tuple[KnownTitle, Title]]] = {}
             for row in rows:
-                peers = [
-                    release.popularity
-                    for name in (row.title, *row.aliases)
-                    for release in by_name.get(normal_name(name), ())
-                    if is_release_of(_title(row), release)
-                ]
-                if peers:
-                    row.peers, row.seen_at = max(row.peers, *peers), now
+                for name in {normal_name(n) for n in (row.title, *row.aliases)}:
+                    named.setdefault(name, []).append((row, _title(row)))
+            for name in some:
+                for release in by_name[name]:
+                    fits = [
+                        row
+                        for row, title in named.get(name, ())
+                        if is_release_of(title, release)
+                    ]
+                    for row in fits:
+                        row.seen_at = now
+                        if len(fits) == 1:
+                            row.peers = max(row.peers, release.popularity)
 
     if names:
         await _write(write)

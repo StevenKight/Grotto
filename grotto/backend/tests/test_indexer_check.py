@@ -237,6 +237,24 @@ class TestAnswers:
             await known_titles.note_releases([indexer_check.release_name(noted)])
             assert [peers for _, peers in await known_titles.find(["one"])] == [900]
 
+    async def test_shows_of_one_name_share_no_peers(self, client):
+        shows = [
+            Title("tv", number, "show", "Ghosts", year)
+            for number, year in ((1, 2019), (2, 2021))
+        ]
+        await known_titles.save(shows)
+
+        async def note(name: str, seeders: int) -> dict[int, int]:
+            noted = release(name, category=5000, seeders=seeders)
+            await known_titles.note_releases([indexer_check.release_name(noted)])
+            found = await known_titles.find(["ghosts"])
+            return {title.year: peers for title, peers in found}
+
+        assert await note("Ghosts.S04.1080p", 900) == {2019: 0, 2021: 0}
+        seen = await known_titles.dates([show.key for show in shows])
+        assert [seen[show.key][0] is not None for show in shows] == [True, True]
+        assert await note("Ghosts.2022.S04.1080p", 500) == {2019: 0, 2021: 500}
+
     async def test_a_term_search_never_says_a_title_is_missing(self, client, searches):
         found, other = movie(1, "Matrix"), movie(2, "Matrix Two")
         await known_titles.save([found, other])
