@@ -204,7 +204,11 @@ async def revoke_user_refresh_tokens(db: AsyncSession, user_id: int) -> None:
         db: Database session. The caller commits.
         user_id: The user whose tokens should be revoked.
     """
-    await db.execute(delete(RefreshToken).where(RefreshToken.user_id == user_id))
+    everything = delete(RefreshToken).where(RefreshToken.user_id == user_id)
+    # Again until nothing is left: a refresh this had to wait for has added a
+    # token that the same DELETE can't see.
+    while (await db.execute(everything)).rowcount:
+        pass
 
 
 # ---------------------------------------------------------------------------

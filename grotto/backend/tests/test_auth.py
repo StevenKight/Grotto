@@ -13,7 +13,11 @@ from sqlalchemy import select
 
 from app.config import get_settings
 from app.db.models import RefreshToken, User, utcnow
-from app.services.auth import issue_refresh_token, rotate_refresh_token
+from app.services.auth import (
+    issue_refresh_token,
+    revoke_user_refresh_tokens,
+    rotate_refresh_token,
+)
 from manage import _set_password
 from tests.conftest import PASSWORD, TEST_HOST
 
@@ -309,6 +313,35 @@ async def test_only_one_of_many_refreshes_at_once_gets_a_new_token(postgres_sess
 
     answers = await asyncio.gather(*(refresh() for _ in range(6)))
     assert sum(answer is not None for answer in answers) == 1
+
+
+async def test_a_refresh_under_way_doesnt_outlive_ending_every_session(
+    postgres_sessions,
+):
+    """On Postgres, because SQLite in memory has only one connection."""
+    async with postgres_sessions() as session:
+        user = User(email="a@b.c", username="a", hashed_password="x")
+        session.add(user)
+        await session.flush()
+        token = await issue_refresh_token(session, user)
+        await session.commit()
+
+    async def end_every_session():
+        async with postgres_sessions() as session:
+            await revoke_user_refresh_tokens(session, user.id)
+            await session.commit()
+
+    async with postgres_sessions() as session:
+        await rotate_refresh_token(session, token)
+        await session.flush()
+        ending = asyncio.create_task(end_every_session())
+        await asyncio.sleep(0.2)  # It waits for the row this refresh holds.
+        assert not ending.done()
+        await session.commit()
+    await ending
+
+    async with postgres_sessions() as session:
+        assert (await session.execute(select(RefreshToken))).first() is None
 
 
 # ---------------------------------------------------------------------------
