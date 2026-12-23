@@ -86,7 +86,7 @@ echo ""
 [ -z "${PGID:-}" ] && error "PGID is not set in .env"
 [[ "${QBIT_PASS:-}" == changeme* ]] && error "QBIT_PASS in .env is still the public example. Set your own."
 for name in GROTTO_SECRET_KEY GROTTO_STREAM_SIGNING_KEY; do
-    [[ -z "${!name:-}" || "${!name}" == change_me* ]] \
+    [[ -z "${!name:-}" || "${!name}" == change_me* || "${!name}" == your_* ]] \
         && warn "${name} in .env is empty or still the public example. Grotto won't start until you set your own."
 done
 

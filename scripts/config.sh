@@ -121,15 +121,17 @@ trap 'rm -f "$QBIT_COOKIES"' EXIT
 
 qbit_login() {
     # Echoes the HTTP status. No -f, so 4xx still reports its real code.
-    curl -s \
-        -o /dev/null \
-        -w "%{http_code}" \
+    local answer
+    answer=$(curl -s \
+        -w '\n%{http_code}' \
         -c "$QBIT_COOKIES" \
         -H "Referer: http://${SERVER_IP}:${QBIT_PORT}" \
         -H "Origin: http://${SERVER_IP}:${QBIT_PORT}" \
         --data-urlencode "username=${QBIT_USER}" \
         --data-urlencode "password=$1" \
-        "http://${SERVER_IP}:${QBIT_PORT}/api/v2/auth/login" 2>/dev/null || echo "000"
+        "http://${SERVER_IP}:${QBIT_PORT}/api/v2/auth/login" 2>/dev/null || true)
+    # Older versions answer a wrong password with 200 and this text.
+    if [[ "$answer" == Fails.* ]]; then echo 401; else echo "${answer##*$'\n'}"; fi
 }
 
 read_temp_password() {
