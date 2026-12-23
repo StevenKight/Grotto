@@ -122,31 +122,33 @@ async def mark(key: TitleKey, *, seen: bool, at: datetime) -> None:
 
 
 async def note_releases(releases: list[ReleaseName]) -> None:
-    """Mark every known title that any of these releases is of as seen."""
+    """
+    Mark every known title that any of these releases is of as seen, and raise
+    its peers to the most any of them has. Never lowers them, since a narrow
+    search sees fewer releases.
+    """
     by_name: dict[str, list[ReleaseName]] = {}
     for release in releases:
         by_name.setdefault(normal_name(release.name), []).append(release)
     names = list(by_name)
 
     async def write(db: AsyncSession) -> None:
-        seen = []
+        now = utcnow()
         # A few at a time: a database only takes so long an OR.
         for start in range(0, len(names), 200):
             some = names[start : start + 200]
             rows = await db.scalars(
                 select(KnownTitle).where(or_(*(KnownTitle.names.contains(n) for n in some)))
             )
-            seen += [
-                (row.namespace, row.external_id)
-                for row in rows
-                if any(
-                    is_release_of(_title(row), release)
+            for row in rows:
+                peers = [
+                    release.popularity
                     for name in (row.title, *row.aliases)
                     for release in by_name.get(normal_name(name), ())
-                )
-            ]
-        if seen:
-            await db.execute(update(KnownTitle).where(_among(seen)).values(seen_at=utcnow()))
+                    if is_release_of(_title(row), release)
+                ]
+                if peers:
+                    row.peers, row.seen_at = max(row.peers, *peers), now
 
     if names:
         await _write(write)

@@ -13,6 +13,7 @@ import pytest
 
 from app.config import get_settings
 from app.services import search as search_service
+from app.services.indexer_check import checks
 from app.services.library import LibraryUnavailableError, release_cache, search_cache
 from app.services.popular import popular_so_far, refresh_popular
 from app.services.prowlarr import normal_name, release_name
@@ -249,6 +250,23 @@ class TestResults:
             ]
         )
         await refresh_popular()
+        assert shown(await search(client, user_headers, q="matrix")) == ["The Matrix", "Matrix"]
+
+    async def test_a_check_that_finds_a_shared_title_moves_it_up(
+        self, client, user_headers, fake_sonarr, fake_radarr, fake_prowlarr
+    ):
+        fake_sonarr(library=[], search=[{"tvdbId": 7, "title": "Matrix", "year": 1993}])
+        fake_radarr(library=[], search=[THE_MATRIX])
+        fake_prowlarr([release("The.Matrix.1999.1080p", seeders=900)])
+        assert shown(await search(client, user_headers, q="matrix")) == ["Matrix", "The Matrix"]
+
+        response = await client.post(
+            "/api/titles/indexer-check",
+            json={"titles": [{"title_id": "movie-603"}]},
+            headers=user_headers,
+        )
+        assert response.status_code == 200, response.text
+        await checks.worker
         assert shown(await search(client, user_headers, q="matrix")) == ["The Matrix", "Matrix"]
 
     async def test_a_popular_longer_name_leads_what_was_typed(

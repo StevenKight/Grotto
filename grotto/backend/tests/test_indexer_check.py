@@ -230,6 +230,13 @@ class TestAnswers:
         )
         assert await self.state(title) == "available"
 
+    async def test_a_noted_release_raises_peers_and_never_lowers_them(self, client):
+        await known_titles.save([movie(1, "One")])
+        for seeders in (900, 3):
+            noted = release("One.2020.1080p", seeders=seeders)
+            await known_titles.note_releases([indexer_check.release_name(noted)])
+            assert [peers for _, peers in await known_titles.find(["one"])] == [900]
+
     async def test_a_term_search_never_says_a_title_is_missing(self, client, searches):
         found, other = movie(1, "Matrix"), movie(2, "Matrix Two")
         await known_titles.save([found, other])
