@@ -131,7 +131,7 @@ Open `.env` and fill in:
 | `SONARR_API_KEY`, `RADARR_API_KEY`, `PROWLARR_API_KEY` | Keys Grotto uses to reach each app | Available after the first deploy, in each app under **Settings > General > API Key** |
 | `SHOKO_API_KEY` | Optional. Lets Grotto recognize fansub releases and show AniDB details | Create one in Shoko's web UI after its setup wizard |
 | `TMDB_API_KEY` | Optional. Cast, trailers, recommendations, and episodes of shows you don't have | [themoviedb.org/settings/api](https://www.themoviedb.org/settings/api) |
-| `GROTTO_DB_PASSWORD`, `GROTTO_SECRET_KEY`, `GROTTO_STREAM_SIGNING_KEY`, `GROTTO_WEBHOOK_SECRET` | Grotto's database password and secrets | Generate each with `openssl rand -hex 32` |
+| `GROTTO_DB_PASSWORD`, `GROTTO_SECRET_KEY`, `GROTTO_STREAM_SIGNING_KEY` | Grotto's database password and secrets | Generate each with `openssl rand -hex 32` |
 
 All other values (ports, config paths) have sensible defaults and can be left as-is unless you have conflicts. After adding a key later, run `docker compose up -d` so Grotto picks it up.
 

@@ -22,7 +22,6 @@ class Settings(BaseSettings):
     APP_NAME: str = "FastAPI"
     APP_DESCRIPTION: str = "FastAPI"
     ENVIRONMENT: str = "development"
-    DATABASE_URL: str = ""
     TEST_DATABASE_URL: str | None = "sqlite+aiosqlite:///./test_app.db"
     CORS_ORIGINS: list[str] = ["http://localhost:5173", "http://localhost:3000"]
     API_PREFIX: str = "/api"
@@ -33,11 +32,6 @@ class Settings(BaseSettings):
     DB_PASSWORD: str | None = None
     DB_HOST: str | None = None
     DB_PORT: int | None = None
-    DB_POOL_SIZE: int = 20
-    DB_MAX_OVERFLOW: int = 10
-    DB_POOL_TIMEOUT: int = 30
-    DB_ECHO: bool = False
-    DB_SSL_MODE: str | None = None
 
     # JWT Settings
     SECRET_KEY: str | None = None
@@ -152,9 +146,6 @@ class Settings(BaseSettings):
     PROGRESS_REWATCH_SECONDS: int = 120
     # How many titles the Continue watching row holds.
     CONTINUE_WATCHING_LIMIT: int = 20
-
-    # Webhooks
-    WEBHOOK_SECRET: str = ""
 
     # Limits
     REQUEST_DAILY_LIMIT: int = 10
