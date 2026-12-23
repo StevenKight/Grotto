@@ -49,6 +49,9 @@ PROBE_TIMEOUT_SECONDS = 60
 # else is remuxed or transcoded. This is deliberately conservative: guessing
 # wrong costs a black screen, while an unnecessary remux costs some CPU.
 DIRECT_VIDEO_CODECS = frozenset({"h264", "avc1"})
+# The 8-bit formats every browser decodes. H.264 also comes in 10-bit, which
+# many anime releases use and most browsers show as a black screen.
+DIRECT_PIXEL_FORMATS = frozenset({"yuv420p", "yuvj420p"})
 DIRECT_AUDIO_CODECS = frozenset({"aac", "mp3", "opus", "flac"})
 
 # Containers a browser will accept as-is. Matroska is not one of them, however
@@ -206,6 +209,8 @@ class ProbeResult:
 
     container: str | None = None
     video_codec: str | None = None
+    pixel_format: str | None = None
+    height: int | None = None
     duration_s: float | None = None
     size: int | None = None
     color_transfer: str | None = None
@@ -244,7 +249,7 @@ class ProbeResult:
         """
         if not _container_is_direct(self.container):
             return False
-        if (self.video_codec or "").casefold() not in DIRECT_VIDEO_CODECS:
+        if self.needs_transcode:
             return False
         return any(
             (track.get("codec") or "").casefold() in DIRECT_AUDIO_CODECS
@@ -259,7 +264,9 @@ class ProbeResult:
         This is the expensive case and the one the GPU is for. A browser-ready
         codec in the wrong container only needs its bytes moved.
         """
-        return (self.video_codec or "").casefold() not in DIRECT_VIDEO_CODECS
+        if (self.video_codec or "").casefold() not in DIRECT_VIDEO_CODECS:
+            return True
+        return bool(self.pixel_format) and self.pixel_format not in DIRECT_PIXEL_FORMATS
 
 
 def _container_is_direct(container: str | None) -> bool:
@@ -366,6 +373,8 @@ def parse_probe(payload: dict[str, Any]) -> ProbeResult:
             # and thumbnails, which is why this takes the first rather than
             # the last.
             result.video_codec = stream.get("codec_name")
+            result.pixel_format = stream.get("pix_fmt")
+            result.height = _as_int(stream.get("height"))
             result.color_transfer = stream.get("color_transfer")
         elif kind == "audio":
             result.audio_tracks.append(_audio_track(stream))

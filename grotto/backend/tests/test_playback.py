@@ -43,6 +43,7 @@ from app.services.stream import (
     SignatureError,
     StreamError,
     StreamService,
+    available_qualities,
     build_playlist,
     encoder_probe,
     open_files,
@@ -187,6 +188,33 @@ class TestDirectPlayDecision:
         )
         assert result.can_direct_play is True
         assert result.needs_transcode is False
+
+    def test_10_bit_h264_needs_a_real_transcode(self):
+        """The codec's name is right, but most browsers can't decode it."""
+        payload = ffprobe_payload()
+        payload["format"]["format_name"] = "mov,mp4,m4a,3gp,3g2,mj2"
+        payload["streams"][0].update(codec_name="h264", pix_fmt="yuv420p10le")
+        payload["streams"][1]["codec_name"] = "aac"
+        result = parse_probe(payload)
+        assert result.can_direct_play is False
+        assert result.needs_transcode is True
+
+        payload["streams"][0]["pix_fmt"] = "yuv420p"
+        assert parse_probe(payload).can_direct_play is True
+
+    @pytest.mark.parametrize(
+        ("height", "offered"),
+        [
+            (360, ["original"]),
+            (720, ["original", "720p", "480p"]),
+            (2160, ["original", "1080p", "720p", "480p"]),
+            (None, ["original", "1080p", "720p", "480p"]),
+        ],
+    )
+    def test_no_quality_above_the_files_own(self, height, offered):
+        probe = ProbeResult(video_codec="h264", height=height)
+        file = MediaFile(FileId("movie", 1, 0, 0, 1), "/media/x.mp4", probe)
+        assert [q["id"] for q in available_qualities(file)] == offered
 
     def test_hevc_needs_a_real_transcode(self):
         result = ProbeResult(

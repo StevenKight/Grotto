@@ -510,6 +510,8 @@ def available_qualities(file: MediaFile) -> list[dict[str, Any]]:
     ]
     for key in QUALITY_ORDER[1:]:
         height, _, _ = QUALITY_PRESETS[key]
+        if result.height and height > result.height:
+            continue
         options.append({"id": key, "label": key, "note": "Converted", "height": height})
     return options
 
