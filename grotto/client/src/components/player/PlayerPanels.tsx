@@ -152,11 +152,6 @@ export function CaptionsPanel({
   onCaptionSize: (size: string) => void
   onCaptionBox: (box: boolean) => void
 }) {
-  // Direct play hands the browser the whole file, and a `<video>` element
-  // gives no way to pick between its audio tracks - so switching audio is an
-  // HLS-only capability, and saying so is better than a menu that lies.
-  const canSwitchAudio = payload.mode === 'hls'
-
   return (
     <Panel label="Audio and subtitles" columns>
       <div>
@@ -175,12 +170,6 @@ export function CaptionsPanel({
           ))
         ) : (
           <p className="px-2.5 py-2 text-sm text-muted">No audio tracks.</p>
-        )}
-        {!canSwitchAudio && payload.audio_tracks.length > 1 && (
-          <p className="mt-2 px-2.5 text-xs leading-snug text-faint">
-            Switching audio needs the converted stream. Pick a quality under
-            Settings to change track.
-          </p>
         )}
       </div>
 

@@ -1055,6 +1055,20 @@ class TestPlayMovie:
         )
         assert response.status_code == 409
 
+    async def test_choosing_an_audio_track_uses_the_stream_that_can(
+        self, client, user_headers, movie_server
+    ):
+        """This film plays directly, where the browser picks the track itself."""
+        movie_server()
+        response = await client.post(
+            "/api/play",
+            json={"title_id": "movie-603", "audio_track": 2},
+            headers=user_headers,
+        )
+        payload = response.json()
+        assert payload["mode"] == "hls"
+        assert payload["url"].endswith("&audio=2")
+
     async def test_playback_needs_a_signed_in_user(self, client, movie_server):
         response = await client.post("/api/play", json={"title_id": "movie-603"})
         assert response.status_code == 401

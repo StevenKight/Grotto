@@ -640,10 +640,6 @@ function Stage({ target }: { target: PlayerTarget }) {
           captionSize={captionSize}
           captionBox={captionBox}
           onAudio={(index) => {
-            // Changing track re-opens the stream, and it comes back at the
-            // last *saved* position - so write the current one first, or the
-            // switch jumps back by however long ago the last save was.
-            controls.flush()
             setAudioIndex(index)
             showToast('Switching audio track…')
           }}

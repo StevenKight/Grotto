@@ -80,6 +80,9 @@ export function usePlaybackEngine(
   // whatever it was when the effect ran.
   const positionRef = useRef(0)
   const durationRef = useRef(0)
+  // Which file that position is in, and where the current source starts.
+  const fileRef = useRef<string | null>(null)
+  const resumeRef = useRef(0)
   // The chosen playback rate. Loading a source resets the element's own
   // playbackRate to 1, so the rate has to be re-applied once the new one is
   // ready - and that means remembering it somewhere the element isn't.
@@ -170,9 +173,17 @@ export function usePlaybackEngine(
     // fires, and setting state synchronously in an effect body is what
     // causes a cascading render. The element's own `loadstart` and
     // `loadedmetadata` events are what put the new file's numbers on screen.
-    positionRef.current = payload.resume_position_s
+    //
+    // The same file at another quality or audio track carries on from where it
+    // was. The server's answer would be the start, once past the point where a
+    // title counts as watched.
+    if (fileRef.current !== payload.file_id) {
+      fileRef.current = payload.file_id
+      positionRef.current = payload.resume_position_s
+    }
+    resumeRef.current = positionRef.current
     durationRef.current = payload.duration_s ?? 0
-    savedAt.current = payload.resume_position_s
+    savedAt.current = positionRef.current
 
     const fail = (message: string) => {
       if (!cancelled) setState((current) => ({ ...current, error: message, loading: false }))
@@ -233,7 +244,8 @@ export function usePlaybackEngine(
     const video = videoRef.current
     if (!video || !payload) return
 
-    const resume = payload.resume_position_s
+    // Set by the effect above, which runs first.
+    const resume = resumeRef.current
 
     // A fresh source - a new episode, or the same one at another quality -
     // starts over from the resume point with nothing buffered. Done on the

@@ -43,9 +43,8 @@ class PlayRequest(BaseModel):
     audio_track: int | None = Field(
         default=None,
         description=(
-            "The ffmpeg stream index of the audio track to use. Only honoured "
-            "on an HLS stream, where the server picks the track; direct play "
-            "hands the browser the whole file and it chooses."
+            "The ffmpeg stream index of the audio track to use. Always an HLS "
+            "stream, because a browser can't pick a track out of a whole file."
         ),
     )
 

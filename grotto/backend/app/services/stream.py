@@ -474,16 +474,17 @@ _opening = asyncio.Semaphore(8)
 # ---------------------------------------------------------------------------
 
 
-def choose_mode(file: MediaFile, quality: str) -> str:
+def choose_mode(file: MediaFile, quality: str, audio_track: int | None = None) -> str:
     """
     Direct play or HLS, for a file and a requested quality.
 
     Asking for anything but "original" is asking for a re-encode, so it is
     always HLS however browser-ready the file is - that is what the quality
-    menu means. "original" is direct play when the browser can take the file,
-    and HLS otherwise.
+    menu means. So is asking for an audio track, because a browser can't pick
+    one out of a file. "original" is direct play when the browser can take the
+    file, and HLS otherwise.
     """
-    if quality != "original":
+    if quality != "original" or audio_track is not None:
         return PLAY_HLS
     return PLAY_DIRECT if file.probe.can_direct_play else PLAY_HLS
 
