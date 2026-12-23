@@ -176,7 +176,8 @@ def get_settings() -> Settings:
         # The examples are public, so whoever knows one could sign an admin in.
         for name in ("SECRET_KEY", "STREAM_SIGNING_KEY"):
             value = getattr(settings, name) or ""
-            if not value or value.startswith("change_me"):
+            # An older README had one that starts with "your_".
+            if not value or value.startswith(("change_me", "your_")):
                 raise RuntimeError(
                     f"{name} is not set. Make one with: openssl rand -hex 32"
                 )

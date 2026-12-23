@@ -23,7 +23,7 @@ def test_production_starts_with_real_secrets(production):
 
 
 @pytest.mark.parametrize("name", ["SECRET_KEY", "STREAM_SIGNING_KEY"])
-@pytest.mark.parametrize("value", ["", "change_me_to_a_random_secret"])
+@pytest.mark.parametrize("value", ["", "change_me_to_a_random_secret", "your_key_here"])
 def test_production_refuses_an_example_secret(production, monkeypatch, name, value):
     monkeypatch.setenv(name, value)
     with pytest.raises(RuntimeError, match=name):

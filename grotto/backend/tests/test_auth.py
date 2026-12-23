@@ -2,17 +2,18 @@
 test_auth.py
 
 Tests for the auth changes this slice brings in: 15-minute access tokens, the
-rotating refresh cookie, hashed and expiring password reset tokens, role
-assignment, and rate limiting.
+rotating refresh cookie, role assignment, and rate limiting.
 """
 
+import asyncio
 from datetime import UTC, datetime, timedelta
 
 from jose import jwt
 from sqlalchemy import select
 
 from app.config import get_settings
-from app.db.models import RefreshToken, utcnow
+from app.db.models import RefreshToken, User, utcnow
+from app.services.auth import issue_refresh_token, rotate_refresh_token
 from manage import _set_password
 from tests.conftest import PASSWORD, TEST_HOST
 
@@ -271,6 +272,43 @@ async def test_logout_revokes_the_refresh_token(client, make_user):
 
     # Logging out again is harmless.
     assert (await client.post("/api/auth/logout")).status_code == 200
+
+
+async def test_logout_with_a_redeemed_token_ends_every_session(client, make_user):
+    """Somebody else may have redeemed a copy of it."""
+    await make_user(email="watcher@example.com", username="watcher")
+    await client.post(
+        "/api/auth/login",
+        json={"email": "watcher@example.com", "password": PASSWORD},
+    )
+    mine = client.cookies.get(COOKIE)
+    await client.post("/api/auth/refresh")
+    theirs = client.cookies.get(COOKIE)
+
+    set_refresh_cookie(client, mine)
+    assert (await client.post("/api/auth/logout")).status_code == 200
+    set_refresh_cookie(client, theirs)
+    assert (await client.post("/api/auth/refresh")).status_code == 401
+
+
+async def test_only_one_of_many_refreshes_at_once_gets_a_new_token(postgres_sessions):
+    """On Postgres, because SQLite ignores the lock this is about."""
+    async with postgres_sessions() as session:
+        user = User(email="a@b.c", username="a", hashed_password="x")
+        session.add(user)
+        await session.flush()
+        token = await issue_refresh_token(session, user)
+        await session.commit()
+
+    async def refresh():
+        async with postgres_sessions() as session:
+            _, new_token = await rotate_refresh_token(session, token)
+            await asyncio.sleep(0.05)
+            await session.commit()
+            return new_token
+
+    answers = await asyncio.gather(*(refresh() for _ in range(6)))
+    assert sum(answer is not None for answer in answers) == 1
 
 
 # ---------------------------------------------------------------------------

@@ -173,6 +173,9 @@ async def revoke_refresh_token(db: AsyncSession, token: str | None) -> None:
     Deleted rather than marked, because a marked one was redeemed and still
     works for REUSE_GRACE.
 
+    One that was redeemed already means somebody else holds its replacement, so
+    then every token of that user goes.
+
     Used on logout. A token that is missing or unknown is ignored, so logging
     out twice is harmless.
 
@@ -183,9 +186,14 @@ async def revoke_refresh_token(db: AsyncSession, token: str | None) -> None:
     if not token:
         return
 
-    await db.execute(
-        delete(RefreshToken).where(RefreshToken.token_hash == hash_token(token))
+    result = await db.execute(
+        delete(RefreshToken)
+        .where(RefreshToken.token_hash == hash_token(token))
+        .returning(RefreshToken.user_id, RefreshToken.revoked_at)
     )
+    row = result.one_or_none()
+    if row is not None and row.revoked_at is not None:
+        await revoke_user_refresh_tokens(db, row.user_id)
 
 
 async def revoke_user_refresh_tokens(db: AsyncSession, user_id: int) -> None:

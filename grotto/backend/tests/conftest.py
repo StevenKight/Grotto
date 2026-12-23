@@ -68,6 +68,7 @@ os.environ.update(
 import httpx  # noqa: E402
 import pytest  # noqa: E402
 import responses as responses_lib  # noqa: E402
+from sqlalchemy import text  # noqa: E402
 from sqlalchemy.ext.asyncio import (  # noqa: E402
     AsyncSession,
     async_sessionmaker,
@@ -136,6 +137,34 @@ async def db(session_factory):
     """A session for tests that need to touch the database directly."""
     async with session_factory() as session:
         yield session
+
+
+@pytest.fixture
+async def postgres_sessions():
+    """
+    Sessions on a real, empty Postgres, for tests of what SQLite can't do.
+
+    Wipes the throwaway database, which test_migrations.py says how to make.
+    """
+    url = os.environ.get("MIGRATION_TEST_DATABASE_URL", "")
+    if not url:
+        pytest.skip("MIGRATION_TEST_DATABASE_URL is not set")
+    engine = create_async_engine(url.replace("postgresql://", "postgresql+asyncpg://"))
+    assert engine.url.database.endswith("_test"), "refusing to wipe this database"
+
+    async def reset(conn):
+        await conn.execute(text("DROP SCHEMA public CASCADE"))
+        await conn.execute(text("CREATE SCHEMA public"))
+
+    try:
+        async with engine.begin() as conn:
+            await reset(conn)
+            await conn.run_sync(Base.metadata.create_all)
+        yield async_sessionmaker(engine, expire_on_commit=False)
+        async with engine.begin() as conn:
+            await reset(conn)
+    finally:
+        await engine.dispose()
 
 
 @pytest.fixture
