@@ -191,7 +191,7 @@ function Slide({
           ) : state.status === 'missing' ? (
             <button
               type="button"
-              onClick={() => request({ ...slide, status: state.status })}
+              onClick={() => request({ ...slide, status: state.status, indexer: state.indexer })}
               className={PRIMARY_BUTTON}
             >
               <Download className="size-5" aria-hidden="true" />

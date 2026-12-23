@@ -576,11 +576,8 @@ export const getTitleAnimeApiTitlesTitleIdAnimeGet = <ThrowOnError extends boole
 /**
  * Get Recommended Titles
  *
- * Return what TMDB recommends to people who liked this title, leaving out
- * anything that neither the server nor an indexer has.
- *
- * Slow the first time, because the indexers are searched for each one.
- * ``indexers=false`` answers at once with those already known to be had.
+ * Return what TMDB recommends to people who liked this title, with what is
+ * known of each on the indexers. No indexer is asked.
  *
  * Raises:
  * HTTPException: 404 if there is no such title.

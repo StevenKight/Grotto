@@ -120,7 +120,7 @@ function RequestMissing({
 }) {
   const { resolve, requestEpisodes } = useTitleState()
   const [requested, setRequested] = useState<number | null>(null)
-  const status = resolve(title).status
+  const { status, indexer } = resolve(title)
 
   const missing = season.episodes.filter((episode) => episode.status === 'missing')
   const onServer = status === 'ready' || status === 'partial' || status === 'downloading'
@@ -137,7 +137,7 @@ function RequestMissing({
       onClick={() => {
         setRequested(season.season_number)
         requestEpisodes(
-          { ...title, status },
+          { ...title, status, indexer },
           missing.map((episode) => [episode.season, episode.number] as [number, number]),
         ).catch(() => setRequested(null))
       }}

@@ -84,6 +84,7 @@ export default function TopResult({
         <div className="mt-2.5">
           <AvailabilityLine
             availability={availability}
+            indexer={state.indexer}
             isSeries={isSeries}
           />
         </div>
@@ -115,7 +116,7 @@ export default function TopResult({
                 type="button"
                 onClick={() => {
                   onAct()
-                  request({ ...item, status: state.status })
+                  request({ ...item, status: state.status, indexer: state.indexer })
                 }}
                 className="inline-flex h-10.5 items-center gap-2 rounded-card bg-accent px-4.5 text-sm font-semibold text-on-accent transition-colors hover:bg-accent-hover"
               >

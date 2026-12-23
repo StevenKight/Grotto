@@ -23,7 +23,6 @@ Example:
 from __future__ import annotations
 
 import asyncio
-import re
 import time
 from dataclasses import dataclass, field, replace
 from datetime import datetime
@@ -51,15 +50,7 @@ from app.services.availability import (
     resolve_movie,
     resolve_series,
 )
-from app.services.prowlarr import (
-    CATEGORY_MOVIES,
-    CATEGORY_TV,
-    RELEASE_LIMIT,
-    ProwlarrClient,
-    ReleaseName,
-    normal_name,
-    release_name,
-)
+from app.services.prowlarr import ReleaseName, normal_name
 from app.services.radarr import (
     MovieResult,
     MovieSearchResult,
@@ -665,26 +656,6 @@ class ServerLibrary:
     def _match_series(self, term: str, releases: list[ReleaseName]) -> Title | None:
         found = self.sonarr.search_series(term)
         return _first_match([title_from_series(s) for s in found], releases)
-
-    async def on_indexers(self, title: Title) -> bool:
-        """
-        Whether an indexer has a release of this title. Remembered for a day.
-
-        Raises one of PROWLARR_ERRORS if Prowlarr can't be asked.
-        """
-        key = "on indexers", title.namespace, normal_name(title.title), title.year
-        found = release_cache.get(key)
-        if found is None:
-            # Release names have no punctuation, and some indexers read it as syntax.
-            term = " ".join(re.sub(r"[^\w\s']", " ", title.title).split())
-            category = CATEGORY_TV if title.is_series else CATEGORY_MOVIES
-            releases = await asyncio.to_thread(
-                lambda: ProwlarrClient().search(term, [category], RELEASE_LIMIT)
-            )
-            names = [name for r in releases if (name := release_name(r))]
-            found = any(is_release_of(title, name) for name in names)
-            release_cache.set(key, found, RELEASE_MATCH_TTL_SECONDS)
-        return found
 
     async def with_episodes(self, entry: LibraryEntry) -> AvailabilitySnapshot:
         """

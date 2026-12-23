@@ -64,7 +64,7 @@ export default function CardOverlay({
         {state.status === 'missing' && (
           <button
             type="button"
-            onClick={() => request({ ...item, status: state.status })}
+            onClick={() => request({ ...item, status: state.status, indexer: state.indexer })}
             className="inline-flex h-8 min-w-0 flex-1 items-center justify-center gap-1.5 overflow-hidden rounded-full bg-accent px-2.5 text-[12.5px] font-semibold whitespace-nowrap text-on-accent transition-colors hover:bg-accent-hover"
           >
             <Download className="size-[15px]" aria-hidden="true" />

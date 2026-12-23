@@ -1,4 +1,4 @@
-import type { Availability, AvailabilityStatus } from '@/api'
+import type { Availability, AvailabilityStatus, IndexerState } from '@/api'
 
 /**
  * How each availability status reads on screen.
@@ -49,6 +49,39 @@ export function badgeLabel(availability: Availability): string {
     default:
       return 'Not on server'
   }
+}
+
+/**
+ * What the indexers say about a title the server hasn't got, or null when
+ * there is nothing to add to its server status.
+ */
+export function indexerBadge(
+  status: AvailabilityStatus,
+  indexer: IndexerState | null | undefined,
+): { label: string; dot: string } | null {
+  if (status !== 'missing') return null
+  switch (indexer) {
+    case 'checking':
+      return { label: 'Checking…', dot: 'bg-st-requested motion-safe:animate-pulse' }
+    case 'available':
+      return { label: 'Available', dot: 'bg-fg' }
+    case 'not_found':
+      return { label: 'Not found yet', dot: 'bg-st-missing' }
+    default:
+      return null
+  }
+}
+
+/** Whether a card still needs the indexers asked about it. */
+export function needsCheck(item: {
+  availability: Availability
+  indexer_state?: IndexerState | null
+}): boolean {
+  return (
+    item.availability.status === 'missing' &&
+    item.indexer_state !== 'available' &&
+    item.indexer_state !== 'not_found'
+  )
 }
 
 /**

@@ -48,6 +48,7 @@ from app.schemas.me import (
 )
 from app.schemas.titles import TitleKind, TitleProgress
 from app.services.availability import AvailabilitySnapshot, AvailabilityStatus
+from app.services.indexer_check import checks
 from app.services.library import ServerLibrary, Title, TitleKey, with_request
 
 # How recently a title must have arrived to make the "Now on your server" rail.
@@ -217,6 +218,10 @@ class ListService:
         ]
         arrivals.sort(key=lambda e: e.arrived_at or e.added_at, reverse=True)
 
+        missing = [r for r in rows if r[2].status == AvailabilityStatus.MISSING]
+        # So that Request all can warn about the ones no indexer has.
+        states = await checks.states([title.key for _, title, _ in missing])
+
         return MyListPage(
             items=_sorted(entries, sort),
             arrivals=arrivals,
@@ -236,9 +241,9 @@ class ListService:
                     title_id=title.title_id,
                     title=title.title,
                     poster_path=title.poster_path,
+                    indexer_state=states[title.key],
                 )
-                for _, title, row in rows
-                if row.status == AvailabilityStatus.MISSING
+                for _, title, _ in missing
             ],
         )
 

@@ -18,7 +18,6 @@ Example:
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable
 from datetime import UTC, date, datetime
 from typing import Any
 
@@ -68,7 +67,7 @@ from app.services.library import (
     with_request,
 )
 from app.services.popular import popular_so_far
-from app.services.prowlarr import PROWLARR_ERRORS, ReleaseName, normal_name
+from app.services.prowlarr import ReleaseName, normal_name
 from app.services.shoko import ShokoClient, ShokoError
 from app.services.tmdb import (
     STILL_URL,
@@ -95,11 +94,8 @@ ANIME_RETRY_SECONDS = 600
 _anime_lock = asyncio.Lock()
 
 CAST_LIMIT = 12
-# How many of TMDB's recommendations to search the indexers for. Prowlarr waits
-# two seconds between searches of one indexer.
-MAX_RECOMMENDED_SEARCHES = 10
-# One page's searches at a time, since they would only wait for each other.
-_recommended_lock = asyncio.Lock()
+# How many of TMDB's recommendations a title page shows.
+MAX_RECOMMENDED = 10
 
 
 class TitleService:
@@ -191,22 +187,11 @@ class TitleService:
         return cached[0]
 
     async def get_recommended(
-        self,
-        db: AsyncSession,
-        key: TitleKey,
-        user_id: int | None,
-        *,
-        search: bool,
-        abandoned: Callable[[], Awaitable[bool]],
+        self, db: AsyncSession, key: TitleKey, user_id: int | None
     ) -> list[TitleCard]:
         """
-        What TMDB recommends that is on the server or on an indexer.
-
-        Args:
-            search: Whether to search the indexers for what isn't already
-                known to be on one.
-            abandoned: Says if nobody is waiting for the answer any more, which
-                ends the searches.
+        What TMDB recommends, up to a row's worth, with what is known of each on
+        the indexers. Ones it has none of sort last.
 
         Raises:
             TitleNotFoundError: There is no such title.
@@ -222,25 +207,17 @@ class TitleService:
             if entry.snapshot.status is not AvailabilityStatus.MISSING
         ] + popular_so_far()
 
-        found: list[Title | None] = [_same_title(r, known) for r in recommended]
-        if search:
-            async with _recommended_lock:
-                missing = [i for i, title in enumerate(found) if title is None]
-                for i in missing[:MAX_RECOMMENDED_SEARCHES]:
-                    if await abandoned():
-                        break
-                    try:
-                        if await self.library.on_indexers(recommended[i]):
-                            found[i] = await self._from_tmdb(recommended[i])
-                    except PROWLARR_ERRORS as e:
-                        logger.warning(f"Prowlarr couldn't be asked for recommendations: {e}")
-                        break
+        async def find(title: Title) -> Title | None:
+            return _same_title(title, known) or await self._from_tmdb(title)
 
+        found = await asyncio.gather(*map(find, recommended[:MAX_RECOMMENDED]))
         titles = {t.key: t for t in found if t is not None and t.key != key}
+        # So that a check of them has somewhere to be written down.
+        await known_titles.save(list(titles.values()))
         requested = await RequestService.open_by_title(db)
         state = await self.user_state(db, user_id)
         states = await checks.states(list(titles))
-        return [
+        cards = [
             TitleCard(
                 **self.card_fields(
                     title, with_request(library.availability(k), requested.get(k)), state
@@ -249,6 +226,7 @@ class TitleService:
             )
             for k, title in titles.items()
         ]
+        return sorted(cards, key=not_to_be_had)
 
     async def _from_tmdb(self, recommended: Title) -> Title | None:
         """Sonarr's or Radarr's record of a title TMDB recommends, kept for a day."""
@@ -534,6 +512,14 @@ def _seasons(episodes: list[EpisodeAvailability]) -> list[SeasonSummary]:
     ]
 
 
+def not_to_be_had(card: TitleCard) -> bool:
+    """Whether a title isn't here and no indexer had it. What is here always counts."""
+    return (
+        card.availability.status is AvailabilityStatus.MISSING
+        and card.indexer_state is IndexerState.NOT_FOUND
+    )
+
+
 def availability_of(snapshot: AvailabilitySnapshot) -> Availability:
     """A snapshot as the API reports it."""
     return Availability(
@@ -660,7 +646,7 @@ async def _tmdb_episodes(tvdb_id: int, season_number: int) -> list[EpisodeDetail
 
 def _recommendation(namespace: str, entry: dict[str, Any]) -> Title:
     """
-    A recommendation as far as TMDB describes it, to match releases against.
+    A recommendation as far as TMDB describes it, to match known titles against.
     Its id is TMDB's, even for a show.
     """
     names = [

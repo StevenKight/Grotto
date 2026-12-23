@@ -1161,6 +1161,7 @@ export type RequestableTitle = {
      * Poster Path
      */
     poster_path?: string | null;
+    indexer_state: IndexerState;
 };
 
 /**
@@ -2801,12 +2802,7 @@ export type GetRecommendedTitlesApiTitlesTitleIdRecommendedGetData = {
          */
         title_id: string;
     };
-    query?: {
-        /**
-         * Indexers
-         */
-        indexers?: boolean;
-    };
+    query?: never;
     url: '/api/titles/{title_id}/recommended';
 };
 

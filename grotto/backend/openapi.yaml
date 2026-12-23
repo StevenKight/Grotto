@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
-  title: FastAPI
-  description: FastAPI
+  title: Grotto
+  description: A front end for a self-hosted Sonarr, Radarr, and Bazarr stack.
   version: 1.0.0
 paths:
   /api/auth/register:
@@ -1227,11 +1227,9 @@ paths:
       tags:
       - titles
       summary: Get Recommended Titles
-      description: "Return what TMDB recommends to people who liked this title, leaving\
-        \ out\nanything that neither the server nor an indexer has.\n\nSlow the first\
-        \ time, because the indexers are searched for each one.\n``indexers=false``\
-        \ answers at once with those already known to be had.\n\nRaises:\n    HTTPException:\
-        \ 404 if there is no such title."
+      description: "Return what TMDB recommends to people who liked this title, with\
+        \ what is\nknown of each on the indexers. No indexer is asked.\n\nRaises:\n\
+        \    HTTPException: 404 if there is no such title."
       operationId: get_recommended_titles_api_titles__title_id__recommended_get
       security:
       - OAuth2PasswordBearer: []
@@ -1243,13 +1241,6 @@ paths:
           type: string
           pattern: ^(movie|tv)-[1-9][0-9]{0,8}$
           title: Title Id
-      - name: indexers
-        in: query
-        required: false
-        schema:
-          type: boolean
-          default: true
-          title: Indexers
       responses:
         '200':
           description: Successful Response
@@ -2596,10 +2587,13 @@ components:
           - type: string
           - type: 'null'
           title: Poster Path
+        indexer_state:
+          $ref: '#/components/schemas/IndexerState'
       type: object
       required:
       - title_id
       - title
+      - indexer_state
       title: RequestableTitle
       description: 'One saved title the server hasn''t got, for the request-all banner.
 

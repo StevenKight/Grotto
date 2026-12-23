@@ -17,6 +17,7 @@ import PosterCard from '@/components/PosterCard'
 import SearchStart from '@/components/search/SearchStart'
 import TopResult from '@/components/search/TopResult'
 import { useAuth } from '@/context/AuthContext'
+import { useIndexerCheck } from '@/context/TitleStateContext'
 import { browseAllPath } from '@/lib/categoryPath'
 import { KIND_PAGE_LABEL } from '@/lib/kindLabel'
 import {
@@ -53,6 +54,8 @@ const TYPE_LABELS: Record<SearchType, string> = {
 
 // Every request asks Radarr and Sonarr, so wait for a pause in typing.
 const DEBOUNCE_MS = 500
+/** The most titles the server checks at once. */
+const CHECK_LIMIT = 18
 
 interface Result {
   key: string
@@ -378,6 +381,12 @@ function ResultsView({
   onShowEverything: () => void
 }) {
   const { top_result: top, groups, genres } = results
+
+  // In the order they are on screen, which is the order they are checked in.
+  useIndexerCheck([...(top ? [top] : []), ...groups.flatMap((g) => g.items)], {
+    limit: CHECK_LIMIT,
+    term: results.query,
+  })
 
   const nothing =
     !top && !genres.length && !groups.some((g) => g.items.length)

@@ -317,13 +317,26 @@ function RequestAllBanner({
   onRequested: () => void
 }) {
   const { showToast } = useToast()
-  const { apply } = useTitleState()
+  const { apply, confirmUnavailable } = useTitleState()
   const [sending, setSending] = useState(false)
 
   const count = page.requestable.length
   const one = count === 1
 
   async function requestAll() {
+    const unfound = page.requestable.filter((r) => r.indexer_state === 'not_found').length
+    if (
+      unfound &&
+      !(await confirmUnavailable(
+        <>
+          {unfound} of these {count} {unfound === 1 ? "isn't" : "aren't"} available right
+          now. You can still request it, and it will download if one turns up, but that
+          could take a while.
+        </>,
+      ))
+    ) {
+      return
+    }
     setSending(true)
     const titles = page.requestable.map(({ title_id }) => ({ title_id }))
     let requested = 0

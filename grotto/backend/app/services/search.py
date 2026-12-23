@@ -50,7 +50,7 @@ from app.services.prowlarr import normal_name
 from app.services.radarr import RadarrClient
 from app.services.requests import RequestService
 from app.services.sonarr import SonarrClient
-from app.services.titles import TitleService
+from app.services.titles import TitleService, not_to_be_had
 from app.services.user_state import CHIP_STATUSES
 from app.utils.logger import setup_logger
 
@@ -410,7 +410,7 @@ def _groups(cards: list[TitleCard]) -> list[TitleRow]:
             title=title,
             subtitle=subtitle,
             availability=chip,
-            items=[card for card in cards if _in_chip(card, chip)],
+            items=sorted((c for c in cards if _in_chip(c, chip)), key=not_to_be_had),
         )
         for row_id, title, subtitle, chip in GROUPS
     ]

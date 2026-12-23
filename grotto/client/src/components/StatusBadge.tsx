@@ -1,5 +1,5 @@
-import type { Availability } from '@/api'
-import { badgeLabel, STATUS_DOT } from '@/lib/availability'
+import type { Availability, IndexerState } from '@/api'
+import { badgeLabel, indexerBadge, STATUS_DOT } from '@/lib/availability'
 import { cn } from '@/lib/utils'
 
 /**
@@ -10,11 +10,15 @@ import { cn } from '@/lib/utils'
  */
 export default function StatusBadge({
   availability,
+  indexer,
   className,
 }: {
   availability: Availability
+  /** What the indexers say, for a title the server hasn't got. */
+  indexer?: IndexerState | null
   className?: string
 }) {
+  const found = indexerBadge(availability.status, indexer)
   return (
     <span
       className={cn(
@@ -24,9 +28,12 @@ export default function StatusBadge({
     >
       <i
         aria-hidden="true"
-        className={cn('size-1.5 shrink-0 rounded-full', STATUS_DOT[availability.status])}
+        className={cn(
+          'size-1.5 shrink-0 rounded-full',
+          found?.dot ?? STATUS_DOT[availability.status],
+        )}
       />
-      {badgeLabel(availability)}
+      {found?.label ?? badgeLabel(availability)}
     </span>
   )
 }
