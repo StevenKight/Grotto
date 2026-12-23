@@ -89,6 +89,10 @@ SENDING_MINUTES = 5
 # enough for what it did find to be in Sonarr's queue.
 EPISODE_SEARCH_MINUTES = 5
 
+# The most of a request's episodes to search for one by one, which Sonarr takes a
+# few seconds over each. The rest are still downloaded if a new release turns up.
+EPISODE_SEARCH_LIMIT = 200
+
 # What remaining_quota returns for an account the limit doesn't apply to.
 # Negative rather than a large number, so "unlimited" can't be mistaken for a
 # count by arithmetic that forgot to check.
@@ -496,7 +500,7 @@ class RequestService:
             await db.commit()
 
     def _search_missed(self, request: Request) -> bool:
-        """Returns False if Sonarr is still searching, so it is too soon to tell."""
+        """Returns False if Sonarr hasn't searched yet, so it is too soon to tell."""
         series = self.sonarr.find_in_library_by_tvdb_id(request.external_id)
         if series is None:
             return True
@@ -504,15 +508,26 @@ class RequestService:
             return False
         downloading = self.sonarr.download_status_by_episode_id([series.id])
         records = self.sonarr.get_episodes(series.id, include_episode_file=False)
-        wanted = {
+        if not records:
+            # A new show's are read first, and only then searched for.
+            return False
+        whole_show = request.scope == SCOPE_TITLE
+        asked_for = _part_asked_for(request)
+        # The rest of a request for episodes was searched for one by one already.
+        seasons = _whole_seasons(
+            records,
+            {r["id"] for r in records if asked_for(r["seasonNumber"], r["episodeNumber"])},
+        )
+        missed = [
             r["id"]
             for r in records
-            if r.get("monitored") and _has_aired(r) and r["id"] not in downloading
-        }
-        # shortcut: Sonarr searches these one at a time, cap them if a very long show ties it up
-        self.sonarr.search_episodes(
-            [i for i in self._episode_ids_for(request, records) if i in wanted]
-        )
+            if (whole_show or r["seasonNumber"] in seasons)
+            and r.get("monitored")
+            and not r.get("hasFile")
+            and _has_aired(r)
+            and r["id"] not in downloading
+        ]
+        self.sonarr.search_episodes(missed[:EPISODE_SEARCH_LIMIT])
         return True
 
     # ------------------------------------------------------------------
@@ -666,9 +681,7 @@ class RequestService:
 
 
 def _part_asked_for(request: Request) -> Callable[[int | None, int | None], bool]:
-    """Tells whether a request for a show includes a season's episode."""
-    if request.scope == SCOPE_TITLE:
-        return lambda season, number: True
+    """Tells whether a request for part of a show includes a season's episode."""
     episodes = {(season, number) for season, number in request.episodes or []}
     return lambda season, number: (season, number) in episodes
 

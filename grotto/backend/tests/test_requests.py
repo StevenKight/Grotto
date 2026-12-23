@@ -26,6 +26,7 @@ from urllib.parse import parse_qs, urlparse
 import pytest
 from sqlalchemy import select
 
+from app import main
 from app.config import get_settings
 from app.db.models import (
     REQUEST_CANCELLED,
@@ -44,9 +45,15 @@ from app.services.availability import (
     EpisodeStatus,
 )
 from app.services.library import snapshot_cache
-from app.services.requests import RequestQuotaError, RequestService, _has_arrived
+from app.services.requests import (
+    EPISODE_SEARCH_LIMIT,
+    RequestQuotaError,
+    RequestService,
+    _has_arrived,
+)
 from app.services.sonarr import SHOW_PACK, namesake_patterns
 from tests.conftest import (
+    PACK_PROFILE,
     RADARR_URL,
     SONARR_LOOKUP,
     SONARR_URL,
@@ -521,7 +528,8 @@ class TestSeasonPacks:
         [
             # A show reads as available from its first episode.
             ({"status": "available"}, [103, 201]),
-            ({"scope": "episodes", "episodes": [[1, 1], [1, 2], [1, 3]]}, [103]),
+            # Season 2 wasn't asked for in full, so its episode had its own search.
+            ({"scope": "episodes", "episodes": [[1, 1], [1, 2], [1, 3], [2, 1]]}, [103]),
         ],
     )
     async def test_what_a_season_search_missed_is_searched_for_once(
@@ -548,6 +556,36 @@ class TestSeasonPacks:
         await RequestService().search_missed_episodes(db)
         assert commands_sent(mock) == [{"name": "EpisodeSearch", "episodeIds": expected}]
         assert request.episode_search_at is None
+
+    async def test_the_background_job_does_it(
+        self, db, session_factory, monkeypatch, make_user, fake_sonarr
+    ):
+        await self.searched(db, make_user)
+        monkeypatch.setattr(main, "AsyncSessionLocal", session_factory)
+        mock = fake_sonarr(
+            library=[sonarr_series(12, 81189, "Show")],
+            episodes=[sonarr_episode(1, episode_id=101, has_file=False)],
+        )
+        await main.dispatch_requests_pass()
+        assert commands_sent(mock) == [{"name": "EpisodeSearch", "episodeIds": [101]}]
+
+    async def test_it_waits_for_a_new_shows_episodes(self, db, make_user, fake_sonarr):
+        request = await self.searched(db, make_user)
+        fake_sonarr(library=[sonarr_series(12, 81189, "Show")], episodes=[])
+        await RequestService().search_missed_episodes(db)
+        assert request.episode_search_at > utcnow()
+
+    async def test_a_very_long_show_does_not_tie_sonarr_up(self, db, make_user, fake_sonarr):
+        await self.searched(db, make_user)
+        mock = fake_sonarr(
+            library=[sonarr_series(12, 81189, "Show")],
+            episodes=[
+                sonarr_episode(n, has_file=False) for n in range(1, EPISODE_SEARCH_LIMIT + 50)
+            ],
+        )
+        await RequestService().search_missed_episodes(db)
+        [command] = commands_sent(mock)
+        assert len(command["episodeIds"]) == EPISODE_SEARCH_LIMIT
 
     async def test_it_waits_for_the_season_search_to_finish(self, db, make_user, fake_sonarr):
         request = await self.searched(db, make_user)
@@ -626,6 +664,8 @@ GALACTICA_2003 = {
         (CARTOON, LIVE_ACTION, "Avatar.The.Last.Airbender.S01.COMPLETE.1080p.NF.WEB-DL", True),
         (CARTOON, LIVE_ACTION, "Avatar The Last Airbender (2005-2008) S01 1080p BluRay", False),
         (CARTOON, LIVE_ACTION, "Avatar The Last Airbender S03E02 1920x1080 BluRay x264-OFT", False),
+        (CARTOON, LIVE_ACTION, "Avatar_The_Last_Airbender_S01_1080p_NF_WEB", True),
+        (CARTOON, LIVE_ACTION, "Avatar The Last Airbender (2005) S01 1080p NF WEB-DL", False),
         (LIVE_ACTION, CARTOON, "Avatar The Last Airbender 2024 S02 2026 1080p NF WEB-DL", False),
         (LIVE_ACTION, CARTOON, "Avatar The Last Airbender 2005 S01 1080p BluRay", True),
         (GALACTICA_2003, GALACTICA_1978, "Battlestar Galactica 2003 S01 1080p", False),
@@ -703,13 +743,44 @@ class TestNamesakes:
             library=[{**CARTOON, "id": 5, "monitored": True, "tags": [9]}],
             search=[CARTOON, LIVE_ACTION],
             tags=[{"id": 9, "label": "grotto-74852"}],
-            profiles=[
-                {"name": "Grotto: no full-show packs"},
-                {"name": "Grotto: only Avatar: The Last Airbender (74852)"},
-            ],
+            profiles=[PACK_PROFILE, self.rule(namesake_patterns(CARTOON, [LIVE_ACTION]))],
         )
         [search] = await self.writes(client, user_headers, mock, CARTOON)
         assert search[0] == "/command"
+
+    @staticmethod
+    def rule(ignored: list[str]) -> dict:
+        name = "Grotto: only Avatar: The Last Airbender (74852)"
+        return {"id": 7, "name": name, "enabled": False, "ignored": ignored, "tags": [9]}
+
+    async def test_an_outdated_rule_is_brought_up_to_date(
+        self, client, user_headers, fake_sonarr
+    ):
+        mock = fake_sonarr(
+            library=[{**CARTOON, "id": 5, "monitored": True, "tags": [9]}],
+            search=[CARTOON, LIVE_ACTION],
+            tags=[{"id": 9, "label": "grotto-74852"}],
+            profiles=[PACK_PROFILE, self.rule(["old"])],
+        )
+        mock.add("PUT", f"{SONARR_URL}/releaseprofile/7", json={}, status=202)
+        update, _ = await self.writes(client, user_headers, mock, CARTOON)
+        assert update == (
+            "/releaseprofile/7",
+            self.rule(namesake_patterns(CARTOON, [LIVE_ACTION])),
+        )
+
+    @pytest.mark.parametrize("tags,searches", [([9], 1), ([], 0)])
+    async def test_only_a_show_with_its_rule_is_searched_for_without_the_lookup(
+        self, client, user_headers, fake_sonarr, tags, searches
+    ):
+        mock = fake_sonarr(
+            library=[{**CARTOON, "id": 5, "monitored": True, "tags": tags}],
+            tags=[{"id": 9, "label": "grotto-74852"}],
+        )
+        mock.remove("GET", f"{SONARR_URL}/series/lookup")
+        mock.add("GET", f"{SONARR_URL}/series/lookup", json={}, status=503)
+        await self.writes(client, user_headers, mock, CARTOON)
+        assert len(commands_sent(mock)) == searches
 
     async def test_nothing_is_searched_for_without_the_rule(
         self, client, user_headers, db, fake_sonarr
@@ -728,6 +799,16 @@ class TestNamesakes:
         ("Show.S01-S03.1080p.BluRay", True),
         ("Show S01+S02 720p", True),
         ("Show.S01.S02.S03.1080p", True),
+        ("Show_S01_to_S03_1080p", True),
+        ("Show Season 1 to Season 3 1080p", True),
+        ("Show Season 1 & Season 2 1080p", True),
+        ("Show Season 1 to 3 1080p", True),
+        ("Show S01 to 03 1080p", True),
+        ("Show S1 S10 1080p", True),
+        ("Show S2 (S02) 1080p", False),
+        ("Show Season 2 (S02) 1080p", False),
+        ("Show Season 2 - 05 [1080p]", False),
+        ("Show Season 10 1080p", False),
         ("Avatar The Last Airbender S01 S01 2024 1080p NF WEBRip", False),
         ("Avatar.The.Last.Airbender.S01.COMPLETE.1080p.NF.WEB-DL.DDP5.1", False),
         ("[Group] Show S2 - 05 [1080p]", False),

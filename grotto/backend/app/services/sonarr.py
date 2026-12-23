@@ -38,9 +38,16 @@ import requests
 from app.config import get_settings
 from app.services.prowlarr import normal_name
 
-# "S01 to S03", "S01+S02". Sonarr catches "S01-S03" itself. The second S is what
-# tells it from an episode ("S2 - 05"), and "S01 S01" is one season said twice.
-SHOW_PACK = r"/\bS(\d{1,2})[\W_]*(?:to|thru|through|and)?[\W_]*S(?!\1\b)\d{1,2}\b/i"
+# Word edges for release names, where "_" is a space.
+_START, _END = r"(?<![a-z\d])", r"(?![a-z\d])"
+
+# "S01 to S03", "Season 1 & Season 2", "S01 to 03". Sonarr catches "S01-S03" itself.
+# "S2 - 05" is an episode, and "S2 (S02)" is one season said twice.
+SHOW_PACK = (
+    rf"/{_START}S(?:eason[\W_]*)?0?(\d|[1-9]\d)[\W_]*"
+    r"(?:(?:to|thru|through)[\W_]*(?:S(?:eason[\W_]*)?)?|(?:and[\W_]*)?S(?:eason[\W_]*)?)"
+    rf"(?!0?\1(?!\d))\d{{1,2}}{_END}/i"
+)
 
 # What TheTVDB adds to a name that is taken: "(2024)", "(US)", "(CA) (2012)".
 _TOLD_APART_BY = re.compile(r"(?:\s*\((?:\d{4}|[A-Z]{2})\))+$")
@@ -366,7 +373,13 @@ class SonarrClient:
         """
         existing = self.find_in_library_by_tvdb_id(tvdb_id)
         if existing is not None:
-            tag = self._refuse_namesakes(existing.raw)
+            try:
+                tag = self._refuse_namesakes(existing.raw)
+            except (SonarrError, requests.RequestException):
+                # The lookup is an outside service, and this show has its rule.
+                if not self.has_namesake(existing):
+                    raise
+                tag = None
             if tag is not None and tag not in (existing.raw.get("tags") or []):
                 self._request(
                     "PUT",
@@ -524,9 +537,16 @@ class SonarrClient:
     def _ensure_release_profile(
         self, name: str, ignored: list[str], tags: list[int]
     ) -> None:
-        """Have Sonarr refuse releases matching any of these, unless it already does."""
-        if any(p.get("name") == name for p in self._request("GET", "/releaseprofile")):
-            return
+        """Have Sonarr refuse releases matching any of these."""
+        for profile in self._request("GET", "/releaseprofile"):
+            if profile.get("name") == name:
+                if profile["ignored"] != ignored:
+                    self._request(
+                        "PUT",
+                        f"/releaseprofile/{profile['id']}",
+                        json={**profile, "ignored": ignored},
+                    )
+                return
         self._request(
             "POST",
             "/releaseprofile",
@@ -617,19 +637,23 @@ def namesake_patterns(show: dict[str, Any], namesakes: list[dict[str, Any]]) -> 
     named = [int(year) for year in re.findall(r"\b(?:19|20)\d\d\b", show["title"])]
     told_apart_by = _TOLD_APART_BY.search(show["title"])
     dated = re.findall(r"\d{4}", told_apart_by[0]) if told_apart_by else []
-    starts = [int(year) for year in (show.get("year"), *dated) if year]
+    starts = sorted({int(year) for year in (show.get("year"), *dated) if year})
 
     patterns = []
     if starts:
-        # shortcut: a show that returns after ending keeps these years, update the rule if one does
         ended = show.get("status") == "ended" and show.get("lastAired")
         last = int(show["lastAired"][:4]) if ended else 2099
         years = sorted({*range(min(starts), last + 1), *starts, *named})
         patterns.append(
-            rf"/(?<![a-z\d])(?!{'|'.join(map(str, years))})(?:19|20)\d\d(?![a-z\d])/i"
+            rf"/{_START}(?!{'|'.join(map(str, years))})(?:19|20)\d\d{_END}/i"
         )
+    # Shows are streamed in more places than their own network, so a release
+    # that says when this one started is let through.
+    unless = f"(?!.*{_START}(?:{'|'.join(map(str, starts))}){_END})" if starts else ""
     services = {other.get("network") for other in namesakes} - {show.get("network")}
     patterns += [
-        rf"/\b(?:{tag})\b/i" for service, tag in SERVICE_TAGS.items() if service in services
+        rf"/^{unless}.*{_START}(?:{tag}){_END}/i"
+        for service, tag in SERVICE_TAGS.items()
+        if service in services
     ]
     return patterns

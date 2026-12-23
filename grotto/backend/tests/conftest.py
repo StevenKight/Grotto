@@ -94,12 +94,15 @@ from app.services.library import (  # noqa: E402
 from app.services.probe import ProbeResult  # noqa: E402
 from app.services.rate_limit import ALL_LIMITERS  # noqa: E402
 from app.services.shoko import _downloads  # noqa: E402
+from app.services.sonarr import SHOW_PACK  # noqa: E402
 from app.services.stream import encoder_probe, open_files, tonemap_probe  # noqa: E402
 from app.services.tmdb import tmdb_cache  # noqa: E402
 
 SONARR_URL = "http://sonarr.test:8989/api/v3"
 RADARR_URL = "http://radarr.test:7878/api/v3"
 PROWLARR_URL = "http://prowlarr.test:9696/api/v1"
+# The rule every show request makes sure of.
+PACK_PROFILE = {"id": 1, "name": "Grotto: no full-show packs", "ignored": [SHOW_PACK]}
 TMDB_URL = "https://api.themoviedb.org/3"
 SHOKO_URL = "http://shoko.test:8111/api/v3"
 
@@ -370,7 +373,7 @@ def fake_sonarr(mock_requests):
         mock_requests.add(
             responses_lib.GET,
             f"{SONARR_URL}/releaseprofile",
-            json=[{"name": "Grotto: no full-show packs"}] if profiles is None else profiles,
+            json=[PACK_PROFILE] if profiles is None else profiles,
             status=200,
         )
         mock_requests.add(responses_lib.GET, f"{SONARR_URL}/tag", json=tags or [], status=200)
