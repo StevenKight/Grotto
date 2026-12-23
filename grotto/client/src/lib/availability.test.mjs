@@ -12,7 +12,20 @@ test('the indexers only speak for titles the server has not got', async (t) => {
     logLevel: 'silent',
   })
   t.after(() => vite.close())
-  const { indexerBadge, needsCheck } = await vite.ssrLoadModule('/src/lib/availability.ts')
+  const { indexerBadge, needsCheck, indexerState } = await vite.ssrLoadModule(
+    '/src/lib/availability.ts',
+  )
+
+  // A card with an answer is newer than one stored earlier, either way round.
+  assert.equal(indexerState('available', 'not_found'), 'available')
+  assert.equal(indexerState('not_found', 'available'), 'not_found')
+  // A card with none picks up what was asked since.
+  assert.equal(indexerState('checking', 'not_found'), 'not_found')
+  assert.equal(indexerState('unknown', 'available'), 'available')
+  // Nothing is asking, so "Checking…" isn't said.
+  assert.equal(indexerState('checking', undefined), null)
+  assert.equal(indexerState('unknown', undefined), 'unknown')
+  assert.equal(indexerState(undefined, undefined), null)
 
   assert.equal(indexerBadge('missing', 'checking').label, 'Checking…')
   assert.equal(indexerBadge('missing', 'available').label, 'Available')

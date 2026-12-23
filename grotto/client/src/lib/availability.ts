@@ -72,6 +72,20 @@ export function indexerBadge(
   }
 }
 
+/**
+ * What to say the indexers have, from a card's own state and the one stored
+ * since. A card with an answer may be newer than the stored one, so it wins.
+ */
+export function indexerState(
+  card: IndexerState | null | undefined,
+  stored: IndexerState | undefined,
+): IndexerState | null {
+  if (card === 'available' || card === 'not_found') return card
+  // A card that arrived "checking" is only said to be while something here is
+  // asking, or the pill would pulse for ever.
+  return stored ?? (card === 'checking' ? null : (card ?? null))
+}
+
 /** Whether a card still needs the indexers asked about it. */
 export function needsCheck(item: {
   availability: Availability

@@ -20,7 +20,7 @@ import {
 import type { Availability, AvailabilityStatus, IndexerState, TitleCard } from '@/api'
 import ConfirmRequest from '@/components/ConfirmRequest'
 import { useToast } from '@/context/ToastContext'
-import { needsCheck } from '@/lib/availability'
+import { indexerState, needsCheck } from '@/lib/availability'
 
 /**
  * What the viewer has done to a title, for every copy of it on screen.
@@ -89,6 +89,8 @@ interface TitleStateContextValue {
       'title_id' | 'in_my_list' | 'my_rating' | 'availability' | 'indexer_state'
     >,
   ) => ResolvedTitle
+  /** `resolve(item).indexer`, for what isn't a whole card. */
+  indexerOf: (item: Pick<TitleCard, 'title_id' | 'indexer_state'>) => IndexerState | null
   /**
    * Asks before requesting something no indexer had. Resolves false if the
    * viewer thought better of it.
@@ -158,6 +160,11 @@ export function TitleStateProvider({ children }: { children: ReactNode }) {
     [merge],
   )
 
+  const indexerOf = useCallback<TitleStateContextValue['indexerOf']>(
+    (item) => indexerState(item.indexer_state, overrides[item.title_id]?.indexer_state),
+    [overrides],
+  )
+
   const resolve = useCallback<TitleStateContextValue['resolve']>(
     (item) => {
       const override = overrides[item.title_id] ?? {}
@@ -171,14 +178,10 @@ export function TitleStateProvider({ children }: { children: ReactNode }) {
           'my_rating' in override ? (override.my_rating ?? null) : (item.my_rating ?? null),
         availability,
         status: availability.status,
-        // A card that arrived "checking" is only said to be while something
-        // here is asking, or the pill would pulse for ever.
-        indexer:
-          override.indexer_state ??
-          (item.indexer_state === 'checking' ? null : (item.indexer_state ?? null)),
+        indexer: indexerOf(item),
       }
     },
-    [overrides],
+    [overrides, indexerOf],
   )
 
   const [asking, setAsking] = useState<{
@@ -375,6 +378,7 @@ export function TitleStateProvider({ children }: { children: ReactNode }) {
   const value = useMemo(
     () => ({
       resolve,
+      indexerOf,
       toggleList,
       request,
       requestEpisodes,
@@ -383,7 +387,17 @@ export function TitleStateProvider({ children }: { children: ReactNode }) {
       watch,
       confirmUnavailable,
     }),
-    [resolve, toggleList, request, requestEpisodes, rate, apply, watch, confirmUnavailable],
+    [
+      resolve,
+      indexerOf,
+      toggleList,
+      request,
+      requestEpisodes,
+      rate,
+      apply,
+      watch,
+      confirmUnavailable,
+    ],
   )
 
   return (

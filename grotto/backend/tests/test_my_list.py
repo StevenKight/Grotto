@@ -24,7 +24,9 @@ import pytest
 from sqlalchemy import select
 
 from app.db.models import ListItem, Rating, utcnow
-from app.services.library import lookup_cache, snapshot_cache
+from app.services import known_titles
+from app.services.indexer_check import checks
+from app.services.library import Title, lookup_cache, snapshot_cache
 from tests.conftest import (
     RADARR_URL,
     UNKNOWN_ID,
@@ -278,6 +280,19 @@ class TestFiltersAndCounts:
         """
         page = await my_list(client, user_headers)
         assert [r["title_id"] for r in page["requestable"]] == ["movie-999"]
+
+    async def test_a_card_says_what_is_already_known_of_the_indexers(
+        self, client, user_headers
+    ):
+        """So requesting from the card asks first. Nothing is queued from here."""
+        title = Title(namespace="movie", external_id=999, kind="movie", title="Nowhere")
+        await known_titles.save([title])
+        await known_titles.mark(title.key, seen=False, at=utcnow())
+        page = await my_list(client, user_headers)
+        states = {item["title_id"]: item["indexer_state"] for item in page["items"]}
+        assert states["movie-999"] == "not_found"
+        assert states["movie-101"] is None
+        assert checks.worker is None
 
     async def test_the_banner_ignores_the_filters(self, client, user_headers):
         """It is a statement about the list, so a chip must not change it."""
