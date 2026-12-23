@@ -50,9 +50,7 @@ class SeriesSearchResult:
     year: int | None
     overview: str | None
     status: str | None
-    network: str | None
     seasons: int
-    already_in_library: bool
     poster_url: str | None
     fanart_url: str | None
     genres: list[str]
@@ -81,7 +79,6 @@ class SeriesResult:
     monitored: bool
     year: int | None
     overview: str | None
-    network: str | None
     poster_url: str | None
     fanart_url: str | None
     genres: list[str]
@@ -99,7 +96,6 @@ class SonarrClient:
         host: str | None = None,
         port: int | None = None,
         api_key: str | None = None,
-        use_ssl: bool = False,
         timeout: float = 30.0,
     ) -> None:
         settings = get_settings()
@@ -108,8 +104,7 @@ class SonarrClient:
         api_key = api_key or settings.SONARR_API_KEY
         if not api_key:
             raise ValueError("Sonarr API key is required (set SONARR_API_KEY in .env)")
-        scheme = "https" if use_ssl else "http"
-        self.base_url = f"{scheme}://{host}:{port}/api/v3"
+        self.base_url = f"http://{host}:{port}/api/v3"
         self.timeout = timeout
         self._session = requests.Session()
         self._session.headers.update({"X-Api-Key": api_key})
@@ -135,8 +130,7 @@ class SonarrClient:
             term: Show title (or partial title) to search for.
 
         Returns:
-            Matching shows, ordered by Sonarr's relevance ranking. Shows
-            already in your library are included with already_in_library=True.
+            Matching shows, ordered by Sonarr's relevance ranking.
         """
         data = self._request("GET", "/series/lookup", params={"term": term})
         return [self._to_search_result(item) for item in data]
@@ -458,9 +452,7 @@ class SonarrClient:
             year=item.get("year"),
             overview=item.get("overview"),
             status=item.get("status"),
-            network=item.get("network"),
             seasons=len(item.get("seasons") or []),
-            already_in_library=bool(item.get("id")),
             poster_url=SonarrClient._extract_image_url(item, "poster"),
             fanart_url=SonarrClient._extract_image_url(item, "fanart"),
             genres=item.get("genres") or [],
@@ -487,7 +479,6 @@ class SonarrClient:
             monitored=item.get("monitored", False),
             year=item.get("year"),
             overview=item.get("overview"),
-            network=item.get("network"),
             poster_url=SonarrClient._extract_image_url(item, "poster"),
             fanart_url=SonarrClient._extract_image_url(item, "fanart"),
             genres=item.get("genres") or [],

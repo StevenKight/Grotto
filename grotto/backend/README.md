@@ -28,7 +28,7 @@ backend/
 ├── .gitignore            # Git ignore file
 ├── alembic.ini           # Alembic configuration (if used)
 ├── Dockerfile            # Dockerfile for containerization
-├── pyproject.toml        # pyproject.toml for Poetry
+├── pyproject.toml        # Settings for ruff and coverage
 ├── README.md             # This file
 └── requirements.txt      # Project dependencies
 ```

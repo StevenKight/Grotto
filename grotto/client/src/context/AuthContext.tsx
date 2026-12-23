@@ -27,8 +27,6 @@ interface AuthContextValue {
   loading: boolean
   /** True once the session check has completed, regardless of outcome. */
   isAuthenticated: boolean
-  /** True when the signed-in account may use admin-only routes. */
-  isAdmin: boolean
   login: (email: string, password: string) => Promise<void>
   register: (email: string, username: string, password: string) => Promise<void>
   logout: () => Promise<void>
@@ -145,7 +143,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         user,
         loading,
         isAuthenticated: user !== null,
-        isAdmin: user?.role === 'admin',
         login,
         register,
         logout,

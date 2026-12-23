@@ -14,13 +14,14 @@ import type {
   MyListPage,
   TitleKind,
 } from '@/api'
+import Notice from '@/components/Notice'
 import PosterCard from '@/components/PosterCard'
 import Rail from '@/components/Rail'
 import { usePlayer } from '@/context/PlayerContext'
 import { useToast } from '@/context/ToastContext'
 import { useTitleState } from '@/context/TitleStateContext'
 import { artUrl } from '@/lib/format'
-import { cn } from '@/lib/utils'
+import { cn, pick } from '@/lib/utils'
 
 /**
  * My list: everything saved, with where each title stands on the server.
@@ -472,16 +473,7 @@ function Select({
   )
 }
 
-function Notice({ children }: { children: React.ReactNode }) {
-  return <p className="gutter-x py-24 text-center text-muted">{children}</p>
-}
-
 function countFor(page: MyListPage, chip: BrowseAvailability): number {
   if (chip === 'not') return page.counts.not_on_server
   return page.counts[chip as 'all' | 'on' | 'coming']
-}
-
-/** Keep an unknown URL value from reaching the API as a 422. */
-function pick<T extends string>(value: string | null, allowed: T[], fallback: T): T {
-  return allowed.includes(value as T) ? (value as T) : fallback
 }
