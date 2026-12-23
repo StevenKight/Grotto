@@ -104,7 +104,9 @@ async def issue_refresh_token(db: AsyncSession, user: User) -> str:
     return token
 
 
-async def rotate_refresh_token(db: AsyncSession, token: str | None) -> tuple[User, str]:
+async def rotate_refresh_token(
+    db: AsyncSession, token: str | None
+) -> tuple[User, str | None]:
     """
     Redeem a refresh token and issue its replacement.
 
@@ -112,14 +114,17 @@ async def rotate_refresh_token(db: AsyncSession, token: str | None) -> tuple[Use
     transaction. A token that is unknown or expired is rejected. So is one that
     was redeemed before, and every refresh token for that user goes with it,
     since that means the cookie leaked. Except moments after it was redeemed:
-    then it is another tab that sent the same cookie, and gets its own.
+    then it is another tab that sent the same cookie. That tab gets no new
+    token, because the cookie they share already holds one, and whoever copied
+    the cookie mustn't get a session of their own.
 
     Args:
         db: Database session. The caller commits.
         token: The plain text refresh token from the cookie, if any.
 
     Returns:
-        A tuple of the owning user and the new plain text refresh token.
+        A tuple of the owning user and the new plain text refresh token, or
+        None in place of the token for a tab that came second.
 
     Raises:
         RefreshTokenError: If the token is missing, unknown, expired, reused,
@@ -129,7 +134,9 @@ async def rotate_refresh_token(db: AsyncSession, token: str | None) -> tuple[Use
         raise RefreshTokenError("No refresh token provided")
 
     result = await db.execute(
-        select(RefreshToken).filter(RefreshToken.token_hash == hash_token(token))
+        select(RefreshToken)
+        .filter(RefreshToken.token_hash == hash_token(token))
+        .with_for_update()  # Or two at the same moment would both come first.
     )
     stored = result.scalar_one_or_none()
     if stored is None:
@@ -152,6 +159,8 @@ async def rotate_refresh_token(db: AsyncSession, token: str | None) -> tuple[Use
     if user is None or not user.is_active:
         raise RefreshTokenError("Refresh token owner is not available")
 
+    if stored.revoked_at is not None:
+        return user, None
     stored.revoke()
     new_token = await issue_refresh_token(db, user)
     return user, new_token

@@ -74,13 +74,13 @@ paths:
       summary: Refresh
       description: "Exchange the refresh cookie for a new access token.\n\nThe presented\
         \ refresh token is revoked and replaced, so each cookie is\ngood for exactly\
-        \ one refresh. A token that was already used is treated as\na leak: every\
-        \ refresh token for that user is revoked and the client has to\nsign in again.\n\
-        \nArgs:\n    request: Request carrying the refresh cookie.\n    response:\
-        \ Response the replacement cookie is set on.\n    db: Database session.\n\n\
-        Returns:\n    Token with a fresh access_token.\n\nRaises:\n    HTTPException:\
-        \ 401 Unauthorized if the refresh token is missing,\n        unknown, expired,\
-        \ or already used."
+        \ one refresh. Moments later it still gets another tab an\naccess token, but\
+        \ no new cookie. After that, a used token is treated as a\nleak: every refresh\
+        \ token for that user is revoked and the client has to\nsign in again.\n\n\
+        Args:\n    request: Request carrying the refresh cookie.\n    response: Response\
+        \ the replacement cookie is set on.\n    db: Database session.\n\nReturns:\n\
+        \    Token with a fresh access_token.\n\nRaises:\n    HTTPException: 401 Unauthorized\
+        \ if the refresh token is missing,\n        unknown, expired, or already used."
       operationId: refresh_api_auth_refresh_post
       responses:
         '200':
@@ -2365,7 +2365,7 @@ components:
         note:
           type: string
           title: Note
-          description: '"Direct play", "Repackaged", or "Converted".'
+          description: '"Direct play" or "Converted".'
         height:
           anyOf:
           - type: integer

@@ -77,7 +77,7 @@ backend/
     DB_PASSWORD=changethis
     DB_HOST=localhost
     DB_PORT=5432
-    SECRET_KEY="your_very_strong_secret_key_here"
+    SECRET_KEY="change_me_to_a_random_secret"
     ALGORITHM="HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES=30
     CORS_ORIGINS="http://localhost:5173,http://127.0.0.1:5173"

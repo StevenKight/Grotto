@@ -973,7 +973,7 @@ export type QualityOption = {
     /**
      * Note
      *
-     * "Direct play", "Repackaged", or "Converted".
+     * "Direct play" or "Converted".
      */
     note: string;
     /**

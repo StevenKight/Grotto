@@ -80,8 +80,9 @@ export const loginApiAuthLoginPost = <ThrowOnError extends boolean = false>(opti
  * Exchange the refresh cookie for a new access token.
  *
  * The presented refresh token is revoked and replaced, so each cookie is
- * good for exactly one refresh. A token that was already used is treated as
- * a leak: every refresh token for that user is revoked and the client has to
+ * good for exactly one refresh. Moments later it still gets another tab an
+ * access token, but no new cookie. After that, a used token is treated as a
+ * leak: every refresh token for that user is revoked and the client has to
  * sign in again.
  *
  * Args:

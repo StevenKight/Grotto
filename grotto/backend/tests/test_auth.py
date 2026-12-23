@@ -223,7 +223,10 @@ async def test_two_tabs_refreshing_at_once_both_stay_signed_in(client, make_user
     assert (await client.post("/api/auth/refresh")).status_code == 200
     first = client.cookies.get(COOKIE)
     set_refresh_cookie(client, shared)
-    assert (await client.post("/api/auth/refresh")).status_code == 200
+    second = await client.post("/api/auth/refresh")
+    assert second.status_code == 200
+    # A cookie of its own would be a lasting session for whoever copied one.
+    assert "set-cookie" not in second.headers
 
     set_refresh_cookie(client, first)
     assert (await client.post("/api/auth/refresh")).status_code == 200
