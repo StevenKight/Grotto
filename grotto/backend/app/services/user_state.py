@@ -231,9 +231,6 @@ class ListService:
                 show=sum(1 for _, t, _ in rows if t.kind == TitleKind.SHOW.value),
                 anime=sum(1 for _, t, _ in rows if t.kind == TitleKind.ANIME.value),
             ),
-            # Only `missing` is requestable. `unavailable` means there is
-            # nothing to send it to, so offering to request it would be a
-            # button that can't work.
             requestable=[
                 RequestableTitle(
                     title_id=title.title_id,

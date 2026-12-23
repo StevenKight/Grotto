@@ -252,8 +252,8 @@ class BrowseService:
 
         # Re-read, because the sweep may well have closed some of these out,
         # and a row that still listed them would be the whole bug again.
-        # Several requests can name the same title - a season, then another
-        # season - and it should still be one card.
+        # Several requests can name the same title - some episodes, then
+        # others - and it should still be one card.
         by_title: dict[TitleKey, Request] = {}
         for request in await RequestService.open_for_user(db, user_id):
             by_title.setdefault(request.title_key, request)

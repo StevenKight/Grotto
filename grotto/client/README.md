@@ -15,13 +15,13 @@ The frontend for Grotto, a unified media management application. Built with Reac
 ```
 client/
 ├── public/
-│   ├── favicon.svg
-│   └── icons.svg
+│   └── favicon.svg
 ├── src/
 │   ├── api/            # Auto-generated API client (do not edit manually)
-│   ├── assets/         # Static images and SVGs
-│   ├── App.tsx         # Root application component
-│   ├── App.css
+│   ├── components/
+│   ├── context/        # State shared across pages
+│   ├── lib/            # Helpers
+│   ├── routes/         # Pages
 │   ├── main.tsx        # React entry point
 │   └── index.css       # Global styles
 ├── index.html

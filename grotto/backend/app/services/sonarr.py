@@ -283,8 +283,8 @@ class SonarrClient:
                 missing episodes after adding.
             monitor: Sonarr's own monitor mode ("all", "none", "future", ...),
                 when the caller wants something other than all-or-nothing. A
-                season-scoped request adds the show with "none" and then
-                monitors the one season it was asked for.
+                request for some episodes adds the show with "none" and then
+                monitors only those.
 
         Returns:
             The series record as Sonarr created it in the library.
