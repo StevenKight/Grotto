@@ -4,8 +4,7 @@ import TitleRow from '@/components/TitleRow'
 /**
  * A page's rows, top to bottom, with Coming soon beside New on Grotto.
  *
- * Coming soon is usually a few titles, so it takes only the width its posters
- * need and New on Grotto gets the rest. On a phone the two stack.
+ * Each gets half the page. On a phone the two stack.
  */
 export default function TitleRows({
   rows,
@@ -24,9 +23,9 @@ export default function TitleRows({
   return (
     <>
       {paired && (
-        <div className="nav:flex">
-          <div className="min-w-0 flex-1">{draw(rows[0])}</div>
-          <div className="nav:max-w-[40%] nav:shrink-0">{draw(rows[1])}</div>
+        <div className="nav:grid nav:grid-cols-2">
+          {draw(rows[0])}
+          {draw(rows[1])}
         </div>
       )}
       {(paired ? rows.slice(2) : rows).map(draw)}
