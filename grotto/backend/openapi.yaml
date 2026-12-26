@@ -1804,6 +1804,11 @@ components:
           anyOf:
           - $ref: '#/components/schemas/TitleProgress'
           - type: 'null'
+        requested_by_me:
+          type: boolean
+          title: Requested By Me
+          description: Filled in by the Coming soon rows only.
+          default: false
         kicker:
           type: string
           title: Kicker
@@ -2053,6 +2058,11 @@ components:
           anyOf:
           - $ref: '#/components/schemas/TitleProgress'
           - type: 'null'
+        requested_by_me:
+          type: boolean
+          title: Requested By Me
+          description: Filled in by the Coming soon rows only.
+          default: false
         added_at:
           type: string
           format: date-time
@@ -2782,6 +2792,11 @@ components:
           anyOf:
           - $ref: '#/components/schemas/TitleProgress'
           - type: 'null'
+        requested_by_me:
+          type: boolean
+          title: Requested By Me
+          description: Filled in by the Coming soon rows only.
+          default: false
         overview:
           anyOf:
           - type: string
@@ -2958,6 +2973,11 @@ components:
           anyOf:
           - $ref: '#/components/schemas/TitleProgress'
           - type: 'null'
+        requested_by_me:
+          type: boolean
+          title: Requested By Me
+          description: Filled in by the Coming soon rows only.
+          default: false
       type: object
       required:
       - title_id
@@ -3033,6 +3053,11 @@ components:
           anyOf:
           - $ref: '#/components/schemas/TitleProgress'
           - type: 'null'
+        requested_by_me:
+          type: boolean
+          title: Requested By Me
+          description: Filled in by the Coming soon rows only.
+          default: false
         imdb_id:
           anyOf:
           - type: string

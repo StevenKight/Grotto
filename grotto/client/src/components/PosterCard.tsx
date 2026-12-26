@@ -106,11 +106,14 @@ export default function PosterCard({
           className="absolute inset-0 z-1 rounded-card focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-focus"
         />
 
-        <StatusBadge
-          availability={availability}
-          indexer={indexer}
-          className="absolute left-1.5 top-1.5 z-2"
-        />
+        <div className="absolute left-1.5 top-1.5 z-2 flex flex-col items-start gap-1">
+          <StatusBadge availability={availability} indexer={indexer} />
+          {item.requested_by_me && (
+            <span className="rounded-full bg-accent px-2 py-1 text-[11px] font-semibold text-on-accent">
+              Your request
+            </span>
+          )}
+        </div>
 
         {/* Two different bars that never both apply: how much of the file the
             *server* has, and how much of it *you* have watched. Download

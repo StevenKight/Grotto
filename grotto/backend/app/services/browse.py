@@ -58,7 +58,7 @@ POPULAR_SLIDES = 3
 # How many cards a rail holds. More than fits on screen, so there is always
 # something to scroll to, and few enough that a row isn't a page of its own.
 ROW_LIMIT = 20
-# How the Coming soon row is sorted.
+# How the Coming soon row is sorted, after the viewer's own requests.
 COMING_ORDER = (
     AvailabilityStatus.DOWNLOADING,
     AvailabilityStatus.SEARCHING,
@@ -127,7 +127,12 @@ class BrowseService:
         requested = await self._requested_cards(db, user_id, library, state)
         watching = await self._continue_cards(db, user_id, library, state)
         # After the requested cards, which can close requests that have arrived.
-        coming = _coming(self._entries(library, await RequestService.open_by_title(db)))
+        coming = await self._coming_cards(
+            db,
+            user_id,
+            self._entries(library, await RequestService.open_by_title(db)),
+            state,
+        )
         popular = await self._popular(db, library) if indexers else []
 
         rows = [
@@ -141,7 +146,7 @@ class BrowseService:
                 id="coming",
                 title="Coming soon",
                 availability=BrowseAvailability.COMING_SOON,
-                items=[_card(e, state) for e in coming],
+                items=coming,
             ),
             TitleRow(
                 id="continue", title="Continue watching", still=True, items=watching
@@ -216,6 +221,32 @@ class BrowseService:
             for title, availability, progress in rows
         ]
 
+    async def _coming_cards(
+        self,
+        db: AsyncSession,
+        user_id: int | None,
+        entries: list[LibraryEntry],
+        state: UserTitleState,
+    ) -> list[TitleCard]:
+        """
+        Everything on its way: this user's requests first, then the closest to
+        arriving.
+        """
+        mine: set[TitleKey] = set()
+        if user_id is not None:
+            mine = {r.title_key for r in await RequestService.open_for_user(db, user_id)}
+        coming = sorted(
+            (e for e in entries if _is_coming(e.snapshot)),
+            key=lambda e: (
+                e.title.key not in mine,
+                COMING_ORDER.index(e.snapshot.status),
+            ),
+        )
+        return [
+            _card(e, state).model_copy(update={"requested_by_me": e.title.key in mine})
+            for e in coming
+        ]
+
     async def _requested_cards(
         self,
         db: AsyncSession,
@@ -224,7 +255,8 @@ class BrowseService:
         state: UserTitleState,
     ) -> list[TitleCard]:
         """
-        What this user has asked for and not yet got, newest first.
+        What this user has asked for that Coming soon doesn't show, newest first:
+        requests that failed, or that Sonarr and Radarr don't have yet.
 
         Only their own: unlike availability, which is a fact about the server,
         "Your requests" is the row you check to see whether the thing *you*
@@ -268,11 +300,16 @@ class BrowseService:
         # and a row that still listed them would be the whole bug again.
         # Several requests can name the same title - some episodes, then
         # others - and it should still be one card.
+        requested = await RequestService.open_by_title(db)
         by_title: dict[TitleKey, Request] = {}
         for request in await RequestService.open_for_user(db, user_id):
-            by_title.setdefault(request.title_key, request)
+            key = request.title_key
+            if key in library.entries and _is_coming(
+                with_request(library.availability(key), requested.get(key))
+            ):
+                continue
+            by_title.setdefault(key, request)
 
-        requested = await RequestService.open_by_title(db)
         cards: list[TitleCard] = []
         await db.commit()  # Not held while they are looked up.
         titles = await self.library.saved_titles(list(by_title.values())[:ROW_LIMIT])
@@ -323,7 +360,7 @@ class BrowseService:
                 id=f"{kind.value}-coming",
                 title="Coming soon",
                 availability=BrowseAvailability.COMING_SOON,
-                items=[_card(e, state) for e in _coming(entries)],
+                items=await self._coming_cards(db, user_id, entries, state),
             ),
             TitleRow(
                 id=f"{kind.value}-continue",
@@ -562,12 +599,8 @@ def _is_on_server(entry: LibraryEntry) -> bool:
     return _chip_matches(entry.snapshot, BrowseAvailability.ON_SERVER)
 
 
-def _coming(entries: list[LibraryEntry]) -> list[LibraryEntry]:
-    """Everything on its way, the closest to arriving first."""
-    return sorted(
-        (e for e in entries if _chip_matches(e.snapshot, BrowseAvailability.COMING_SOON)),
-        key=lambda e: COMING_ORDER.index(e.snapshot.status),
-    )
+def _is_coming(snapshot: AvailabilitySnapshot) -> bool:
+    return _chip_matches(snapshot, BrowseAvailability.COMING_SOON)
 
 
 def _by_added(entries: list[LibraryEntry]) -> list[LibraryEntry]:

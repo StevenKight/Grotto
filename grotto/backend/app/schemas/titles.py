@@ -141,6 +141,9 @@ class TitleCard(BaseModel):
     in_my_list: bool = False
     my_rating: int | None = None
     progress: TitleProgress | None = None
+    requested_by_me: bool = Field(
+        default=False, description="Filled in by the Coming soon rows only."
+    )
 
 
 class CastMember(BaseModel):

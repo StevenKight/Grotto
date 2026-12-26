@@ -212,6 +212,41 @@ class TestHome:
         assert titles_in(coming)[0] == "Arriving"
         assert len(coming["items"]) == ROW_LIMIT + 1
 
+    async def test_your_requests_come_first_in_coming_soon_and_only_there(
+        self, client, user_headers, make_user, auth_headers, fake_sonarr, fake_radarr
+    ):
+        fake_radarr(
+            library=[
+                radarr_movie(4, 606, "Arriving", has_file=False),
+                radarr_movie(5, 607, "Mine", has_file=False),
+            ],
+            queue=[{"movieId": 4, "status": "downloading", "size": 100, "sizeleft": 40}],
+        )
+        fake_sonarr(library=[])
+        asked = await client.post(
+            "/api/requests", json={"title_id": "movie-607"}, headers=user_headers
+        )
+        assert asked.status_code == 200, asked.text
+
+        def coming(payload, row_id):
+            return [
+                (item["title"], item["requested_by_me"])
+                for item in row(payload, row_id)["items"]
+            ]
+
+        home = (await client.get("/api/home", headers=user_headers)).json()
+        movies = (
+            await client.get("/api/browse/movie/featured", headers=user_headers)
+        ).json()
+        assert coming(home, "coming") == [("Mine", True), ("Arriving", False)]
+        assert coming(movies, "movie-coming") == [("Mine", True), ("Arriving", False)]
+        assert row(home, "requests")["items"] == []
+
+        await make_user(email="other@example.com", username="other")
+        other = await auth_headers("other@example.com")
+        home = (await client.get("/api/home", headers=other)).json()
+        assert coming(home, "coming") == [("Arriving", False), ("Mine", False)]
+
     async def test_hero_leads_with_what_just_landed(self, client, user_headers, server):
         payload = (await client.get("/api/home", headers=user_headers)).json()
         hero = payload["hero"]
