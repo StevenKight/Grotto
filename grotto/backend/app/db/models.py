@@ -39,7 +39,6 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
 )
-from sqlalchemy.sql import func
 from sqlalchemy.types import JSON
 
 from .database import Base
@@ -146,9 +145,9 @@ def utcnow() -> datetime:
     """
     Current UTC time as a naive datetime.
 
-    The DateTime columns in this module are timezone-naive (they match
-    ``func.now()`` on Postgres and SQLite), so every value written to them
-    goes through here to keep comparisons consistent.
+    The DateTime columns in this module are timezone-naive, so every value
+    written to them goes through here to keep comparisons consistent. Not
+    ``func.now()``: that is in whatever time zone Postgres runs in.
     """
     return datetime.now(UTC).replace(tzinfo=None)
 
@@ -184,8 +183,8 @@ class User(Base):
     is_superuser = Column(Boolean, default=False)
     is_active = Column(Boolean, default=True)
     email_verified = Column(Boolean, default=False)
-    created_at = Column(DateTime, default=func.now())
-    updated_at = Column(DateTime, default=func.now(), onupdate=func.now())
+    created_at = Column(DateTime, default=utcnow)
+    updated_at = Column(DateTime, default=utcnow, onupdate=utcnow)
 
     @property
     def is_admin(self) -> bool:
@@ -252,7 +251,7 @@ class RefreshToken(Base):
     )
     token_hash = Column(String, unique=True, nullable=False, index=True)
     expires_at = Column(DateTime, nullable=False)
-    created_at = Column(DateTime, default=func.now(), nullable=False)
+    created_at = Column(DateTime, default=utcnow, nullable=False)
     revoked_at = Column(DateTime, nullable=True)
 
     def revoke(self):
@@ -332,7 +331,7 @@ class WatchProgress(TitleKeyMixin, Base):
     duration_s = Column(Float, nullable=True)
     completed = Column(Boolean, nullable=False, default=False)
     updated_at = Column(
-        DateTime, default=func.now(), onupdate=func.now(), nullable=False, index=True
+        DateTime, default=utcnow, onupdate=utcnow, nullable=False, index=True
     )
 
     def percent(self) -> int:
@@ -375,7 +374,7 @@ class UserPreferences(Base):
     subtitle_bg = Column(Boolean, nullable=True)
     autoplay_next = Column(Boolean, nullable=True)
     updated_at = Column(
-        DateTime, default=func.now(), onupdate=func.now(), nullable=False
+        DateTime, default=utcnow, onupdate=utcnow, nullable=False
     )
 
 
@@ -432,7 +431,6 @@ class Request(StoredTitleMixin, Base):
     status = Column(String, nullable=False, default=REQUEST_PENDING, index=True)
     attempts = Column(Integer, nullable=False, default=0)
     last_error = Column(Text, nullable=True)
-    # Not func.now(): Postgres runs in the TZ it is given, and the rest is in UTC.
     created_at = Column(DateTime, default=utcnow, nullable=False)
     next_attempt_at = Column(DateTime, nullable=True)
     dispatched_at = Column(DateTime, nullable=True)
@@ -468,7 +466,7 @@ class ListItem(StoredTitleMixin, Base):
     user_id = Column(
         Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
     )
-    added_at = Column(DateTime, default=func.now(), nullable=False)
+    added_at = Column(DateTime, default=utcnow, nullable=False)
 
 
 class Rating(TitleKeyMixin, Base):
@@ -502,5 +500,5 @@ class Rating(TitleKeyMixin, Base):
         Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
     )
     value = Column(Integer, nullable=False)
-    created_at = Column(DateTime, default=func.now(), nullable=False)
-    updated_at = Column(DateTime, default=func.now(), onupdate=func.now(), nullable=False)
+    created_at = Column(DateTime, default=utcnow, nullable=False)
+    updated_at = Column(DateTime, default=utcnow, onupdate=utcnow, nullable=False)
