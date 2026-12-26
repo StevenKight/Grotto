@@ -1591,6 +1591,12 @@ export type TitleDetail = {
      * Seasons
      */
     seasons: Array<SeasonSummary>;
+    /**
+     * Odd Length Seasons
+     *
+     * Seasons that may hold another show's files, going by their length. Always empty for anyone but an admin.
+     */
+    odd_length_seasons: Array<number>;
 };
 
 /**

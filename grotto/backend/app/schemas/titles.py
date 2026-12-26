@@ -216,6 +216,10 @@ class TitleDetail(TitleCard):
     audio_languages: list[str]
     subtitle_languages: list[str]
     seasons: list[SeasonSummary]
+    odd_length_seasons: list[int] = Field(
+        description="Seasons that may hold another show's files, going by their "
+        "length. Always empty for anyone but an admin."
+    )
 
 
 class AnimeDetail(BaseModel):

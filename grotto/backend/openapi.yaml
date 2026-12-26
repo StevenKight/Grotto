@@ -3089,6 +3089,13 @@ components:
             $ref: '#/components/schemas/SeasonSummary'
           type: array
           title: Seasons
+        odd_length_seasons:
+          items:
+            type: integer
+          type: array
+          title: Odd Length Seasons
+          description: Seasons that may hold another show's files, going by their
+            length. Always empty for anyone but an admin.
       type: object
       required:
       - title_id
@@ -3101,6 +3108,7 @@ components:
       - audio_languages
       - subtitle_languages
       - seasons
+      - odd_length_seasons
       title: TitleDetail
       description: 'Everything the detail page shows.
 

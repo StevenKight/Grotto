@@ -29,12 +29,38 @@ Example:
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Any
 
 import requests
 
 from app.config import get_settings
+from app.services.prowlarr import normal_name
+
+# Word edges for release names, where "_" is a space.
+_START, _END = r"(?<![a-z\d])", r"(?![a-z\d])"
+
+# "S01 to S03", "Season 1 & 2", "S01 to 03". Sonarr catches "S01-S03" itself.
+# "S2 - 05" is an episode, and "S2 (S02)" is one season said twice.
+SHOW_PACK = (
+    rf"/{_START}S(?:eason[\W_]*)?0?(\d|[1-9]\d)(?:(?!&)[\W_])*"
+    r"(?:(?:to|thru|through|and|&)[\W_]*(?:S(?:eason[\W_]*)?)?|S(?:eason[\W_]*)?)"
+    rf"(?!0?\1(?!\d))\d\d?{_END}/i"
+)
+
+# What TheTVDB adds to a name that is taken: "(2024)", "(US)", "(CA) (2012)".
+_TOLD_APART_BY = re.compile(r"(?:\s*\((?:\d{4}|[A-Z]{2})\))+$")
+
+# How releases name the service they came from, by TheTVDB's name for it.
+SERVICE_TAGS = {
+    "Netflix": "NF|Netflix",
+    "Prime Video": "AMZN",
+    "Disney+": "DSNP",
+    "Hulu": "HULU",
+    "Apple TV": "ATVP",
+    "Paramount+": "PMTP",
+}
 
 
 class SonarrError(Exception):
@@ -329,6 +355,9 @@ class SonarrClient:
         the same show is a normal thing to happen. If all of it is wanted, the
         episodes without a file are searched for again.
 
+        Releases of another show with the same name are refused before anything
+        is searched for, because Sonarr tells releases apart by name alone.
+
         Args:
             tvdb_id: TheTVDB id to add.
             quality_profile_id: Defaults to Sonarr's first profile.
@@ -344,6 +373,19 @@ class SonarrClient:
         """
         existing = self.find_in_library_by_tvdb_id(tvdb_id)
         if existing is not None:
+            try:
+                tag = self._refuse_namesakes(existing.raw)
+            except (SonarrError, requests.RequestException):
+                # The lookup is an outside service, and this show has its rule.
+                if not self.has_namesake(existing):
+                    raise
+                tag = None
+            if tag is not None and tag not in (existing.raw.get("tags") or []):
+                self._request(
+                    "PUT",
+                    "/series/editor",
+                    json={"seriesIds": [existing.id], "tags": [tag], "applyTags": "add"},
+                )
             if monitored and search_now:
                 self._search_missing(existing)
             return existing
@@ -351,6 +393,9 @@ class SonarrClient:
         match = self.lookup_by_tvdb_id(tvdb_id)
         if match is None:
             raise SonarrError(f"Sonarr has no series with tvdbId {tvdb_id}")
+        tag = self._refuse_namesakes(match.raw)
+        if tag is not None:
+            match.raw["tags"] = [tag]
 
         return self.add_series(
             match,
@@ -429,6 +474,92 @@ class SonarrClient:
             json={"name": "EpisodeSearch", "episodeIds": episode_ids},
         )
 
+    def search_season(self, series_id: int, season: int) -> None:
+        """Ask Sonarr to search for a whole season, which is what finds a pack."""
+        self._request(
+            "POST",
+            "/command",
+            json={"name": "SeasonSearch", "seriesId": series_id, "seasonNumber": season},
+        )
+
+    def is_searching(self, series_id: int) -> bool:
+        """Whether a search for a show or one of its seasons is still to finish."""
+        return any(
+            command["name"].endswith("Search")
+            and command["status"] in ("queued", "started")
+            and (command.get("body") or {}).get("seriesId") == series_id
+            for command in self._request("GET", "/command")
+        )
+
+    def reject_show_packs(self) -> None:
+        """Stop Sonarr downloading a whole show, which it files as one season."""
+        self._ensure_release_profile("Grotto: no full-show packs", [SHOW_PACK], [])
+
+    def _refuse_namesakes(self, show: dict[str, Any]) -> int | None:
+        """
+        Stop Sonarr taking another show's releases for this one's.
+
+        Returns the tag that puts the rule on the show, or None if no other show
+        has its name, or nothing is known that tells them apart.
+        """
+        name = _TOLD_APART_BY.sub("", show["title"])
+        namesakes = [
+            other.raw
+            for other in self.search_series(name)
+            if other.tvdb_id != show["tvdbId"]
+            and normal_name(_TOLD_APART_BY.sub("", other.title)) == normal_name(name)
+        ]
+        patterns = namesake_patterns(show, namesakes)
+        if not patterns:
+            return None
+        tag = self._ensure_tag(_namesake_label(show["tvdbId"]))
+        self._ensure_release_profile(
+            f"Grotto: only {show['title']} ({show['tvdbId']})",
+            patterns,
+            [tag],
+        )
+        return tag
+
+    def has_namesake(self, series: SeriesResult) -> bool:
+        """Whether a show was found to share its name when it was requested."""
+        tags = series.raw.get("tags") or []
+        return bool(tags) and any(
+            tag["id"] in tags and tag["label"] == _namesake_label(series.tvdb_id)
+            for tag in self._request("GET", "/tag")
+        )
+
+    def _ensure_tag(self, label: str) -> int:
+        for tag in self._request("GET", "/tag"):
+            if tag["label"] == label:
+                return tag["id"]
+        return self._request("POST", "/tag", json={"label": label})["id"]
+
+    def _ensure_release_profile(
+        self, name: str, ignored: list[str], tags: list[int]
+    ) -> None:
+        """Have Sonarr refuse releases matching any of these."""
+        for profile in self._request("GET", "/releaseprofile"):
+            if profile.get("name") == name:
+                if profile["ignored"] != ignored:
+                    self._request(
+                        "PUT",
+                        f"/releaseprofile/{profile['id']}",
+                        json={**profile, "ignored": ignored},
+                    )
+                return
+        self._request(
+            "POST",
+            "/releaseprofile",
+            json={
+                "name": name,
+                "enabled": True,
+                "required": [],
+                "ignored": ignored,
+                "indexerId": 0,
+                "tags": tags,
+            },
+        )
+
     # ------------------------------------------------------------------
     # Internal conversion helpers
     # ------------------------------------------------------------------
@@ -487,3 +618,43 @@ class SonarrClient:
             download_status=download_status,
             raw=item,
         )
+
+
+def _namesake_label(tvdb_id: int) -> str:
+    return f"grotto-{tvdb_id}"
+
+
+def namesake_patterns(show: dict[str, Any], namesakes: list[dict[str, Any]]) -> list[str]:
+    """
+    What a release says when it is of another show with this one's name: a year
+    this one wasn't on, or a service that only the other is on.
+
+    A release that says neither can't be told apart by its name.
+    """
+    if not namesakes:
+        return []
+    # Sonarr dates Battlestar Galactica (2003) to 2005, so both count.
+    named = [int(year) for year in re.findall(r"\b(?:19|20)\d\d\b", show["title"])]
+    told_apart_by = _TOLD_APART_BY.search(show["title"])
+    dated = re.findall(r"\d{4}", told_apart_by[0]) if told_apart_by else []
+    starts = sorted({int(year) for year in (show.get("year"), *dated) if year})
+
+    patterns = []
+    if starts:
+        ended = show.get("status") == "ended" and show.get("lastAired")
+        last = int(show["lastAired"][:4]) if ended else 2099
+        years = sorted({*range(min(starts), last + 1), *starts, *named})
+        # From 1930, as "1920 x 1080" is a size.
+        patterns.append(
+            rf"/{_START}(?!{'|'.join(map(str, years))})(?:19[3-9]|20\d)\d{_END}/i"
+        )
+    # Shows are streamed in more places than their own network, so a release
+    # that says when this one started is let through.
+    unless = f"(?!.*{_START}(?:{'|'.join(map(str, starts))}){_END})" if starts else ""
+    services = {other.get("network") for other in namesakes} - {show.get("network")}
+    patterns += [
+        rf"/^{unless}.*{_START}(?:{tag}){_END}/i"
+        for service, tag in SERVICE_TAGS.items()
+        if service in services
+    ]
+    return patterns

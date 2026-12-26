@@ -829,3 +829,54 @@ class TestAvailabilityPoll:
             headers=user_headers,
         )
         assert response.status_code == 413
+
+
+# ---------------------------------------------------------------------------
+# Another show's files
+# ---------------------------------------------------------------------------
+
+
+def episode_of_length(number: int, run_time: str, season: int = 1, file_id: int | None = None):
+    """An episode whose file is this long. Two with one file_id share a file."""
+    record = sonarr_episode(
+        number, season=season, episode_id=season * 100 + number, with_file_info=True
+    )
+    record["episodeFile"]["id"] = file_id or record["id"]
+    record["episodeFile"]["mediaInfo"]["runTime"] = run_time
+    return record
+
+
+@pytest.mark.parametrize(
+    "tags,role,expected",
+    [
+        ([4], "admin", [1]),
+        ([4], "user", []),
+        # Not known to share its name with anything.
+        ([], "admin", []),
+    ],
+)
+async def test_admins_are_told_of_files_that_may_be_another_shows(
+    client, make_user, auth_headers, fake_sonarr, fake_radarr, tags, role, expected
+):
+    await make_user(role=role)
+    headers = await auth_headers("user@example.com")
+    fake_radarr()
+    fake_sonarr(
+        library=[
+            {**sonarr_series(12, 74852, "Avatar"), "runtime": 24, "tags": tags}
+        ],
+        tags=[{"id": 4, "label": "grotto-74852"}],
+        episodes=[
+            episode_of_length(1, "2:00:00", season=0),
+            episode_of_length(1, "1:03:51"),
+            episode_of_length(2, "48:44"),
+            episode_of_length(3, "24:10"),
+            # Two episodes in one file, and one long one among normal ones.
+            episode_of_length(1, "46:36", season=2, file_id=9),
+            episode_of_length(2, "46:36", season=2, file_id=9),
+            episode_of_length(3, "24:33", season=2),
+            episode_of_length(4, "1:10:00", season=2),
+        ],
+    )
+    response = await client.get("/api/titles/tv-74852", headers=headers)
+    assert response.json()["odd_length_seasons"] == expected

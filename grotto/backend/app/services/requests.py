@@ -35,7 +35,7 @@ from __future__ import annotations
 import asyncio
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import date, timedelta
 from typing import Any
 
 from sqlalchemy import ColumnElement, func, select, tuple_
@@ -84,6 +84,14 @@ RETRY_BACKOFF_MINUTES = (1, 5, 15)
 # How long a request being sent is left alone before the retry loop takes it,
 # which only happens if Grotto stopped half way.
 SENDING_MINUTES = 5
+
+# How long after a season search to look for what it missed one by one. Long
+# enough for what it did find to be in Sonarr's queue.
+EPISODE_SEARCH_MINUTES = 5
+
+# The most of a request's episodes to search for one by one, which Sonarr takes a
+# few seconds over each. The rest are still downloaded if a new release turns up.
+EPISODE_SEARCH_LIMIT = 200
 
 # What remaining_quota returns for an account the limit doesn't apply to.
 # Negative rather than a large number, so "unlimited" can't be mistaken for a
@@ -297,7 +305,7 @@ class RequestService:
         request.attempts += 1
 
         try:
-            await asyncio.to_thread(self._send, request)
+            searched_seasons = await asyncio.to_thread(self._send, request)
         except BACKEND_ERRORS as error:
             request.last_error = str(error)[:1000]
             if request.attempts >= REQUEST_MAX_ATTEMPTS:
@@ -319,12 +327,14 @@ class RequestService:
         request.status = REQUEST_SENT
         # Taken after sending, so a library copy read meanwhile counts as older.
         request.dispatched_at = utcnow()
+        if searched_seasons:
+            request.episode_search_at = utcnow() + timedelta(minutes=EPISODE_SEARCH_MINUTES)
         request.next_attempt_at = None
         request.last_error = None
         await db.commit()
         return True
 
-    def _send(self, request: Request) -> None:
+    def _send(self, request: Request) -> bool:
         """
         The actual Sonarr/Radarr write. Synchronous: the clients are.
 
@@ -335,6 +345,9 @@ class RequestService:
         - A set of episodes monitors exactly those episodes and searches for
           them. The show is added first if it isn't there, with monitoring
           off, so requesting one episode doesn't quietly pull every season.
+
+        Returns whether whole seasons were searched for, which can find nothing
+        where a search for each episode would.
         """
         if request.namespace == NAMESPACE_MOVIE:
             self.radarr.add_movie_by_tmdb_id(
@@ -342,8 +355,9 @@ class RequestService:
                 quality_profile_id=self.radarr_profile_id,
                 root_folder_path=self.radarr_root_folder,
             )
-            return
+            return False
 
+        self.sonarr.reject_show_packs()
         whole_show = request.scope == SCOPE_TITLE
         series = self.sonarr.add_series_by_tvdb_id(
             request.external_id,
@@ -355,7 +369,7 @@ class RequestService:
         )
 
         if whole_show:
-            return
+            return True
 
         # Read now rather than from the episode cache: a show that was only just
         # added isn't in it.
@@ -369,7 +383,7 @@ class RequestService:
             # doesn't know about. The add above still stands, so the show is
             # on the server; there is nothing further to do and nothing to
             # retry, so this counts as sent rather than failed.
-            return
+            return False
         if not series.monitored:
             # Sonarr ignores new releases of a show it isn't monitoring. Its other
             # episodes are stopped first, or they would start downloading too.
@@ -385,7 +399,18 @@ class RequestService:
         self.sonarr.monitor_episodes(episode_ids)
         if not series.monitored:
             self.sonarr.monitor_series(series.id)
-        self.sonarr.search_episodes(episode_ids)
+
+        seasons = _whole_seasons(records, set(episode_ids))
+        for season in seasons:
+            self.sonarr.search_season(series.id, season)
+        self.sonarr.search_episodes(
+            [
+                r["id"]
+                for r in records
+                if r["id"] in episode_ids and r["seasonNumber"] not in seasons
+            ]
+        )
+        return bool(seasons)
 
     def _sonarr_root_for(self, request: Request) -> str:
         """Anime gets its own root folder when one is configured."""
@@ -446,6 +471,65 @@ class RequestService:
         if sent:
             self.library.invalidate()
         return sent
+
+    async def search_missed_episodes(self, db: AsyncSession, limit: int = 25) -> None:
+        """Search one by one for the episodes that season searches didn't find."""
+        due = list(
+            await db.scalars(
+                select(Request)
+                .where(
+                    # A show counts as here from its first episode.
+                    Request.status.in_((REQUEST_SENT, REQUEST_AVAILABLE)),
+                    Request.episode_search_at <= utcnow(),
+                )
+                .order_by(Request.episode_search_at)
+                .limit(limit)
+            )
+        )
+        await db.commit()
+
+        for request in due:
+            try:
+                done = await asyncio.to_thread(self._search_missed, request)
+            except BACKEND_ERRORS as error:
+                logger.warning(f"Episodes of '{request.title}' weren't searched for: {error}")
+                done = False
+            request.episode_search_at = (
+                None if done else utcnow() + timedelta(minutes=EPISODE_SEARCH_MINUTES)
+            )
+            await db.commit()
+
+    def _search_missed(self, request: Request) -> bool:
+        """Returns False if Sonarr hasn't searched yet, so it is too soon to tell."""
+        series = self.sonarr.find_in_library_by_tvdb_id(request.external_id)
+        if series is None:
+            return True
+        if self.sonarr.is_searching(series.id):
+            return False
+        downloading = self.sonarr.download_status_by_episode_id([series.id])
+        records = self.sonarr.get_episodes(series.id, include_episode_file=False)
+        if not records:
+            # A new show's are read first, and only then searched for. One still
+            # without any after a day is only announced.
+            return request.dispatched_at < utcnow() - timedelta(days=1)
+        whole_show = request.scope == SCOPE_TITLE
+        asked_for = _part_asked_for(request)
+        # The rest of a request for episodes was searched for one by one already.
+        seasons = _whole_seasons(
+            records,
+            {r["id"] for r in records if asked_for(r["seasonNumber"], r["episodeNumber"])},
+        )
+        missed = [
+            r["id"]
+            for r in records
+            if (whole_show or r["seasonNumber"] in seasons)
+            and r.get("monitored")
+            and not r.get("hasFile")
+            and _has_aired(r)
+            and r["id"] not in downloading
+        ]
+        self.sonarr.search_episodes(missed[:EPISODE_SEARCH_LIMIT])
+        return True
 
     # ------------------------------------------------------------------
     # Reading, for availability and the Home row
@@ -601,6 +685,19 @@ def _part_asked_for(request: Request) -> Callable[[int | None, int | None], bool
     """Tells whether a request for part of a show includes a season's episode."""
     episodes = {(season, number) for season, number in request.episodes or []}
     return lambda season, number: (season, number) in episodes
+
+
+def _has_aired(record: dict[str, Any]) -> bool:
+    """Whether one of Sonarr's episodes is out. One without a date is only announced."""
+    return bool(record.get("airDate")) and record["airDate"] <= date.today().isoformat()
+
+
+def _whole_seasons(records: list[dict[str, Any]], wanted: set[int]) -> set[int]:
+    """The seasons, specials aside, that are out and wanted in full."""
+    seasons = {r["seasonNumber"] for r in records if r["seasonNumber"]}
+    return seasons - {
+        r["seasonNumber"] for r in records if r["id"] not in wanted or not _has_aired(r)
+    }
 
 
 def _has_arrived(request: Request, snapshot: AvailabilitySnapshot) -> bool:
