@@ -26,7 +26,7 @@ from sqlalchemy import select, text, update
 from app.db.models import KnownTitle, utcnow
 from app.schemas.titles import TitleKind
 from app.services import known_titles
-from app.services.browse import BrowseService
+from app.services.browse import ROW_LIMIT, BrowseService
 from app.services.library import (
     LOOKUPS_AT_ONCE,
     LibraryEntry,
@@ -155,6 +155,7 @@ class TestHome:
         assert response.status_code == 200, response.text
         assert [r["id"] for r in response.json()["rows"]] == [
             "new",
+            "coming",
             "continue",
             "requests",
             "popular-movie",
@@ -187,6 +188,68 @@ class TestHome:
             "Half Here",
             "The Matrix Reloaded",
         ]
+
+    async def test_coming_soon_puts_a_download_before_a_newer_search(
+        self, client, user_headers, fake_sonarr, fake_radarr
+    ):
+        """And every one of them is there, past the length of any other row."""
+        searching = [
+            radarr_movie(100 + n, 900 + n, f"Searching {n}", has_file=False,
+                added="2026-03-01T00:00:00Z")
+            for n in range(ROW_LIMIT)
+        ]
+        arriving = radarr_movie(
+            4, 606, "Arriving", has_file=False, added="2026-01-01T00:00:00Z"
+        )
+        fake_radarr(
+            library=[*searching, arriving],
+            queue=[{"movieId": 4, "status": "downloading", "size": 100, "sizeleft": 40}],
+        )
+        fake_sonarr(library=[])
+        payload = (await client.get("/api/home", headers=user_headers)).json()
+        coming = row(payload, "coming")
+        assert coming["availability"] == "coming"
+        assert titles_in(coming)[0] == "Arriving"
+        assert len(coming["items"]) == ROW_LIMIT + 1
+
+    async def test_your_requests_come_first_in_coming_soon_and_only_there(
+        self, client, user_headers, make_user, auth_headers, fake_sonarr, fake_radarr
+    ):
+        fake_radarr(
+            library=[
+                radarr_movie(4, 606, "Arriving", has_file=False),
+                radarr_movie(5, 607, "Mine", has_file=False),
+            ],
+            queue=[{"movieId": 4, "status": "downloading", "size": 100, "sizeleft": 40}],
+        )
+        fake_sonarr(library=[])
+        asked = await client.post(
+            "/api/requests", json={"title_id": "movie-607"}, headers=user_headers
+        )
+        assert asked.status_code == 200, asked.text
+
+        def coming(payload, row_id):
+            return [
+                (item["title"], item["requested_by_me"])
+                for item in row(payload, row_id)["items"]
+            ]
+
+        home = (await client.get("/api/home", headers=user_headers)).json()
+        movies = (
+            await client.get("/api/browse/movie/featured", headers=user_headers)
+        ).json()
+        assert coming(home, "coming") == [("Mine", True), ("Arriving", False)]
+        assert coming(movies, "movie-coming") == [("Mine", True), ("Arriving", False)]
+        assert row(home, "requests")["items"] == []
+        detail = await client.get("/api/titles/movie-607", headers=user_headers)
+        assert detail.json()["requested_at"]
+
+        await make_user(email="other@example.com", username="other")
+        other = await auth_headers("other@example.com")
+        home = (await client.get("/api/home", headers=other)).json()
+        assert coming(home, "coming") == [("Arriving", False), ("Mine", False)]
+        detail = await client.get("/api/titles/movie-607", headers=other)
+        assert detail.json()["requested_at"] is None
 
     async def test_hero_leads_with_what_just_landed(self, client, user_headers, server):
         payload = (await client.get("/api/home", headers=user_headers)).json()
@@ -223,9 +286,9 @@ class TestFeatured:
         ids = [r["id"] for r in payload["rows"]]
         assert ids[:4] == [
             "movie-new",
+            "movie-coming",
             "movie-continue",
             "movie-popular",
-            "movie-coming",
         ]
         # Empty for a viewer who hasn't watched anything; the client drops it.
         assert row(payload, "movie-continue")["items"] == []

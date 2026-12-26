@@ -109,6 +109,7 @@ export default function PosterCard({
         <StatusBadge
           availability={availability}
           indexer={indexer}
+          requestedByMe={item.requested_by_me}
           className="absolute left-1.5 top-1.5 z-2"
         />
 

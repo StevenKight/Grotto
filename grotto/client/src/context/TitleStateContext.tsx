@@ -455,8 +455,8 @@ const POLL_BATCH_LIMIT = 24
  * It polls what is both **on screen** and **not finished** - registered by
  * `useAvailabilityWatch` from the components that draw availability - and
  * stops the moment that set empties, which it does as soon as everything has
- * arrived. One request covers every watched title, so three downloads cost
- * the same as one; the results go into the same override store as everything
+ * arrived. One request covers up to POLL_BATCH_LIMIT titles, so three downloads
+ * cost the same as one; the results go into the same override store as everything
  * else, so a poll updates the hero, the rails, and the open detail modal
  * together.
  */
@@ -498,15 +498,15 @@ function useAvailabilityPoll(merge: (key: TitleKey, override: TitleOverride) => 
     let timer = 0
 
     const read = async () => {
-      const titles = [...counts.current.keys()]
-        .slice(0, POLL_BATCH_LIMIT)
-        .map((title_id) => ({ title_id }))
-      if (!titles.length) return
-
-      const { data } = await getAvailability({ body: { titles } })
-      if (stopped || !data) return
-      for (const entry of data.items) {
-        merge(entry.title_id, { availability: entry.availability })
+      const titles = [...counts.current.keys()].map((title_id) => ({ title_id }))
+      for (let start = 0; start < titles.length; start += POLL_BATCH_LIMIT) {
+        const { data } = await getAvailability({
+          body: { titles: titles.slice(start, start + POLL_BATCH_LIMIT) },
+        })
+        if (stopped) return
+        for (const entry of data?.items ?? []) {
+          merge(entry.title_id, { availability: entry.availability })
+        }
       }
     }
 

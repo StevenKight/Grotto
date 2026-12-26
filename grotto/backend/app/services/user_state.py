@@ -62,9 +62,10 @@ CHIP_STATUSES: dict[BrowseAvailability, tuple[AvailabilityStatus, ...]] = {
         AvailabilityStatus.PARTIAL,
     ),
     BrowseAvailability.COMING_SOON: (
+        # In the order the Coming soon row shows them.
         AvailabilityStatus.DOWNLOADING,
-        AvailabilityStatus.REQUESTED,
         AvailabilityStatus.SEARCHING,
+        AvailabilityStatus.REQUESTED,
     ),
     BrowseAvailability.NOT_ON_SERVER: (AvailabilityStatus.MISSING,),
 }

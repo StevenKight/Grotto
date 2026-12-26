@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { ArrowLeft, LoaderCircle, X } from 'lucide-react'
+import { ArrowLeft, LoaderCircle, UserRound, X } from 'lucide-react'
 import {
   getRecommendedTitlesApiTitlesTitleIdRecommendedGet as getRecommended,
   getTitleAnimeApiTitlesTitleIdAnimeGet as getAnime,
@@ -18,7 +18,7 @@ import {
   useIndexerCheck,
   useTitleState,
 } from '@/context/TitleStateContext'
-import { artUrl, formatRuntime, formatScore } from '@/lib/format'
+import { artUrl, formatDay, formatRuntime, formatScore } from '@/lib/format'
 
 // How long an anime waits for AniDB's details. They usually take about a second,
 // but the first download of one can take half a minute.
@@ -241,6 +241,7 @@ function Body({
   const { resolve } = useTitleState()
   const { availability, status, indexer } = resolve(title)
   useAvailabilityWatch(title)
+  const requestedOn = formatDay(title.requested_at)
   // Being looked at, so it goes to the front of the queue.
   useIndexerCheck([title], { limit: 1, opened: title.title_id })
 
@@ -258,6 +259,12 @@ function Body({
             indexer={indexer}
             isSeries={isSeries}
           />
+          {requestedOn && (
+            <p className="mb-2.5 flex items-center gap-1.5 text-[13px] font-medium text-fg-2">
+              <UserRound className="size-3.5 text-accent" aria-hidden="true" />
+              You requested this on {requestedOn}
+            </p>
+          )}
           <h2
             id="detail-title"
             className="mb-4 font-display text-[clamp(30px,4.4vw,50px)] font-bold leading-none tracking-[-0.01em]"

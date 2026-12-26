@@ -470,6 +470,12 @@ export type HeroSlide = {
     my_rating?: number | null;
     progress?: TitleProgress | null;
     /**
+     * Requested By Me
+     *
+     * Filled in by the Coming soon rows only.
+     */
+    requested_by_me?: boolean;
+    /**
      * Kicker
      *
      * The line above the title, e.g. "Just added".
@@ -695,6 +701,12 @@ export type MyListEntry = {
      */
     my_rating?: number | null;
     progress?: TitleProgress | null;
+    /**
+     * Requested By Me
+     *
+     * Filled in by the Coming soon rows only.
+     */
+    requested_by_me?: boolean;
     /**
      * Added At
      */
@@ -1332,6 +1344,12 @@ export type SearchTopResult = {
     my_rating?: number | null;
     progress?: TitleProgress | null;
     /**
+     * Requested By Me
+     *
+     * Filled in by the Coming soon rows only.
+     */
+    requested_by_me?: boolean;
+    /**
      * Overview
      */
     overview?: string | null;
@@ -1489,6 +1507,12 @@ export type TitleCard = {
      */
     my_rating?: number | null;
     progress?: TitleProgress | null;
+    /**
+     * Requested By Me
+     *
+     * Filled in by the Coming soon rows only.
+     */
+    requested_by_me?: boolean;
 };
 
 /**
@@ -1546,6 +1570,12 @@ export type TitleDetail = {
     my_rating?: number | null;
     progress?: TitleProgress | null;
     /**
+     * Requested By Me
+     *
+     * Filled in by the Coming soon rows only.
+     */
+    requested_by_me?: boolean;
+    /**
      * Imdb Id
      */
     imdb_id?: string | null;
@@ -1591,6 +1621,12 @@ export type TitleDetail = {
      * Seasons
      */
     seasons: Array<SeasonSummary>;
+    /**
+     * Requested At
+     *
+     * When this user last asked for it, until it arrives.
+     */
+    requested_at?: string | null;
     /**
      * Odd Length Seasons
      *
