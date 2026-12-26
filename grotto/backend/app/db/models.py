@@ -432,7 +432,8 @@ class Request(StoredTitleMixin, Base):
     status = Column(String, nullable=False, default=REQUEST_PENDING, index=True)
     attempts = Column(Integer, nullable=False, default=0)
     last_error = Column(Text, nullable=True)
-    created_at = Column(DateTime, default=func.now(), nullable=False)
+    # Not func.now(): Postgres runs in the TZ it is given, and the rest is in UTC.
+    created_at = Column(DateTime, default=utcnow, nullable=False)
     next_attempt_at = Column(DateTime, nullable=True)
     dispatched_at = Column(DateTime, nullable=True)
     fulfilled_at = Column(DateTime, nullable=True)
