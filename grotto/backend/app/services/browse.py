@@ -38,7 +38,7 @@ from app.schemas.browse import (
     TitleRow,
 )
 from app.schemas.titles import TitleCard, TitleKind
-from app.services.availability import AvailabilitySnapshot
+from app.services.availability import AvailabilitySnapshot, AvailabilityStatus
 from app.services.library import (
     LibraryEntry,
     LibrarySnapshot,
@@ -58,6 +58,12 @@ POPULAR_SLIDES = 3
 # How many cards a rail holds. More than fits on screen, so there is always
 # something to scroll to, and few enough that a row isn't a page of its own.
 ROW_LIMIT = 20
+# How the Coming soon row is sorted.
+COMING_ORDER = (
+    AvailabilityStatus.DOWNLOADING,
+    AvailabilityStatus.SEARCHING,
+    AvailabilityStatus.REQUESTED,
+)
 # Genre rails on a Featured view, by how much of that genre the server has.
 FEATURED_GENRE_ROWS = 6
 
@@ -104,8 +110,8 @@ class BrowseService:
         self, db: AsyncSession, user_id: int | None = None, indexers: bool = True
     ) -> RowsPage:
         """
-        Home: a hero over New on Grotto, Continue watching, Your requests, and
-        what's popular on the indexers.
+        Home: a hero over New on Grotto, Coming soon, Continue watching, Your
+        requests, and what's popular on the indexers.
 
         Without ``indexers`` the popular rows are empty and nothing waits on
         Prowlarr.
@@ -120,6 +126,8 @@ class BrowseService:
         on_server = [e for e in self._entries(library, {}) if _is_on_server(e)]
         requested = await self._requested_cards(db, user_id, library, state)
         watching = await self._continue_cards(db, user_id, library, state)
+        # After the requested cards, which can close requests that have arrived.
+        coming = _coming(self._entries(library, await RequestService.open_by_title(db)))
         popular = await self._popular(db, library) if indexers else []
 
         rows = [
@@ -128,6 +136,12 @@ class BrowseService:
                 title="New on Grotto",
                 availability=BrowseAvailability.ON_SERVER,
                 items=[_card(e, state) for e in on_server[:ROW_LIMIT]],
+            ),
+            TitleRow(
+                id="coming",
+                title="Coming soon",
+                availability=BrowseAvailability.COMING_SOON,
+                items=[_card(e, state) for e in coming],
             ),
             TitleRow(
                 id="continue", title="Continue watching", still=True, items=watching
@@ -280,8 +294,8 @@ class BrowseService:
     ) -> RowsPage:
         """
         A category page's Featured view: a hero over what's new here, what's
-        popular on the indexers, what's on its way, and the strongest
-        genres across all of it.
+        on its way, what's popular on the indexers, and the strongest genres
+        across all of it.
 
         Without ``indexers`` it is the server's own titles alone.
         """
@@ -290,9 +304,6 @@ class BrowseService:
         entries = self._entries(library, await RequestService.open_by_title(db), kind)
 
         on_server = [e for e in entries if _is_on_server(e)]
-        coming = [
-            e for e in entries if _chip_matches(e.snapshot, BrowseAvailability.COMING_SOON)
-        ]
 
         popular = await self._popular(db, library, kind) if indexers else []
         here = {e.title.key for e in on_server}
@@ -309,6 +320,12 @@ class BrowseService:
                 items=[_card(e, state) for e in on_server[:ROW_LIMIT]],
             ),
             TitleRow(
+                id=f"{kind.value}-coming",
+                title="Coming soon",
+                availability=BrowseAvailability.COMING_SOON,
+                items=[_card(e, state) for e in _coming(entries)],
+            ),
+            TitleRow(
                 id=f"{kind.value}-continue",
                 title="Continue watching",
                 still=True,
@@ -321,13 +338,6 @@ class BrowseService:
                 title="Popular right now",
                 subtitle="From your indexers",
                 items=[_card(e, state) for e in popular[:ROW_LIMIT]],
-            ),
-            TitleRow(
-                id=f"{kind.value}-coming",
-                title="Coming soon to your server",
-                subtitle="Requested and downloading",
-                availability=BrowseAvailability.COMING_SOON,
-                items=[_card(e, state) for e in coming[:ROW_LIMIT]],
             ),
             *self._genre_rows(
                 kind, on_server + [e for e in popular if e.title.key not in here], state
@@ -550,6 +560,14 @@ def _slide(
 
 def _is_on_server(entry: LibraryEntry) -> bool:
     return _chip_matches(entry.snapshot, BrowseAvailability.ON_SERVER)
+
+
+def _coming(entries: list[LibraryEntry]) -> list[LibraryEntry]:
+    """Everything on its way, the closest to arriving first."""
+    return sorted(
+        (e for e in entries if _chip_matches(e.snapshot, BrowseAvailability.COMING_SOON)),
+        key=lambda e: COMING_ORDER.index(e.snapshot.status),
+    )
 
 
 def _by_added(entries: list[LibraryEntry]) -> list[LibraryEntry]:

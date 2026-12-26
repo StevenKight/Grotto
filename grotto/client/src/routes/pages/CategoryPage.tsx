@@ -17,7 +17,7 @@ import CategoryBar, { type CategoryView } from '@/components/CategoryBar'
 import HeroCarousel from '@/components/HeroCarousel'
 import Notice from '@/components/Notice'
 import RowsStatus from '@/components/RowsStatus'
-import TitleRow from '@/components/TitleRow'
+import TitleRows from '@/components/TitleRows'
 import { usePlayer } from '@/context/PlayerContext'
 import { loadServerFirst } from '@/lib/serverFirst'
 import { cn, pick } from '@/lib/utils'
@@ -162,9 +162,7 @@ function FeaturedView({ kind }: { kind: TitleKind }) {
     <>
       <HeroCarousel slides={page.hero} underCategoryBar />
       <div className={cn('relative z-2 pb-12', page.hero.length > 0 ? '-mt-16' : 'pt-[var(--cat-bar-h)]')}>
-        {rows.map((row) => (
-          <TitleRow key={row.id} row={row} seeAllTo={seeAllTo(row.genre, row.availability)} />
-        ))}
+        <TitleRows rows={rows} seeAllTo={(row) => seeAllTo(row.genre, row.availability)} />
         <RowsStatus loading={result.partial ?? false} empty={!rows.length} />
       </div>
     </>

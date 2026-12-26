@@ -3,7 +3,7 @@ import { getHomeApiHomeGet as getHome } from '@/api'
 import type { RowsPage } from '@/api'
 import HeroCarousel from '@/components/HeroCarousel'
 import RowsStatus from '@/components/RowsStatus'
-import TitleRow from '@/components/TitleRow'
+import TitleRows from '@/components/TitleRows'
 import { usePlayer } from '@/context/PlayerContext'
 import { loadServerFirst } from '@/lib/serverFirst'
 import { cn } from '@/lib/utils'
@@ -52,9 +52,7 @@ export default function Home() {
       {/* Pulled up under the hero's scrim, so the first row's artwork starts
           where the gradient ends rather than after a band of empty page. */}
       <div className={cn('relative z-2 pb-12', page.hero.length > 0 && '-mt-16')}>
-        {rows.map((row) => (
-          <TitleRow key={row.id} row={row} />
-        ))}
+        <TitleRows rows={rows} />
         <RowsStatus loading={loading} empty={!rows.length} />
       </div>
     </>
