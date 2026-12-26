@@ -38,7 +38,7 @@ from app.schemas.browse import (
     TitleRow,
 )
 from app.schemas.titles import TitleCard, TitleKind
-from app.services.availability import AvailabilitySnapshot, AvailabilityStatus
+from app.services.availability import AvailabilitySnapshot
 from app.services.library import (
     LibraryEntry,
     LibrarySnapshot,
@@ -58,12 +58,6 @@ POPULAR_SLIDES = 3
 # How many cards a rail holds. More than fits on screen, so there is always
 # something to scroll to, and few enough that a row isn't a page of its own.
 ROW_LIMIT = 20
-# How the Coming soon row is sorted, after the viewer's own requests.
-COMING_ORDER = (
-    AvailabilityStatus.DOWNLOADING,
-    AvailabilityStatus.SEARCHING,
-    AvailabilityStatus.REQUESTED,
-)
 # Genre rails on a Featured view, by how much of that genre the server has.
 FEATURED_GENRE_ROWS = 6
 
@@ -232,6 +226,7 @@ class BrowseService:
         Everything on its way: this user's requests first, then the closest to
         arriving.
         """
+        order = CHIP_STATUSES[BrowseAvailability.COMING_SOON]
         mine: set[TitleKey] = set()
         if user_id is not None:
             mine = {r.title_key for r in await RequestService.open_for_user(db, user_id)}
@@ -239,7 +234,7 @@ class BrowseService:
             (e for e in entries if _is_coming(e.snapshot)),
             key=lambda e: (
                 e.title.key not in mine,
-                COMING_ORDER.index(e.snapshot.status),
+                order.index(e.snapshot.status),
             ),
         )
         return [
@@ -256,7 +251,8 @@ class BrowseService:
     ) -> list[TitleCard]:
         """
         What this user has asked for that Coming soon doesn't show, newest first:
-        requests that failed, or that Sonarr and Radarr don't have yet.
+        requests that failed, that Sonarr and Radarr don't have yet, or that are
+        for the missing episodes of a show that is partly here.
 
         Only their own: unlike availability, which is a fact about the server,
         "Your requests" is the row you check to see whether the thing *you*
