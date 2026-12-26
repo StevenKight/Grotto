@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
-  title: Grotto
-  description: A front end for a self-hosted Sonarr, Radarr, and Bazarr stack.
+  title: FastAPI
+  description: FastAPI
   version: 1.0.0
 paths:
   /api/auth/register:
@@ -3114,6 +3114,13 @@ components:
             $ref: '#/components/schemas/SeasonSummary'
           type: array
           title: Seasons
+        requested_at:
+          anyOf:
+          - type: string
+            format: date-time
+          - type: 'null'
+          title: Requested At
+          description: When this user last asked for it, until it arrives.
         odd_length_seasons:
           items:
             type: integer

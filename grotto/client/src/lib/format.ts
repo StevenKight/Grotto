@@ -36,6 +36,15 @@ export function formatAirDate(date: string | null | undefined): string | null {
   return parsed.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
 }
 
+/** "Dec 26", for when you requested a title. */
+export function formatDay(timestamp: string | null | undefined): string | null {
+  if (!timestamp) return null
+  // The server sends UTC without saying so.
+  const parsed = new Date(`${timestamp}Z`)
+  if (Number.isNaN(parsed.getTime())) return null
+  return parsed.toLocaleDateString(undefined, { month: 'short', day: 'numeric' })
+}
+
 /** "Mar 2025", for the "Added" fact on the detail page. */
 export function formatMonthYear(timestamp: string | null | undefined): string | null {
   if (!timestamp) return null

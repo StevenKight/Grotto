@@ -138,6 +138,8 @@ class TitleService:
         )
         await RequestService.reconcile(db, {key: snapshot}, age_seconds)
         requested = await RequestService.open_by_title(db)
+        mine = [] if user_id is None else await RequestService.open_for_user(db, user_id)
+        requested_at = next((r.created_at for r in mine if r.title_key == key), None)
         state = await self.user_state(db, user_id)
         await db.commit()
 
@@ -156,6 +158,7 @@ class TitleService:
             subtitle_languages=snapshot.subtitle_languages,
             seasons=_seasons(snapshot.episodes)
             or (_tmdb_seasons(tmdb) if await self._not_in_sonarr(key) else []),
+            requested_at=requested_at,
             odd_length_seasons=snapshot.odd_length_seasons,
         )
 

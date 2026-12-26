@@ -1622,6 +1622,12 @@ export type TitleDetail = {
      */
     seasons: Array<SeasonSummary>;
     /**
+     * Requested At
+     *
+     * When this user last asked for it, until it arrives.
+     */
+    requested_at?: string | null;
+    /**
      * Odd Length Seasons
      *
      * Seasons that may hold another show's files, going by their length. Always empty for anyone but an admin.

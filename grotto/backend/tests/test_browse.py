@@ -241,11 +241,15 @@ class TestHome:
         assert coming(home, "coming") == [("Mine", True), ("Arriving", False)]
         assert coming(movies, "movie-coming") == [("Mine", True), ("Arriving", False)]
         assert row(home, "requests")["items"] == []
+        detail = await client.get("/api/titles/movie-607", headers=user_headers)
+        assert detail.json()["requested_at"]
 
         await make_user(email="other@example.com", username="other")
         other = await auth_headers("other@example.com")
         home = (await client.get("/api/home", headers=other)).json()
         assert coming(home, "coming") == [("Arriving", False), ("Mine", False)]
+        detail = await client.get("/api/titles/movie-607", headers=other)
+        assert detail.json()["requested_at"] is None
 
     async def test_hero_leads_with_what_just_landed(self, client, user_headers, server):
         payload = (await client.get("/api/home", headers=user_headers)).json()

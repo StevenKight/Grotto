@@ -1,3 +1,4 @@
+import { UserRound } from 'lucide-react'
 import type { Availability, IndexerState } from '@/api'
 import { badgeLabel, indexerBadge, STATUS_DOT } from '@/lib/availability'
 import { cn } from '@/lib/utils'
@@ -11,11 +12,14 @@ import { cn } from '@/lib/utils'
 export default function StatusBadge({
   availability,
   indexer,
+  requestedByMe,
   className,
 }: {
   availability: Availability
   /** What the indexers say, for a title the server hasn't got. */
   indexer?: IndexerState | null
+  /** Adds a person icon: this one is on its way because you asked. */
+  requestedByMe?: boolean
   className?: string
 }) {
   const found = indexerBadge(availability.status, indexer)
@@ -34,6 +38,12 @@ export default function StatusBadge({
         )}
       />
       {found?.label ?? badgeLabel(availability)}
+      {requestedByMe && (
+        <span title="You requested this" className="text-accent">
+          <UserRound className="size-3" strokeWidth={2.5} aria-hidden="true" />
+          <span className="sr-only">You requested this</span>
+        </span>
+      )}
     </span>
   )
 }
