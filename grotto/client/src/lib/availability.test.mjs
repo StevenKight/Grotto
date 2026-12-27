@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createServer } from 'vite'
 
-test('the indexers only speak for titles the server has not got', async (t) => {
+async function loadAvailability(t) {
   const vite = await createServer({
     // The test needs no settings, and must not depend on a local .env.
     configFile: false,
@@ -12,9 +12,22 @@ test('the indexers only speak for titles the server has not got', async (t) => {
     logLevel: 'silent',
   })
   t.after(() => vite.close())
-  const { indexerBadge, needsCheck, indexerState } = await vite.ssrLoadModule(
-    '/src/lib/availability.ts',
-  )
+  return vite.ssrLoadModule('/src/lib/availability.ts')
+}
+
+test('a show keeps Play while another episode downloads', async (t) => {
+  const { isPlayable } = await loadAvailability(t)
+
+  assert.equal(isPlayable({ status: 'downloading', episodes_have: 50 }), true)
+  assert.equal(isPlayable({ status: 'downloading', episodes_have: 0 }), false)
+  // A film has no episodes to count.
+  assert.equal(isPlayable({ status: 'downloading', episodes_have: null }), false)
+  assert.equal(isPlayable({ status: 'partial', episodes_have: 3 }), true)
+  assert.equal(isPlayable({ status: 'missing', episodes_have: 0 }), false)
+})
+
+test('the indexers only speak for titles the server has not got', async (t) => {
+  const { indexerBadge, needsCheck, indexerState } = await loadAvailability(t)
 
   // A card with an answer is newer than one stored earlier, either way round.
   assert.equal(indexerState('available', 'not_found'), 'available')

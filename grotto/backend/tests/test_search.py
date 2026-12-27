@@ -329,6 +329,23 @@ class TestResults:
         assert shown(movies) == ["The Matrix"]
         assert movies["counts"] == {"all": 2, "movie": 1, "show": 1, "anime": 0}
 
+    async def test_a_show_here_and_downloading_is_shown_once(
+        self, client, user_headers, fake_sonarr, fake_radarr
+    ):
+        """Under what can be watched now, not again under what is on the way."""
+        fake_radarr(library=[])
+        fake_sonarr(
+            library=[sonarr_series(2, 5, "Matrix Makers", have=50, total=51)],
+            queue=[{"seriesId": 2, "status": "downloading", "size": 100, "sizeleft": 40}],
+        )
+        for where in ({}, {"on_server": True}):
+            # Words out of order, so it isn't the top result.
+            payload = await search(client, user_headers, q="makers matrix", **where)
+            assert payload["top_result"] is None
+            groups = {g["id"]: len(g["items"]) for g in payload["groups"]}
+            assert groups == {"search-on": 1, "search-way": 0, "search-not": 0}
+            assert payload["counts"]["all"] == 1
+
     async def test_the_instant_answer_asks_neither_app(
         self, client, user_headers, fake_sonarr, fake_radarr
     ):

@@ -377,6 +377,37 @@ class TestBrowseFilters:
         ).json()
         assert titles_in(payload) == ["Unsearched"]
 
+    async def test_a_show_with_files_is_on_the_server_while_more_download(
+        self, client, user_headers, fake_sonarr, fake_radarr
+    ):
+        """And coming soon too. One with nothing here yet is only coming."""
+        fake_radarr(library=[])
+        fake_sonarr(
+            library=[
+                sonarr_series(1, 501, "Nearly All Here", have=50, total=51),
+                sonarr_series(2, 502, "Nothing Yet", have=0, total=8),
+            ],
+            queue=[
+                {"seriesId": n, "status": "downloading", "size": 100, "sizeleft": 40}
+                for n in (1, 2)
+            ],
+        )
+
+        async def chip(availability):
+            response = await client.get(
+                "/api/browse/show",
+                params={"availability": availability},
+                headers=user_headers,
+            )
+            return sorted(titles_in(response.json()))
+
+        assert await chip("on") == ["Nearly All Here"]
+        assert await chip("coming") == ["Nearly All Here", "Nothing Yet"]
+
+        home = (await client.get("/api/home", headers=user_headers)).json()
+        assert titles_in(row(home, "new")) == ["Nearly All Here"]
+        assert sorted(titles_in(row(home, "coming"))) == ["Nearly All Here", "Nothing Yet"]
+
     async def test_genre_filter(self, client, user_headers, server):
         payload = (
             await client.get(

@@ -52,7 +52,7 @@ from app.services.radarr import RadarrClient
 from app.services.requests import RequestService
 from app.services.sonarr import SonarrClient
 from app.services.titles import TitleService, not_to_be_had
-from app.services.user_state import CHIP_STATUSES
+from app.services.user_state import CHIP_STATUSES, chip_matches
 from app.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
@@ -283,7 +283,7 @@ class SearchService:
             cards = {
                 key: card
                 for key, card in cards.items()
-                if _in_chip(card, BrowseAvailability.ON_SERVER)
+                if chip_matches(card.availability, BrowseAvailability.ON_SERVER)
             }
 
         kinds = [card.kind for card in cards.values()]
@@ -422,7 +422,7 @@ def _genres(library: LibrarySnapshot) -> list[SearchGenre]:
     """Every genre on this server, the ones with the most titles first."""
     counts: dict[tuple[str, str], int] = {}
     for entry in library.entries.values():
-        if not entry.snapshot.is_on_server:
+        if not chip_matches(entry.snapshot, BrowseAvailability.ON_SERVER):
             continue
         for genre in entry.title.genres:
             pair = (entry.title.kind, genre)
@@ -432,9 +432,9 @@ def _genres(library: LibrarySnapshot) -> list[SearchGenre]:
     return [SearchGenre(kind=TitleKind(kind), genre=genre) for (kind, genre), _ in ranked]
 
 
-def _in_chip(card: TitleCard, chip: BrowseAvailability) -> bool:
-    """Whether a card belongs under one availability chip."""
-    return card.availability.status in CHIP_STATUSES[chip]
+def _group_of(card: TitleCard) -> BrowseAvailability:
+    """The first section a card fits, so that no card is shown twice."""
+    return next(c for *_, c in GROUPS if chip_matches(card.availability, c))
 
 
 def _groups(cards: list[TitleCard]) -> list[TitleRow]:
@@ -451,7 +451,7 @@ def _groups(cards: list[TitleCard]) -> list[TitleRow]:
             title=title,
             subtitle=subtitle,
             availability=chip,
-            items=sorted((c for c in cards if _in_chip(c, chip)), key=not_to_be_had),
+            items=sorted((c for c in cards if _group_of(c) is chip), key=not_to_be_had),
         )
         for row_id, title, subtitle, chip in GROUPS
     ]

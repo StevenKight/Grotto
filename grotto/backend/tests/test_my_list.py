@@ -31,6 +31,7 @@ from tests.conftest import (
     RADARR_URL,
     UNKNOWN_ID,
     radarr_movie,
+    sonarr_episode,
     sonarr_series,
 )
 
@@ -390,6 +391,35 @@ class TestArrivals:
         # Still dated on the card, just not in the rail.
         assert page["items"][0]["arrived_at"] is not None
         assert page["arrivals"] == []
+
+    async def test_a_show_that_arrived_stays_while_another_episode_downloads(
+        self, client, user_headers, mock_requests, fake_sonarr, fake_radarr
+    ):
+        arrived = sonarr_episode(1, with_file_info=True)
+        arrived["episodeFile"]["dateAdded"] = f"{utcnow().isoformat()}Z"
+        mock_requests.reset()
+        fake_radarr(library=[])
+        fake_sonarr(
+            library=[sonarr_series(12, 81189, "Breaking Bad", have=1, total=2)],
+            episodes=[arrived, sonarr_episode(2, has_file=False)],
+            queue=[
+                {
+                    "seriesId": 12,
+                    "episodeId": 1002,
+                    "status": "downloading",
+                    "size": 100,
+                    "sizeleft": 40,
+                }
+            ],
+        )
+        saved = (utcnow() - timedelta(days=30)).isoformat()
+        await save(client, user_headers, 81189, namespace="tv", added_at=saved)
+        snapshot_cache.expire()
+
+        page = await my_list(client, user_headers)
+        assert page["items"][0]["availability"]["status"] == "downloading"
+        assert [item["title_id"] for item in page["arrivals"]] == ["tv-81189"]
+        assert page["counts"] == {"all": 1, "on": 1, "coming": 1, "not_on_server": 0}
 
     async def test_recently_arrived_leads_the_default_sort(
         self, client, user_headers, library, db
