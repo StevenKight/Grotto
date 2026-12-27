@@ -122,13 +122,14 @@ class TestSaving:
         assert (await my_list(client, user_headers))["items"][0]["added_at"] == first
 
     async def test_removing_takes_it_off(self, client, user_headers, library):
-        await save(client, user_headers, 101)
+        saved = await save(client, user_headers, 101)
 
         response = await client.delete(
             "/api/me/list/movie-101", headers=user_headers
         )
         assert response.status_code == 200, response.text
         assert response.json()["in_my_list"] is False
+        assert response.json()["added_at"] == saved.json()["added_at"]
         assert (await my_list(client, user_headers))["items"] == []
 
     async def test_removing_something_not_on_the_list_is_fine(
@@ -138,6 +139,7 @@ class TestSaving:
             "/api/me/list/movie-101", headers=user_headers
         )
         assert response.status_code == 200, response.text
+        assert response.json()["added_at"] is None
 
     async def test_undo_restores_the_original_date(
         self, client, user_headers, library
@@ -152,10 +154,10 @@ class TestSaving:
         await save(client, user_headers, 101, added_at=long_ago)
         await save(client, user_headers, 102)
 
-        await client.delete(
+        removed = await client.delete(
             "/api/me/list/movie-101", headers=user_headers
         )
-        await save(client, user_headers, 101, added_at=long_ago)
+        await save(client, user_headers, 101, added_at=removed.json()["added_at"])
 
         page = await my_list(client, user_headers)
         # Restored to the bottom, where it was, rather than the top.

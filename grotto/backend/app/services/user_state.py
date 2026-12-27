@@ -176,12 +176,17 @@ class ListService:
         await db.flush()
         return row
 
-    async def remove(self, db: AsyncSession, user_id: int, key: TitleKey) -> None:
-        """Take a title off the list. Idempotent."""
-        await db.execute(
-            delete(ListItem).where(ListItem.user_id == user_id, _is(ListItem, key))
+    async def remove(self, db: AsyncSession, user_id: int, key: TitleKey) -> datetime | None:
+        """
+        Take a title off the list. Idempotent.
+
+        Returns when it was saved, for Undo, or None if it wasn't on the list.
+        """
+        return await db.scalar(
+            delete(ListItem)
+            .where(ListItem.user_id == user_id, _is(ListItem, key))
+            .returning(ListItem.added_at)
         )
-        await db.flush()
 
     async def page(
         self,
