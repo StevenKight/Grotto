@@ -332,10 +332,9 @@ function Stage({ target }: { target: PlayerTarget }) {
      -------------------------------------------------------------------- */
 
   const leave = useCallback(() => {
-    controls.flush()
     if (document.fullscreenElement) document.exitFullscreen().catch(() => {})
     close()
-  }, [controls, close])
+  }, [close])
 
   // The page behind doesn't scroll while the player is up.
   useEffect(() => {
