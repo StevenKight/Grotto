@@ -138,9 +138,9 @@ async def remove_from_my_list(
     """
     Remove a title from the list. Idempotent.
     """
-    await service.remove(db, current_user.id, title_key(title_id))
+    added_at = await service.remove(db, current_user.id, title_key(title_id))
     await db.commit()
-    return ListItemResponse(title_id=title_id, in_my_list=False)
+    return ListItemResponse(title_id=title_id, in_my_list=False, added_at=added_at)
 
 
 # ---------------------------------------------------------------------------

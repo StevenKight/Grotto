@@ -61,8 +61,6 @@ interface TitleOverride {
   availability?: Partial<Availability>
   /** What the indexers said when last asked. */
   indexer_state?: IndexerState
-  /** The save date, kept so Undo can restore it rather than inventing now. */
-  added_at?: string | null
 }
 
 /** A card with any local changes applied. */
@@ -114,8 +112,6 @@ interface ListTarget {
   title: string
   /** Where the toggle starts from, which the card already knows. */
   in_my_list: boolean
-  /** The original save date, so Undo restores rather than re-saves. */
-  added_at?: string | null
 }
 
 interface RequestTarget {
@@ -211,13 +207,12 @@ export function TitleStateProvider({ children }: { children: ReactNode }) {
       // depending on the store - making every handler on the page stale
       // whenever any title changes - or reading a ref during render.
       const wasListed = item.in_my_list
-      const savedAt = item.added_at ?? null
 
       merge(key, { in_my_list: !wasListed })
 
       try {
         if (wasListed) {
-          await removeFromList({
+          const { data } = await removeFromList({
             path: { title_id: item.title_id },
             throwOnError: true,
           })
@@ -232,18 +227,17 @@ export function TitleStateProvider({ children }: { children: ReactNode }) {
                 // doesn't move the title to the top of My list.
                 addToList({
                   path: { title_id: item.title_id },
-                  query: { added_at: savedAt ?? undefined },
+                  query: { added_at: data.added_at ?? undefined },
                   throwOnError: true,
                 }).catch(() => merge(key, { in_my_list: false }))
               },
             },
           )
         } else {
-          const { data } = await addToList({
+          await addToList({
             path: { title_id: item.title_id },
             throwOnError: true,
           })
-          merge(key, { in_my_list: true, added_at: data?.added_at ?? null })
           showToast(
             <>
               Added <strong>{item.title}</strong> to your list.
@@ -291,22 +285,21 @@ export function TitleStateProvider({ children }: { children: ReactNode }) {
       // the show "requested" - it is still partly here.
       if (body.scope === 'title') merge(key, { availability: { status: 'requested' } })
 
-      try {
-        const { data } = await createRequest({
-          body: {
-            title_id: item.title_id,
-            scope: body.scope,
-            episodes: body.episodes ?? [],
-          },
-          throwOnError: true,
-        })
-        if (data) merge(key, { availability: { status: data.availability } })
-        showToast(successMessage)
-      } catch (error) {
+      // Not throwOnError: that throws the body alone, without the status.
+      const { data, error, response } = await createRequest({
+        body: {
+          title_id: item.title_id,
+          scope: body.scope,
+          episodes: body.episodes ?? [],
+        },
+      })
+      if (error) {
         if (body.scope === 'title') merge(key, { availability: { status: previous } })
-        showToast(requestErrorMessage(error, item.title))
+        showToast(requestErrorMessage(response?.status, item.title))
         throw error
       }
+      if (data) merge(key, { availability: { status: data.availability } })
+      showToast(successMessage)
     },
     [merge, showToast, confirmUnavailable],
   )
@@ -657,21 +650,12 @@ export function useIndexerCheck(
 /**
  * Why a request was turned down, in words that say what to do about it.
  *
- * The three cases the API distinguishes are all actionable, and a generic
- * "something went wrong" would hide the two that aren't retryable.
+ * Running out of requests is the one case that trying again in a moment
+ * doesn't fix, so it gets its own message.
  */
-function requestErrorMessage(error: unknown, title: string): ReactNode {
-  const status = (error as { response?: { status?: number } })?.response?.status
-
+function requestErrorMessage(status: number | undefined, title: string): ReactNode {
   if (status === 429) {
     return "You've used all your requests for today. Try again tomorrow."
-  }
-  if (status === 409) {
-    return (
-      <>
-        <strong>{title}</strong> can&rsquo;t be requested yet.
-      </>
-    )
   }
   return (
     <>
