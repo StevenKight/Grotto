@@ -12,9 +12,11 @@ import pytest
 from fastapi import HTTPException, Response
 from jose import jwt
 from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 import manage
 from app.config import get_settings
+from app.db.database import get_db
 from app.db.models import RefreshToken, User, utcnow
 from app.routes import auth as auth_routes
 from app.schemas.auth import LoginRequest
@@ -470,3 +472,24 @@ async def test_setting_a_password_needs_a_known_email(db):
 async def test_register_needs_a_name_and_a_long_enough_password(client, field, value):
     body = {"email": "new@example.com", "username": "new", "password": PASSWORD, field: value}
     assert (await client.post("/api/auth/register", json=body)).status_code == 422
+
+
+async def test_a_refused_request_is_not_logged_as_a_database_error(
+    monkeypatch, caplog
+):
+    """Driven directly, because the `client` fixture replaces `get_db`."""
+    rollbacks = []
+
+    async def rollback(self):
+        rollbacks.append(self)
+
+    monkeypatch.setattr(AsyncSession, "rollback", rollback)
+    sessions = get_db()
+    session = await anext(sessions)
+
+    with pytest.raises(HTTPException) as raised:
+        await sessions.athrow(HTTPException(401, "Token expired"))
+
+    assert raised.value.status_code == 401
+    assert rollbacks == [session]
+    assert not [r for r in caplog.records if r.levelname == "ERROR"]

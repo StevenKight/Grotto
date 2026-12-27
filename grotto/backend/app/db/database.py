@@ -143,7 +143,7 @@ async def get_db() -> AsyncSession:
         AsyncSession: Active database session.
 
     Raises:
-        Exception: Database errors are logged and re-raised after rollback.
+        Exception: Anything the route raised, re-raised after rollback.
 
     Example:
         >>> @app.get("/users")
@@ -155,8 +155,7 @@ async def get_db() -> AsyncSession:
     logger.debug("Creating new database session")
     try:
         yield session
-    except Exception as e:
-        logger.error(f"Database session error: {str(e)}")
+    except Exception:
         await session.rollback()
         raise
     finally:

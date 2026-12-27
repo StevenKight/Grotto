@@ -58,8 +58,6 @@ export interface PlaybackControls {
   setVolume: (value: number) => void
   toggleMute: () => void
   setSpeed: (rate: number) => void
-  /** Writes the current position now, rather than waiting for the interval. */
-  flush: () => void
 }
 
 export function usePlaybackEngine(
@@ -124,10 +122,6 @@ export function usePlaybackEngine(
     },
     [payload],
   )
-
-  const flush = useCallback(() => {
-    write(positionRef.current, durationRef.current)
-  }, [write])
 
   // The periodic save. Only while playing: a paused player is not making
   // progress, and the pause itself already wrote one.
@@ -400,8 +394,8 @@ export function usePlaybackEngine(
   // fresh one every render would re-run all of them on every frame of
   // playback - which is sixty re-runs a second while the time updates.
   const controls = useMemo(
-    () => ({ togglePlay, seekTo, seekBy, setVolume, toggleMute, setSpeed, flush }),
-    [togglePlay, seekTo, seekBy, setVolume, toggleMute, setSpeed, flush],
+    () => ({ togglePlay, seekTo, seekBy, setVolume, toggleMute, setSpeed }),
+    [togglePlay, seekTo, seekBy, setVolume, toggleMute, setSpeed],
   )
 
   return { videoRef, state, controls }
