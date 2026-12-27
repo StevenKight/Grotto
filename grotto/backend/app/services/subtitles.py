@@ -33,7 +33,7 @@ from typing import Any
 from app.config import get_settings
 from app.db.models import SUBTITLE_EXTERNAL
 from app.services.library import lock_for
-from app.services.stream import MediaFile, StreamError, converting, within_media_root
+from app.services.stream import MediaFile, StreamError, within_media_root
 from app.utils.logger import setup_logger
 
 logger = setup_logger(__name__)
@@ -41,7 +41,9 @@ logger = setup_logger(__name__)
 # How long ffmpeg gets to pull one subtitle stream out of a container. Text
 # subtitles are tiny, but ffmpeg still has to walk the whole file to find
 # them all, which on a 27 GB remux off a spinning disk is not instant.
-EXTRACT_TIMEOUT_SECONDS = 120
+EXTRACT_TIMEOUT_SECONDS = 900
+# Apart from video's limit, so a long extraction never makes playback wait.
+_extracting = asyncio.Semaphore(4)
 
 # SubRip timestamps are `HH:MM:SS,mmm`; WebVTT wants a dot. Matched rather
 # than blanket-replaced because commas are also ordinary punctuation in the
@@ -49,10 +51,6 @@ EXTRACT_TIMEOUT_SECONDS = 120
 SRT_TIMESTAMP = re.compile(
     r"(?P<h>\d{1,2}):(?P<m>\d{2}):(?P<s>\d{2})[,.](?P<ms>\d{1,3})"
 )
-
-# A cue's "1" / "2" / "3" counter line. WebVTT allows cue identifiers, so
-# these are kept - they're harmless and make a diff of the output readable.
-CUE_NUMBER = re.compile(r"^\d+$")
 
 # Where the ASS/SSA dialogue text sits: the tenth comma-separated field.
 ASS_DIALOGUE_FIELDS = 9
@@ -62,6 +60,10 @@ ASS_DIALOGUE_FIELDS = 9
 # braces on screen. `{` is excluded inside too, or a line full of them takes
 # quadratic time.
 ASS_OVERRIDE = re.compile(r"\{[^{}]*\}")
+# The same codes as found in SubRip files. Only those starting with a
+# backslash, so real text in braces stays, and never across lines. A line of
+# nothing else goes whole, because a blank line would end the cue.
+SRT_OVERRIDE = re.compile(r"(?m)^(?:\{\\[^{}\n]*\})+\n|\{\\[^{}\n]*\}")
 
 
 class SubtitleError(Exception):
@@ -90,7 +92,7 @@ def srt_to_vtt(text: str) -> str:
             f"{match.group('s')}.{milliseconds}"
         )
 
-    converted = SRT_TIMESTAMP.sub(_timestamp, body)
+    converted = SRT_TIMESTAMP.sub(_timestamp, SRT_OVERRIDE.sub("", body))
     return f"WEBVTT\n\n{converted.strip()}\n"
 
 
@@ -280,7 +282,7 @@ class SubtitleService:
             )
 
         try:
-            async with converting:
+            async with _extracting:
                 completed = await asyncio.to_thread(_run)
         except FileNotFoundError as e:
             raise SubtitleError(f"ffmpeg isn't installed or isn't on PATH: {e}") from e

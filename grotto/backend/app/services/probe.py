@@ -538,12 +538,18 @@ def external_subtitles(media_path: str) -> list[dict[str, Any]]:
         # Everything between the media file's stem and the extension: for
         # `movie.en.sdh.srt` next to `movie.mkv`, that's "en.sdh".
         tail = name[len(stem) : -len(sibling.suffix)].strip(".")
-        markers = {part.casefold() for part in tail.split(".") if part}
-        language_parts = [part for part in tail.split(".") if part.casefold() not in SDH_MARKERS | FORCED_MARKERS]
+        parts = [part for part in tail.split(".") if part]
+        markers = [part.casefold() for part in parts]
+        language_parts = [part for part in parts if part.casefold() not in SDH_MARKERS | FORCED_MARKERS]
         language = language_parts[0] if language_parts else None
+        # "hi" is Hindi when no other language is named. One is taken out, so
+        # a second still marks SDH.
+        if language is None and "hi" in markers:
+            markers.remove("hi")
+            language = "hi"
 
-        forced = bool(markers & FORCED_MARKERS)
-        sdh = bool(markers & SDH_MARKERS)
+        forced = bool(FORCED_MARKERS.intersection(markers))
+        sdh = bool(SDH_MARKERS.intersection(markers))
 
         tracks.append(
             {
