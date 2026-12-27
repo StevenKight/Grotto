@@ -50,7 +50,7 @@ from app.services.popular import popular_so_far, popular_titles
 from app.services.progress import WatchProgressService
 from app.services.requests import RequestService
 from app.services.titles import TitleService
-from app.services.user_state import CHIP_STATUSES, UserTitleState
+from app.services.user_state import CHIP_STATUSES, UserTitleState, chip_matches
 
 # How many popular titles a hero shows after the server's own.
 POPULAR_SLIDES = 3
@@ -463,7 +463,7 @@ class BrowseService:
             if e.title.key not in library.entries
         ]
 
-        mine = [e for e in entries if _chip_matches(e.snapshot, availability)]
+        mine = [e for e in entries if chip_matches(e.snapshot, availability)]
         if genre:
             mine = [e for e in mine if genre in e.title.genres]
         if audio is BrowseAudio.DUB:
@@ -558,7 +558,7 @@ def _popular_slides(
         e
         for e in popular
         if e.title.backdrop_path
-        and _chip_matches(e.snapshot, BrowseAvailability.NOT_ON_SERVER)
+        and chip_matches(e.snapshot, BrowseAvailability.NOT_ON_SERVER)
     ]
     return [
         _slide(e, "Popular right now", HeroKicker.SPARKLE, state)
@@ -592,11 +592,11 @@ def _slide(
 
 
 def _is_on_server(entry: LibraryEntry) -> bool:
-    return _chip_matches(entry.snapshot, BrowseAvailability.ON_SERVER)
+    return chip_matches(entry.snapshot, BrowseAvailability.ON_SERVER)
 
 
 def _is_coming(snapshot: AvailabilitySnapshot) -> bool:
-    return _chip_matches(snapshot, BrowseAvailability.COMING_SOON)
+    return chip_matches(snapshot, BrowseAvailability.COMING_SOON)
 
 
 def _by_added(entries: list[LibraryEntry]) -> list[LibraryEntry]:
@@ -606,13 +606,6 @@ def _by_added(entries: list[LibraryEntry]) -> list[LibraryEntry]:
         key=lambda e: (e.added_at is not None, e.added_at or datetime.min),
         reverse=True,
     )
-
-
-def _chip_matches(snapshot: AvailabilitySnapshot, chip: BrowseAvailability) -> bool:
-    """Whether a title belongs under an availability chip."""
-    if chip is BrowseAvailability.ALL:
-        return True
-    return snapshot.status in CHIP_STATUSES[chip]
 
 
 def _is_dubbed(availability: AvailabilitySnapshot) -> bool:

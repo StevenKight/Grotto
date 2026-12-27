@@ -1838,6 +1838,34 @@ class TestPlayEpisode:
         ).json()
         assert (payload["season"], payload["episode"]) == (3, 2)
 
+    async def test_a_series_plays_while_another_episode_downloads(
+        self, client, user_headers, fake_sonarr, fake_radarr, media_root, fake_probe
+    ):
+        media_root.write("tvshows/Show/S01E02.mkv", size=2048)
+        fake_sonarr(
+            library=[sonarr_series(12, 81189, "Show", have=1, total=2)],
+            episodes=[
+                sonarr_episode(1, has_file=False),
+                sonarr_episode(2, file_path="/media/tvshows/Show/S01E02.mkv"),
+            ],
+            queue=[
+                {
+                    "seriesId": 12,
+                    "episodeId": 1001,
+                    "status": "downloading",
+                    "size": 100,
+                    "sizeleft": 40,
+                }
+            ],
+        )
+        fake_radarr(library=[])
+        fake_probe()
+        response = await client.post(
+            "/api/play", json={"title_id": "tv-81189"}, headers=user_headers
+        )
+        assert response.status_code == 200, response.text
+        assert response.json()["episode"] == 2
+
     async def test_an_episode_sonarr_has_no_file_for_is_a_conflict(
         self, client, user_headers, show_server
     ):

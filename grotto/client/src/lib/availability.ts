@@ -23,9 +23,16 @@ export function isOffServer(status: AvailabilityStatus): boolean {
   return status === 'missing'
 }
 
-/** Whether the title has something watchable on disk. */
-export function isPlayable(availability: Availability): boolean {
-  return availability.status === 'ready' || availability.status === 'partial'
+/**
+ * Whether the title has something watchable on disk. A show can, while another
+ * of its episodes downloads.
+ */
+export function isPlayable({ status, episodes_have }: Availability): boolean {
+  return (
+    status === 'ready' ||
+    status === 'partial' ||
+    (status === 'downloading' && (episodes_have ?? 0) > 0)
+  )
 }
 
 /**

@@ -46,7 +46,7 @@ from app.schemas.me import (
     MyListPage,
     RequestableTitle,
 )
-from app.schemas.titles import IndexerState, TitleKind, TitleProgress
+from app.schemas.titles import Availability, IndexerState, TitleKind, TitleProgress
 from app.services.availability import AvailabilitySnapshot, AvailabilityStatus
 from app.services.indexer_check import checks
 from app.services.library import ServerLibrary, Title, TitleKey, with_request
@@ -54,8 +54,9 @@ from app.services.library import ServerLibrary, Title, TitleKey, with_request
 # How recently a title must have arrived to make the "Now on your server" rail.
 ARRIVALS_WINDOW_DAYS = 14
 
-# Which statuses sit under each My list chip. The same four buckets as Browse
-# all, worded differently on screen but meaning the same thing.
+# Which statuses sit under each availability chip, on My list and Browse all
+# alike. Ask `chip_matches` rather than this whether a title belongs under one:
+# a show can be downloading and on the server at once.
 CHIP_STATUSES: dict[BrowseAvailability, tuple[AvailabilityStatus, ...]] = {
     BrowseAvailability.ON_SERVER: (
         AvailabilityStatus.READY,
@@ -210,7 +211,7 @@ class ListService:
         states = await checks.states([title.key for _, title, _ in missing])
 
         of_kind = [row for row in rows if kind is None or row[1].kind == kind.value]
-        shown = [row for row in of_kind if _chip_matches(row[2].status, availability)]
+        shown = [row for row in of_kind if chip_matches(row[2], availability)]
         entries = [
             _entry(item, title, row, state, states.get(title.key))
             for item, title, row in shown
@@ -220,7 +221,7 @@ class ListService:
         arrivals = [
             _entry(item, title, row, state)
             for item, title, row in rows
-            if row.status in CHIP_STATUSES[BrowseAvailability.ON_SERVER]
+            if chip_matches(row, BrowseAvailability.ON_SERVER)
             and (arrived := _arrived_at(item, row)) is not None
             and arrived >= cutoff
         ]
@@ -279,7 +280,7 @@ class ListService:
             entry
             for item in items
             if (entry := library.entries.get(item.title_key))
-            and entry.snapshot.is_on_server
+            and chip_matches(entry.snapshot, BrowseAvailability.ON_SERVER)
         ]
         details = await self.library.with_all_episodes(here)
         arrived = {
@@ -370,15 +371,27 @@ def _entry(
     )
 
 
-def _chip_matches(status: AvailabilityStatus, chip: BrowseAvailability) -> bool:
-    """Whether a status belongs under a My list chip."""
+def chip_matches(
+    availability: AvailabilitySnapshot | Availability, chip: BrowseAvailability
+) -> bool:
+    """
+    Whether a title belongs under an availability chip.
+
+    A show with some episodes here and another downloading is both on the
+    server and coming soon.
+    """
     if chip is BrowseAvailability.ALL:
         return True
-    return status in CHIP_STATUSES[chip]
+    if (
+        chip is BrowseAvailability.ON_SERVER
+        and availability.status is AvailabilityStatus.DOWNLOADING
+    ):
+        return bool(availability.episodes_have)
+    return availability.status in CHIP_STATUSES[chip]
 
 
 def _count(rows: list[_Saved], chip: BrowseAvailability) -> int:
-    return sum(1 for _, _, row in rows if _chip_matches(row.status, chip))
+    return sum(1 for _, _, row in rows if chip_matches(row, chip))
 
 
 def _sorted(entries: list[MyListEntry], sort: BrowseSort) -> list[MyListEntry]:
