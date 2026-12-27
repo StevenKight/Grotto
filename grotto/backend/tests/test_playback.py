@@ -58,7 +58,7 @@ from app.services.stream import (
     verify,
     within_media_root,
 )
-from app.services.subtitles import ass_to_vtt, srt_to_vtt, to_webvtt
+from app.services.subtitles import SubtitleService, ass_to_vtt, srt_to_vtt, to_webvtt
 from tests.conftest import (
     RADARR_URL,
     radarr_movie,
@@ -312,6 +312,27 @@ class TestExternalSubtitles:
             for t in external_subtitles(str(media_root.path / "movies/Heat/heat.mkv"))
         }
         assert labels == {"English (SDH)", "Spanish (Forced)"}
+
+    @pytest.mark.parametrize(
+        ("tail", "language", "label"),
+        [
+            ("hi", "hi", "Hindi"),
+            ("en.hi", "en", "English (SDH)"),
+            ("hi.en", "en", "English (SDH)"),
+            ("hi.forced", "hi", "Hindi (Forced)"),
+            ("hi.sdh", "hi", "Hindi (SDH)"),
+            ("hi.hi", "hi", "Hindi (SDH)"),
+            ("cc", None, "Unknown (SDH)"),
+        ],
+    )
+    def test_hi_is_hindi_only_when_no_other_language_is_named(
+        self, media_root, tail, language, label
+    ):
+        media_root.write("movies/Heat/heat.mkv")
+        media_root.write_text(f"movies/Heat/heat.{tail}.srt", "1\n")
+
+        [track] = external_subtitles(str(media_root.path / "movies/Heat/heat.mkv"))
+        assert (track["language"], track["label"]) == (language, label)
 
     def test_unrelated_files_in_the_folder_are_ignored(self, media_root):
         media_root.write("movies/Heat/heat.mkv")
@@ -862,6 +883,24 @@ class TestSubtitleConversion:
         srt = "1\n00:00:01,500 --> 00:00:04,000\nWell, hello, there.\n"
         assert "Well, hello, there." in srt_to_vtt(srt)
 
+    def test_position_codes_come_off_but_real_braces_stay(self):
+        srt = "1\n00:00:01,000 --> 00:00:02,000\n{\\an8}Sign text {laughs}\n"
+        assert "\nSign text {laughs}\n" in srt_to_vtt(srt)
+
+    def test_a_line_of_only_codes_leaves_no_blank_line(self):
+        """A blank line ends a WebVTT cue, so the text after it would be lost."""
+        srt = "1\n00:00:01,000 --> 00:00:02,000\n{\\an8}{\\i1}\nSign text\n"
+        assert "00:00:02.000\nSign text\n" in srt_to_vtt(srt)
+
+    def test_an_unclosed_code_does_not_swallow_the_next_cue(self):
+        srt = (
+            "1\n00:00:01,000 --> 00:00:02,000\n{\\an8 Sign\n\n"
+            "2\n00:00:03,000 --> 00:00:04,000\nNext} line\n"
+        )
+        vtt = srt_to_vtt(srt)
+        assert "{\\an8 Sign" in vtt
+        assert "00:00:03.000 --> 00:00:04.000\nNext} line" in vtt
+
     def test_two_digit_milliseconds_are_padded(self):
         """Some tools write two digits, which a strict parser rejects."""
         assert "00:00:01.500 -->" in srt_to_vtt("1\n00:00:01,5 --> 00:00:04,00\nHi\n")
@@ -1407,6 +1446,69 @@ class TestSubtitleRoute:
         ).json()
         url = payload["subtitle_tracks"][0]["url"]
         assert (await client.get(url.replace("sig=", "sig=0"))).status_code == 403
+
+    async def test_slow_extractions_do_not_hold_up_video(
+        self, client, user_headers, movie_server, monkeypatch, tmp_path
+    ):
+        movie_server(
+            video_codec="hevc",
+            container="matroska,webm",
+            duration_s=30.0,
+            subtitle_tracks=[
+                {"index": 2, "source": SUBTITLE_EMBEDDED, "codec": "subrip", "label": "English"}
+            ],
+        )
+        held, release = [], asyncio.Event()
+
+        async def slow(self, file, track_index):
+            held.append(track_index)
+            await release.wait()
+            return "WEBVTT\n"
+
+        segment = tmp_path / "0.ts"
+        segment.write_bytes(b"segment")
+
+        async def made(self, *args):
+            return segment
+
+        monkeypatch.setattr(SubtitleService, "webvtt", slow)
+        monkeypatch.setattr(HlsService, "segment", made)
+        payload = (
+            await client.post(
+                "/api/play", json={"title_id": "movie-603"}, headers=user_headers
+            )
+        ).json()
+        url = payload["subtitle_tracks"][0]["url"]
+        query = payload["url"].split("?")[1]
+
+        picks = [asyncio.create_task(client.get(url)) for _ in range(3)]
+        try:
+            async with asyncio.timeout(5):
+                while len(held) < 3:
+                    await asyncio.sleep(0.01)
+                response = await client.get(
+                    f"/api/hls/{payload['file_id']}/original/0.ts?{query}"
+                )
+            assert response.status_code == 200
+        finally:
+            release.set()
+            await asyncio.gather(*picks)
+
+    async def test_extraction_does_not_wait_for_video(self, monkeypatch, tmp_path):
+        monkeypatch.setattr(get_settings(), "HLS_CACHE_DIR", str(tmp_path))
+        monkeypatch.setattr("app.services.stream.converting", asyncio.Semaphore(0))
+        monkeypatch.setattr(
+            "app.services.subtitles.converting", asyncio.Semaphore(0), raising=False
+        )
+        monkeypatch.setattr(
+            subprocess,
+            "run",
+            lambda command, **_: subprocess.CompletedProcess(command, 0, "WEBVTT\n", ""),
+        )
+        probe = ProbeResult(subtitle_tracks=[{"index": 2, "source": SUBTITLE_EMBEDDED}])
+        file = MediaFile(FileId("movie", 1, 0, 0, 1), "/media/x.mkv", probe)
+        async with asyncio.timeout(5):
+            assert (await SubtitleService().webvtt(file, 0)).startswith("WEBVTT")
 
 
 # ---------------------------------------------------------------------------

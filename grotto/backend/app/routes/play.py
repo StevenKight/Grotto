@@ -625,7 +625,7 @@ async def subtitle_track(
     media_file = await _file_or_404(service, file_id)
 
     try:
-        async with in_turn(request, "convert", user_id):
+        async with in_turn(request, "subtitles", user_id):
             vtt = await subtitles.webvtt(media_file, track_id)
     except SubtitleError as e:
         detail = str(e)
