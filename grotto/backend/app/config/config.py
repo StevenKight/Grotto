@@ -46,6 +46,9 @@ class Settings(BaseSettings):
     REFRESH_COOKIE_SAMESITE: str = "lax"
     REFRESH_COOKIE_DOMAIN: str | None = None
 
+    # Off: once an account exists, nobody can sign up.
+    SIGNUP_OPEN: bool = True
+
     # Rate limiting (requests per window, per client IP, per route)
     RATE_LIMIT_ENABLED: bool = True
     LOGIN_RATE_LIMIT: int = 10
