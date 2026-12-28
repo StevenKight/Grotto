@@ -24,7 +24,8 @@ export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends 
  * Register a new user account.
  *
  * The first account created on a fresh server becomes an admin; every
- * account after that is a regular user.
+ * account after that is a regular user, and is refused while SIGNUP_OPEN is
+ * off.
  *
  * Args:
  * user_data: UserCreate schema with email, username, and password.
@@ -34,7 +35,8 @@ export type Options<TData extends TDataShape = TDataShape, ThrowOnError extends 
  * UserResponse with the created user's details.
  *
  * Raises:
- * HTTPException: 400 Bad Request if email or username already exists.
+ * HTTPException: 400 Bad Request if email or username already exists,
+ * 403 Forbidden if sign-up is closed.
  */
 export const registerApiAuthRegisterPost = <ThrowOnError extends boolean = false>(options: Options<RegisterApiAuthRegisterPostData, ThrowOnError>) => (options.client ?? client).post<RegisterApiAuthRegisterPostResponses, RegisterApiAuthRegisterPostErrors, ThrowOnError>({
     url: '/api/auth/register',

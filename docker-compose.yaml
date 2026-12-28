@@ -285,6 +285,7 @@ services:
       - MEDIA_ROOT=/media
       - HLS_CACHE_DIR=/hls
       - REQUEST_DAILY_LIMIT=${GROTTO_REQUEST_DAILY_LIMIT}
+      - SIGNUP_OPEN=${GROTTO_SIGNUP_OPEN:-}
       # The client proxies /api to this service, so both share one origin and
       # the refresh cookie needs no cross-site exemption.
       - REFRESH_COOKIE_SECURE=false

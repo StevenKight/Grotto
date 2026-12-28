@@ -10,11 +10,12 @@ paths:
       - auth
       summary: Register
       description: "Register a new user account.\n\nThe first account created on a\
-        \ fresh server becomes an admin; every\naccount after that is a regular user.\n\
-        \nArgs:\n    user_data: UserCreate schema with email, username, and password.\n\
-        \    db: Database session.\n\nReturns:\n    UserResponse with the created\
-        \ user's details.\n\nRaises:\n    HTTPException: 400 Bad Request if email\
-        \ or username already exists."
+        \ fresh server becomes an admin; every\naccount after that is a regular user,\
+        \ and is refused while SIGNUP_OPEN is\noff.\n\nArgs:\n    user_data: UserCreate\
+        \ schema with email, username, and password.\n    db: Database session.\n\n\
+        Returns:\n    UserResponse with the created user's details.\n\nRaises:\n \
+        \   HTTPException: 400 Bad Request if email or username already exists,\n\
+        \        403 Forbidden if sign-up is closed."
       operationId: register_api_auth_register_post
       requestBody:
         content:

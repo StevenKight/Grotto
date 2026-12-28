@@ -72,6 +72,27 @@ async def test_first_registered_user_is_admin(client):
     assert second.json()["role"] == "user"
 
 
+async def test_closed_sign_up_only_lets_the_first_account_in(client, monkeypatch):
+    monkeypatch.setattr(settings, "SIGNUP_OPEN", False)
+    owner = {"email": "owner@example.com", "username": "owner", "password": PASSWORD}
+
+    first = await client.post("/api/auth/register", json=owner)
+    assert first.status_code == 200, first.text
+    assert first.json()["role"] == "admin"
+
+    stranger = await client.post(
+        "/api/auth/register",
+        json={"email": "guest@example.com", "username": "guest", "password": PASSWORD},
+    )
+    assert stranger.status_code == 403
+    assert "Sign-up is closed" in stranger.json()["detail"]
+
+    # The same answer for a taken email, so it doesn't show who has an account.
+    taken = await client.post("/api/auth/register", json=owner)
+    assert taken.status_code == 403
+    assert taken.json() == stranger.json()
+
+
 async def test_register_rejects_duplicate_email_and_username(client):
     await client.post(
         "/api/auth/register",

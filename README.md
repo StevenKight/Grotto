@@ -59,6 +59,8 @@ If somebody forgets their password, set a new one with:
 docker exec -it grotto-api python manage.py set-password
 ```
 
+Anyone who can reach the site can make an account. To stop that, set `GROTTO_SIGNUP_OPEN=false` in `.env` and run `docker compose up -d`. The first account can always be made, and it becomes the admin. To add someone later, set it back to `true`, run the command again, let them sign up, then close it.
+
 ---
 
 ## Stack Overview

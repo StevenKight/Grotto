@@ -112,7 +112,8 @@ async def register(user_data: UserCreate, db: AsyncSession = Depends(get_db)):
     Register a new user account.
 
     The first account created on a fresh server becomes an admin; every
-    account after that is a regular user.
+    account after that is a regular user, and is refused while SIGNUP_OPEN is
+    off.
 
     Args:
         user_data: UserCreate schema with email, username, and password.
@@ -122,8 +123,20 @@ async def register(user_data: UserCreate, db: AsyncSession = Depends(get_db)):
         UserResponse with the created user's details.
 
     Raises:
-        HTTPException: 400 Bad Request if email or username already exists.
+        HTTPException: 400 Bad Request if email or username already exists,
+            403 Forbidden if sign-up is closed.
     """
+    # The first account to exist owns the server.
+    result = await db.execute(select(func.count()).select_from(User))
+    is_first_user = result.scalar_one() == 0
+
+    # Before the checks below, which would tell a stranger who has an account.
+    if not settings.SIGNUP_OPEN and not is_first_user:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Sign-up is closed. Ask whoever runs this server for an account.",
+        )
+
     # Check if user exists
     result = await db.execute(select(User).filter(User.email == user_data.email))
     if result.scalar_one_or_none():
@@ -136,10 +149,6 @@ async def register(user_data: UserCreate, db: AsyncSession = Depends(get_db)):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST, detail="Username already taken"
         )
-
-    # The first account to exist owns the server.
-    result = await db.execute(select(func.count()).select_from(User))
-    is_first_user = result.scalar_one() == 0
 
     user = User(
         email=user_data.email,
