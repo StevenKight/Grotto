@@ -1,5 +1,7 @@
 import { client } from '../api/client.gen'
-import { expireSession, getToken, setToken } from './session'
+import { readUsersMeApiAuthMeGet } from '../api'
+import type { UserResponse } from '../api'
+import { clearToken, expireSession, getToken, setToken } from './session'
 
 /**
  * The API lives behind /api on this same origin: Vite proxies it in dev and
@@ -31,22 +33,22 @@ async function requestNewAccessToken(): Promise<string | null> {
     credentials: 'include',
   })
 
-  if (!response.ok) return null
+  if (response.status === 401) return null
+  if (!response.ok) throw new Error(`Token refresh failed: ${response.status}`)
 
   const data = (await response.json()) as { access_token?: string }
-  if (!data.access_token) return null
+  if (!data.access_token) throw new Error('Token refresh gave no access token')
 
   setToken(data.access_token)
   return data.access_token
 }
 
+// null means signed out; a throw means the server couldn't be reached.
 function refreshAccessToken(): Promise<string | null> {
   if (!inFlightRefresh) {
-    inFlightRefresh = requestNewAccessToken()
-      .catch(() => null)
-      .finally(() => {
-        inFlightRefresh = null
-      })
+    inFlightRefresh = requestNewAccessToken().finally(() => {
+      inFlightRefresh = null
+    })
   }
   return inFlightRefresh
 }
@@ -55,8 +57,9 @@ function refreshAccessToken(): Promise<string | null> {
  * fetch with transparent token refresh.
  *
  * On a 401 it exchanges the refresh cookie for a new access token and replays
- * the original request once. If the refresh fails the session is over, so the
- * token is dropped and the app is told to send the user back to sign in.
+ * the original request once. If the refresh is refused the session is over, so
+ * the token is dropped and the app is told to send the user back to sign in. If
+ * the refresh can't reach the server, this throws and the token is kept.
  */
 async function fetchWithRefresh(
   input: RequestInfo | URL,
@@ -100,4 +103,20 @@ client.interceptors.request.use((request) => {
   return request
 })
 
-export { client, refreshAccessToken }
+/**
+ * The signed-in user when the app opens, or null if nobody is signed in. Throws
+ * if the server can't say, which must not sign anyone out.
+ */
+export async function restoreSession(): Promise<UserResponse | null> {
+  if (!getToken() && !(await refreshAccessToken())) return null
+
+  const { data, response } = await readUsersMeApiAuthMeGet()
+  if (data) return data
+  if (response?.status === 401) {
+    clearToken()
+    return null
+  }
+  throw new Error("Can't reach the server")
+}
+
+export { client }

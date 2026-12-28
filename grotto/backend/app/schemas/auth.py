@@ -32,8 +32,12 @@ Example:
 """
 
 from datetime import datetime
+from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field
+from pydantic import AfterValidator, BaseModel, ConfigDict, EmailStr, Field
+
+# Stored and looked up in lowercase, so capitals never make a second account.
+Email = Annotated[EmailStr, AfterValidator(str.lower)]
 
 
 class Token(BaseModel):
@@ -46,13 +50,13 @@ class TokenData(BaseModel):
 
 
 class UserCreate(BaseModel):
-    email: EmailStr
+    email: Email
     username: str = Field(min_length=1)
     password: str = Field(min_length=8)
 
 
 class LoginRequest(BaseModel):
-    email: EmailStr
+    email: Email
     password: str
 
 

@@ -170,6 +170,50 @@ def test_the_migrations_end_at_the_models(migrated):
     alembic("upgrade", "head")
 
 
+BEFORE_LOWERCASE = "b9d4f6a21c73"
+
+
+def before_lowercasing(rows) -> None:
+    for table in ("list_items", "requests"):
+        rows(f"DELETE FROM {table} WHERE external_id IS NULL")
+    alembic("upgrade", BEFORE_LOWERCASE)
+
+
+def add_user(rows, user_id: int, email: str) -> None:
+    rows(
+        "INSERT INTO users (id, email, username, hashed_password) "
+        f"VALUES ({user_id}, '{email}', 'user{user_id}', 'x')"
+    )
+
+
+def test_emails_become_lowercase(migrated):
+    rows, _ = migrated
+    before_lowercasing(rows)
+    add_user(rows, 2, "Bob@X.com")
+    alembic("upgrade", "head")
+    assert rows("SELECT email FROM users ORDER BY id") == [("a@b.c",), ("bob@x.com",)]
+
+
+def test_emails_that_differ_only_by_capitals_stop_the_upgrade(migrated):
+    rows, _ = migrated
+    before_lowercasing(rows)
+    add_user(rows, 2, "Bob@x.com")
+    add_user(rows, 3, "bob@x.com")
+
+    error = alembic("upgrade", "head", fails=True)
+    assert "id 2" in error and "Bob@x.com" in error
+    assert "id 3" in error and "bob@x.com" in error
+    assert rows("SELECT email FROM users ORDER BY id") == [
+        ("a@b.c",),
+        ("Bob@x.com",),
+        ("bob@x.com",),
+    ]
+    assert rows("SELECT version_num FROM alembic_version") == [(BEFORE_LOWERCASE,)]
+
+    rows("UPDATE users SET email = 'robert@x.com' WHERE id = 2")
+    alembic("upgrade", "head")
+
+
 def test_a_refusal_on_the_way_to_head_can_be_put_right(migrated):
     rows, _ = migrated
     rows("DROP SCHEMA public CASCADE; CREATE SCHEMA public")

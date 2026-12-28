@@ -13,8 +13,9 @@ import {
   registerApiAuthRegisterPost,
 } from '@/api'
 import type { UserResponse } from '@/api'
-import { refreshAccessToken } from '@/lib/apiClient'
-import { clearToken, getToken, onSessionExpired, setToken } from '@/lib/session'
+import GrottoLogo from '@/components/GrottoLogo'
+import { restoreSession } from '@/lib/apiClient'
+import { clearToken, onSessionExpired, setToken } from '@/lib/session'
 
 // ---------------------------------------------------------------------------
 // Types
@@ -64,6 +65,7 @@ function extractErrorMessage(error: unknown): string {
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<UserResponse | null>(null)
   const [loading, setLoading] = useState(true)
+  const [unreachable, setUnreachable] = useState(false)
 
   // Restore the session on mount. An access token only lasts 15 minutes, so a
   // returning visitor usually arrives with an expired one (or none at all) and
@@ -71,26 +73,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     let cancelled = false
 
-    async function restore() {
-      let token = getToken()
-      if (!token) {
-        token = await refreshAccessToken()
-      }
-
-      if (!token) {
+    restoreSession()
+      .then((restored) => {
+        if (!cancelled) setUser(restored)
+      })
+      .catch(() => {
+        if (!cancelled) setUnreachable(true)
+      })
+      .finally(() => {
         if (!cancelled) setLoading(false)
-        return
-      }
+      })
 
-      const { data, error } = await readUsersMeApiAuthMeGet()
-      if (cancelled) return
-
-      if (data) setUser(data)
-      else if (error) clearToken()
-      setLoading(false)
-    }
-
-    restore()
     return () => {
       cancelled = true
     }
@@ -148,7 +141,30 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         logout,
       }}
     >
-      {children}
+      {unreachable ? (
+        <div className="min-h-screen bg-bg text-fg flex items-center justify-center px-4">
+          <div className="w-full max-w-md text-left">
+            <div className="flex items-center justify-center gap-2 mb-8 text-accent">
+              <GrottoLogo className="size-8" />
+              <h1 className="font-display text-2xl font-bold tracking-[0.08em]">GROTTO</h1>
+            </div>
+
+            <div role="alert" className="bg-surface border border-line rounded-xl p-8">
+              <h2 className="text-2xl font-bold mb-2 text-center">Can't reach the server</h2>
+              <p className="text-muted text-sm mb-6 text-center">It may be restarting.</p>
+              <button
+                type="button"
+                onClick={() => window.location.reload()}
+                className="w-full bg-accent hover:bg-accent-hover text-on-accent font-semibold py-2.5 rounded-lg transition-all"
+              >
+                Try again
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : (
+        children
+      )}
     </AuthContext.Provider>
   )
 }

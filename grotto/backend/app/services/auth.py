@@ -85,6 +85,9 @@ async def issue_refresh_token(db: AsyncSession, user: User) -> str:
     """
     Issue a new refresh token for a user and store its hash.
 
+    The user's expired tokens are deleted on the way. Revoked ones that haven't
+    expired stay, since they are how a reused cookie is noticed.
+
     Args:
         db: Database session. The caller commits.
         user: The user the token belongs to.
@@ -93,6 +96,16 @@ async def issue_refresh_token(db: AsyncSession, user: User) -> str:
         The plain text refresh token, which is the only copy. Put it in the
         refresh cookie and discard it.
     """
+    # Skips locked rows: waiting could deadlock with revoke_user_refresh_tokens.
+    expired = (
+        select(RefreshToken.id)
+        .where(RefreshToken.user_id == user.id, RefreshToken.expires_at <= utcnow())
+        .with_for_update(skip_locked=True)
+    )
+    await db.execute(
+        delete(RefreshToken).where(RefreshToken.id.in_(expired)),
+        execution_options={"synchronize_session": False},
+    )
     token = generate_token()
     db.add(
         RefreshToken(
