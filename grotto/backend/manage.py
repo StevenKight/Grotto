@@ -2,12 +2,14 @@ import asyncio
 import subprocess
 
 import typer
+from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
 from app.db.database import AsyncSessionLocal
 from app.db.models import User
+from app.schemas.auth import UserCreate
 from app.services.auth import revoke_user_refresh_tokens
 
 app = typer.Typer()
@@ -51,8 +53,8 @@ def db_status():
     subprocess.run(["alembic", "current"])
 
 
-async def _create_superuser_async(email: str, username: str, password: str):
-    """Async helper to create a superuser."""
+async def _create_superuser_async(email: str, username: str, password: str) -> bool:
+    """Create a superuser. False if the email or username is taken."""
     async with AsyncSessionLocal() as session:
         async with session.begin():
             stmt = select(User).where(
@@ -68,14 +70,14 @@ async def _create_superuser_async(email: str, username: str, password: str):
                         fg=typer.colors.RED,
                         err=True,
                     )
-                    return
+                    return False
                 if existing_user.username == username:
                     typer.secho(
                         f"Error: User with username '{username}' already exists.",
                         fg=typer.colors.RED,
                         err=True,
                     )
-                    return
+                    return False
 
             new_user = User(
                 email=email,
@@ -87,11 +89,7 @@ async def _create_superuser_async(email: str, username: str, password: str):
             )
             new_user.set_password(password)
             session.add(new_user)
-
-            typer.secho(
-                f"Superuser '{username}' created successfully with email '{email}'.",
-                fg=typer.colors.GREEN,
-            )
+    return True
 
 
 @app.command()
@@ -111,22 +109,39 @@ def createsuperuser(
     ),
 ):
     """Creates a new superuser with admin privileges."""
+    try:
+        user = UserCreate(email=email, username=username, password=password)
+    except ValidationError as e:
+        # Field and message only: printing the error itself would show the password.
+        raise typer.BadParameter(
+            "; ".join(f"{error['loc'][0]}: {error['msg']}" for error in e.errors())
+        ) from None
+
     typer.echo("Creating superuser...")
     try:
-        asyncio.run(_create_superuser_async(email, username, password))
+        created = asyncio.run(
+            _create_superuser_async(user.email, user.username, user.password)
+        )
     except Exception as e:
         typer.secho(
             f"An error occurred during superuser creation: {e}",
             fg=typer.colors.RED,
             err=True,
         )
+        raise typer.Exit(1) from None
+    if not created:
+        raise typer.Exit(1)
+    typer.secho(
+        f"Superuser '{user.username}' created successfully with email '{user.email}'.",
+        fg=typer.colors.GREEN,
+    )
 
 
 async def _set_password(db: AsyncSession, email: str, password: str) -> bool:
     """Set a password and end every session it had. False if nobody has the email."""
     # Locked, so that a sign-in under way finishes first and is ended as well.
     user = await db.scalar(
-        select(User).where(User.email == email).with_for_update(key_share=True)
+        select(User).where(User.email == email.lower()).with_for_update(key_share=True)
     )
     if user is None:
         return False

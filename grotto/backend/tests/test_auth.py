@@ -13,6 +13,7 @@ from fastapi import HTTPException, Response
 from jose import jwt
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from typer.testing import CliRunner
 
 import manage
 from app.config import get_settings
@@ -466,6 +467,81 @@ async def test_a_sign_in_doesnt_survive_a_password_set_meanwhile(
 
 async def test_setting_a_password_needs_a_known_email(db):
     assert not await _set_password(db, "nobody@example.com", "a-new-password")
+
+
+async def test_capitals_in_an_email_do_not_matter(client, db):
+    body = {"email": "Bob@X.com", "username": "bob", "password": PASSWORD}
+    registered = await client.post("/api/auth/register", json=body)
+    assert registered.json()["email"] == "bob@x.com"
+
+    for email in ("bob@x.com", "BOB@x.COM"):
+        login = await client.post(
+            "/api/auth/login", json={"email": email, "password": PASSWORD}
+        )
+        assert login.status_code == 200, login.text
+
+    again = await client.post(
+        "/api/auth/register", json={**body, "email": "bOb@x.com", "username": "bob2"}
+    )
+    assert again.status_code == 400
+    assert again.json()["detail"] == "Email already registered"
+
+    assert await _set_password(db, "BOB@X.com", "a-new-password")
+
+
+# Not async: the command calls asyncio.run itself.
+@pytest.mark.parametrize(
+    "email,password",
+    [("me@localhost", "a-long-password"), ("me@example.com", "short")],
+)
+def test_createsuperuser_refuses_what_sign_in_would(email, password):
+    args = ["createsuperuser", "--email", email, "--username", "me", "--password", password]
+    result = CliRunner().invoke(manage.app, args)
+
+    assert result.exit_code == 2  # refused; a database failure exits 1
+    assert password not in result.output
+
+
+def test_createsuperuser_exits_non_zero_when_nothing_was_made(monkeypatch):
+    async def nothing(*args):
+        return False
+
+    monkeypatch.setattr(manage, "_create_superuser_async", nothing)
+    args = ["createsuperuser", "--email", "me@example.com", "--username", "me"]
+    result = CliRunner().invoke(manage.app, [*args, "--password", PASSWORD])
+
+    assert result.exit_code == 1
+
+
+async def test_creating_a_superuser_says_whether_it_did(session_factory, monkeypatch):
+    monkeypatch.setattr(manage, "AsyncSessionLocal", session_factory)
+
+    assert await manage._create_superuser_async("me@example.com", "me", PASSWORD) is True
+    assert await manage._create_superuser_async("me@example.com", "me", PASSWORD) is False
+
+
+async def test_signing_in_deletes_only_your_own_expired_tokens(client, db, make_user):
+    mine = await make_user(email="watcher@example.com", username="watcher")
+    other = await make_user(email="other@example.com", username="other")
+    past, future = utcnow() - timedelta(days=1), utcnow() + timedelta(days=1)
+    db.add_all(
+        [
+            RefreshToken(user_id=mine.id, token_hash="expired", expires_at=past),
+            RefreshToken(
+                user_id=mine.id, token_hash="revoked", expires_at=future, revoked_at=past
+            ),
+            RefreshToken(user_id=other.id, token_hash="theirs", expires_at=past),
+        ]
+    )
+    await db.commit()
+
+    await client.post(
+        "/api/auth/login", json={"email": "watcher@example.com", "password": PASSWORD}
+    )
+
+    left = set(await db.scalars(select(RefreshToken.token_hash)))
+    assert "expired" not in left
+    assert {"revoked", "theirs"} < left
 
 
 @pytest.mark.parametrize("field,value", [("username", ""), ("password", "short")])
