@@ -166,9 +166,7 @@ class User(Base):
         username: Unique username for user identification.
         hashed_password: Bcrypt-hashed password (never store plain text).
         role: User role for permissions ("user", "admin", "moderator").
-        is_superuser: Flag for superuser/root access.
         is_active: Whether account is active and can log in.
-        email_verified: Whether email address has been verified.
         created_at: Timestamp of account creation.
         updated_at: Timestamp of last account update (auto-updated).
     """
@@ -180,9 +178,7 @@ class User(Base):
     username = Column(String, unique=True, nullable=False)
     hashed_password = Column(String, nullable=False)
     role = Column(String, default=ROLE_USER)  # Roles: "user", "admin"
-    is_superuser = Column(Boolean, default=False)
     is_active = Column(Boolean, default=True)
-    email_verified = Column(Boolean, default=False)
     created_at = Column(DateTime, default=utcnow)
     updated_at = Column(DateTime, default=utcnow, onupdate=utcnow)
 
@@ -399,7 +395,6 @@ class Request(StoredTitleMixin, Base):
         namespace / external_id: What was asked for.
         title / year / kind: What it is called, for when neither library has it.
         scope: One of SCOPE_TITLE, SCOPE_EPISODES.
-        seasons: Unused, and always empty on new requests.
         episodes: ``[[season, number], ...]`` for the episodes scope.
         status: One of the REQUEST_* values.
         attempts: How many times dispatch has been tried. At
@@ -426,7 +421,6 @@ class Request(StoredTitleMixin, Base):
         Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True
     )
     scope = Column(String, nullable=False, default=SCOPE_TITLE)
-    seasons = Column(JSON, nullable=False, default=list)
     episodes = Column(JSON, nullable=False, default=list)
     status = Column(String, nullable=False, default=REQUEST_PENDING, index=True)
     attempts = Column(Integer, nullable=False, default=0)

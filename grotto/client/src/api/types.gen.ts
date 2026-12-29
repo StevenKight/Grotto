@@ -1829,10 +1829,6 @@ export type UserResponse = {
      */
     is_active: boolean;
     /**
-     * Email Verified
-     */
-    email_verified: boolean;
-    /**
      * Role
      */
     role: string;

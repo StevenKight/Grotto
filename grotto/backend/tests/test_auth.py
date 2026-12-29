@@ -539,6 +539,8 @@ async def test_creating_a_superuser_says_whether_it_did(session_factory, monkeyp
 
     assert await manage._create_superuser_async("me@example.com", "me", PASSWORD) is True
     assert await manage._create_superuser_async("me@example.com", "me", PASSWORD) is False
+    async with session_factory() as session:
+        assert (await session.scalars(select(User))).one().is_admin
 
 
 async def test_signing_in_deletes_only_your_own_expired_tokens(client, db, make_user):

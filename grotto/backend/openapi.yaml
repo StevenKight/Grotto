@@ -3358,9 +3358,6 @@ components:
         is_active:
           type: boolean
           title: Is Active
-        email_verified:
-          type: boolean
-          title: Email Verified
         role:
           type: string
           title: Role
@@ -3378,7 +3375,6 @@ components:
       - email
       - username
       - is_active
-      - email_verified
       - role
       - created_at
       - updated_at
