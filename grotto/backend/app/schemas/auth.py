@@ -24,7 +24,6 @@ Example:
         email="user@example.com",
         username="john_doe",
         is_active=True,
-        email_verified=True,
         role="user",
         created_at=datetime.now(),
         updated_at=datetime.now()
@@ -69,7 +68,6 @@ class UserResponse(BaseModel):
     email: str
     username: str
     is_active: bool
-    email_verified: bool
     role: str
     created_at: datetime
     updated_at: datetime

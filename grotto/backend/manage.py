@@ -42,10 +42,8 @@ async def _create_superuser_async(email: str, username: str, password: str) -> b
             new_user = User(
                 email=email,
                 username=username,
-                is_superuser=True,
                 role="admin",
                 is_active=True,
-                email_verified=True,  # Superusers created via CLI can be considered verified
             )
             new_user.set_password(password)
             session.add(new_user)
