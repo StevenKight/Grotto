@@ -33,6 +33,7 @@ from typing import Any
 from sqlalchemy import and_, delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.db.database import add_or_find
 from app.db.models import (
     ListItem,
     Rating,
@@ -157,11 +158,12 @@ class ListService:
         parameter rather than always now - restoring a removal shouldn't move
         the title to the top of a list sorted by when it was saved.
         """
-        row = await db.scalar(
-            select(ListItem).where(ListItem.user_id == user_id, _is(ListItem, title.key))
+        query = select(ListItem).where(
+            ListItem.user_id == user_id, _is(ListItem, title.key)
         )
+        row = await db.scalar(query)
         if row is None:
-            row = ListItem(
+            new = ListItem(
                 user_id=user_id,
                 namespace=title.namespace,
                 external_id=title.external_id,
@@ -170,8 +172,8 @@ class ListService:
                 kind=title.kind,
                 added_at=added_at or utcnow(),
             )
-            db.add(row)
-        elif added_at is not None:
+            row = await add_or_find(db, new, lambda: db.scalar(query))
+        if added_at is not None:
             row.added_at = added_at
         await db.flush()
         return row
@@ -309,17 +311,15 @@ class RatingService:
         self, db: AsyncSession, user_id: int, key: TitleKey, value: int
     ) -> Rating:
         """Rate a title, replacing any previous rating of it."""
-        row = await db.scalar(
-            select(Rating).where(Rating.user_id == user_id, _is(Rating, key))
-        )
+        query = select(Rating).where(Rating.user_id == user_id, _is(Rating, key))
+        row = await db.scalar(query)
         if row is None:
-            row = Rating(
+            new = Rating(
                 user_id=user_id, namespace=key[0], external_id=key[1], value=value
             )
-            db.add(row)
-        else:
-            row.value = value
-            row.updated_at = utcnow()
+            row = await add_or_find(db, new, lambda: db.scalar(query))
+        row.value = value
+        row.updated_at = utcnow()
         await db.flush()
         return row
 

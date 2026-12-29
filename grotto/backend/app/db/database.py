@@ -21,8 +21,11 @@ Example:
         return result.scalars().all()
 """
 
+from collections.abc import Awaitable, Callable
+from typing import TypeVar
 from urllib.parse import quote_plus
 
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase
 from sqlalchemy.pool import AsyncAdaptedQueuePool
@@ -32,6 +35,8 @@ from app.utils.logger import setup_logger
 
 settings = get_settings()
 logger = setup_logger(__name__)
+
+Row = TypeVar("Row")
 
 
 def get_database_url() -> str:
@@ -161,3 +166,27 @@ async def get_db() -> AsyncSession:
     finally:
         logger.debug("Closing database session")
         await session.close()
+
+
+async def add_or_find(
+    db: AsyncSession, row: Row, find: Callable[[], Awaitable[Row | None]]
+) -> Row:
+    """
+    Insert ``row``, or return the one another request inserted first.
+
+    For a look-then-insert: two requests at once both find nothing, and the
+    unique rule rejects the second. The savepoint leaves the rest of the
+    transaction usable.
+
+    Raises:
+        IntegrityError: The insert was rejected and there is no row to find.
+    """
+    try:
+        async with db.begin_nested():
+            db.add(row)
+    except IntegrityError:
+        found = await find()
+        if found is None:
+            raise
+        return found
+    return row
