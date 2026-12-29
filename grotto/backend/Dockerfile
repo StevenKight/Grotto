@@ -6,8 +6,6 @@ WORKDIR /app
 RUN apt-get update && apt-get install -y \
     curl \
     ffmpeg \
-    libpq-dev \
-    gcc \
     && rm -rf /var/lib/apt/lists/*
 
 # Nothing plays without these, and no test would notice them missing.
