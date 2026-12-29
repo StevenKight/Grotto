@@ -33,6 +33,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import get_settings
+from app.db.database import add_or_find
 from app.db.models import (
     UserPreferences,
     WatchProgress,
@@ -168,7 +169,7 @@ class WatchProgressService:
             return None
 
         if row is None:
-            row = WatchProgress(
+            new = WatchProgress(
                 user_id=user_id,
                 namespace=file_id.namespace,
                 external_id=file_id.external_id,
@@ -178,13 +179,16 @@ class WatchProgressService:
                 duration_s=length,
                 completed=finished,
             )
-            db.add(row)
-        else:
-            row.position_s = position
-            if length:
-                row.duration_s = length
-            row.completed = self._completed_after(row.completed, finished, position)
-            row.updated_at = utcnow()
+            row = await add_or_find(db, new, lambda: self.for_file(db, user_id, file_id))
+            if row is new:
+                return row
+
+        # Already there, or another save made it first.
+        row.position_s = position
+        if length:
+            row.duration_s = length
+        row.completed = self._completed_after(row.completed, finished, position)
+        row.updated_at = utcnow()
 
         await db.flush()
         return row
@@ -374,8 +378,11 @@ class PreferencesService:
         """
         row = await PreferencesService.get(db, user_id)
         if row is None:
-            row = UserPreferences(user_id=user_id)
-            db.add(row)
+            row = await add_or_find(
+                db,
+                UserPreferences(user_id=user_id),
+                lambda: PreferencesService.get(db, user_id),
+            )
 
         for field, value in values.items():
             setattr(row, field, value)

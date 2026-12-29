@@ -118,6 +118,8 @@ export function usePlaybackEngine(
       // resuming from slightly further back than you stopped.
       saveProgress({
         body: { file_id: payload.file_id, position_s: position, duration_s: duration },
+        // Or the browser may cancel the save made as the tab closes.
+        keepalive: true,
       }).catch(() => {})
     },
     [payload],
