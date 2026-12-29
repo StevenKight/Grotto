@@ -11,7 +11,7 @@ Run every command here from `grotto/backend`:
 ```bash
 python3.13 -m venv .venv
 source .venv/bin/activate  # On Windows: .venv\Scripts\activate
-pip install -r requirements.txt
+pip install -r requirements-dev.txt
 cp .env.example .env
 ```
 
