@@ -1,6 +1,5 @@
 import os
 from functools import lru_cache
-from pathlib import Path
 
 from dotenv import load_dotenv
 from pydantic_settings import BaseSettings
@@ -23,7 +22,6 @@ class Settings(BaseSettings):
     APP_DESCRIPTION: str = "FastAPI"
     ENVIRONMENT: str = "development"
     TEST_DATABASE_URL: str | None = "sqlite+aiosqlite:///./test_app.db"
-    CORS_ORIGINS: list[str] = ["http://localhost:5173", "http://localhost:3000"]
     API_PREFIX: str = "/api"
 
     # Database settings
@@ -188,22 +186,11 @@ def get_settings() -> Settings:
     return settings
 
 
-BASE_DIR = Path(__file__).parent.parent
-
 # Logging configuration
 LOGGING_CONFIG = {
-    "development": {
-        "log_level": "DEBUG",
-        "log_dir": BASE_DIR / "logs" / "dev",
-    },
-    "production": {
-        "log_level": "INFO",
-        "log_dir": BASE_DIR / "logs" / "prod",
-    },
-    "testing": {
-        "log_level": "DEBUG",
-        "log_dir": None,  # Console only
-    },
+    "development": {"log_level": "DEBUG"},
+    "production": {"log_level": "INFO"},
+    "testing": {"log_level": "DEBUG"},
 }
 
 # Ensure environment is one of the defined keys, default to development if not

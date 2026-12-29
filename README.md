@@ -332,6 +332,6 @@ Grotto converts video on the processor unless its container can use a graphics c
 
 ## License
 
-This project is licensed under the [GNU General Public License v3.0](LICENSE).
+This project is licensed under the [GNU General Public License v3.0](LICENSE.md).
 
 You are free to use, modify, and distribute this project, but any derivative work must also be distributed under the same license terms.

@@ -82,8 +82,7 @@ FORCED_MARKERS = frozenset({"forced"})
 
 # Chapter titles that name an intro or the credits. Most files have generic
 # "Chapter 01" names and get no markers at all, which is the honest answer -
-# Skip intro simply doesn't appear. Audio-fingerprint detection is a later
-# phase; see docs/backend-plan.md.
+# Skip intro simply doesn't appear.
 INTRO_CHAPTER_WORDS = ("intro", "opening", "op credits", "openingcredits", "titles", "theme")
 CREDITS_CHAPTER_WORDS = ("credit", "ending", "outro", "ed credits", "closing")
 

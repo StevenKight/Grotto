@@ -9,5 +9,5 @@ venv
 .coverage
 htmlcov
 tests
-logs
+**/logs
 *.db
