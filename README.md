@@ -44,7 +44,7 @@ browser ──> grotto-client (nginx: React build, proxies /api)
 ```bash
 cd grotto/backend
 pip install -r requirements.txt
-pytest -q
+python -m pytest -q
 ```
 
 Tests cover auth, browse, search, titles, availability, requests, lists and playback. They run against an in-memory SQLite database with strict fakes for Sonarr, Radarr, Prowlarr, Shoko and TMDB, so no test can reach a live service. CI runs them, lints, tests and builds the client, and builds both Docker images on every pull request and every push to `main`. The migration tests need a throwaway Postgres (`MIGRATION_TEST_DATABASE_URL`), which CI has, and are skipped without one.
