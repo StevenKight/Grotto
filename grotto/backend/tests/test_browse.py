@@ -29,6 +29,7 @@ from app.services import known_titles
 from app.services.browse import ROW_LIMIT, BrowseService
 from app.services.library import (
     LOOKUPS_AT_ONCE,
+    MAX_STALE_SECONDS,
     LibraryEntry,
     LibrarySnapshot,
     ServerLibrary,
@@ -533,7 +534,7 @@ class TestBrowseFilters:
             await _reading.acquire()
         waiting = asyncio.create_task(ServerLibrary().with_episodes(entry))
         await asyncio.sleep(0)
-        episode_cache.set(entry.title.key, "already read", 60)
+        episode_cache.set(entry.title.key, (series, "already read"), 60)
         for _ in range(slots):
             _reading.release()
         assert await waiting == "already read"
@@ -552,6 +553,19 @@ class TestBrowseFilters:
         pages = [ServerLibrary().with_episodes(entry) for _ in range(2)]
         assert await asyncio.gather(*pages) == ["read", "read"]
         assert len(reads) == 1
+
+    async def test_a_newer_library_record_is_not_given_old_counts(self, fake_sonarr):
+        fake_sonarr()
+
+        async def counts(have):
+            record = sonarr_series(7, 700, "Growing Show", have=have, total=8)
+            series = SonarrClient()._to_series_result(record, None)
+            entry = LibraryEntry(title_from_series(series), None, None, series)
+            snapshot = await ServerLibrary().with_episodes(entry)
+            return snapshot.episodes_have
+
+        assert await counts(3) == 3
+        assert await counts(8) == 8
 
     async def test_a_failed_read_answers_everyone_waiting(self, monkeypatch):
         reads = []
@@ -868,3 +882,98 @@ async def test_a_page_does_not_wait_for_a_polls_library_read():
 
     poll_may_finish.set()
     assert await poll is not first
+
+
+class TestOutOfDateLibraryCopy:
+    """A TTL of 0 makes a copy that is out of date at once."""
+
+    @pytest.fixture
+    def cache(self):
+        return _SnapshotCache()
+
+    @pytest.fixture
+    def reads(self):
+        """Every slow read started, each waiting for its event."""
+        return []
+
+    @pytest.fixture
+    def slow_read(self, reads):
+        async def read():
+            snapshot = LibrarySnapshot(radarr_read=True, sonarr_read=True)
+            reads.append(asyncio.Event())
+            await reads[-1].wait()
+            return snapshot
+
+        return read
+
+    @staticmethod
+    async def read():
+        return LibrarySnapshot(radarr_read=True, sonarr_read=True)
+
+    async def test_it_is_served_while_one_new_read_runs(self, cache, reads, slow_read):
+        old = await cache.get(self.read, 0)
+        for _ in range(3):
+            assert await asyncio.wait_for(cache.get(slow_read, 300), 1) is old
+            await asyncio.sleep(0)
+        assert len(reads) == 1
+
+        reads[0].set()
+        await cache._refresh
+        assert await cache.get(slow_read, 300) is not old
+        assert len(reads) == 1
+
+    async def test_a_change_makes_the_next_caller_wait(self, cache):
+        old = await cache.get(self.read, 300)
+        cache.expire()
+        assert await cache.get(self.read, 300) is not old
+
+    async def test_a_read_that_a_change_overtook_is_not_current(
+        self, cache, reads, slow_read
+    ):
+        await cache.get(self.read, 0)
+        await cache.get(slow_read, 300)
+        await asyncio.sleep(0)
+        cache.expire()
+        new = await self.read()
+
+        async def read_new():
+            return new
+
+        after = asyncio.create_task(cache.get(read_new, 300))
+        await asyncio.sleep(0)
+        assert not after.done()
+
+        reads[0].set()
+        assert await after is new
+        assert await cache.get(slow_read, 300) is new
+
+    async def test_a_very_old_one_is_not_served(self, cache):
+        old = await cache.get(self.read, 0)
+        old.built_at -= MAX_STALE_SECONDS
+        assert await cache.get(self.read, 300) is not old
+
+    async def test_a_caller_with_a_max_age_waits(self, cache):
+        old = await cache.get(self.read, 0)
+        assert await cache.get(self.read, 300, 60) is not old
+
+    async def test_a_crashed_refresh_keeps_it_and_is_tried_again(self, cache):
+        async def crash():
+            raise RuntimeError("unexpected")
+
+        old = await cache.get(self.read, 0)
+        assert await cache.get(crash, 300) is old
+        await cache._refresh
+        assert await cache.get(self.read, 300) is old
+        await cache._refresh
+        assert await cache.get(self.read, 300) is not old
+
+    async def test_clearing_drops_a_running_refresh(self, cache, reads, slow_read):
+        await cache.get(self.read, 0)
+        await cache.get(slow_read, 300)
+        await asyncio.sleep(0)
+        refresh = cache._refresh
+        cache.clear()
+        reads[0].set()
+        await asyncio.wait([refresh])
+        assert refresh.cancelled()
+        assert cache._value is None

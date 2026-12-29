@@ -90,7 +90,8 @@ class Settings(BaseSettings):
     AVAILABILITY_TTL_SECONDS: int = 60
     # How long one read of the whole Sonarr/Radarr library is reused. The
     # browse surfaces need every title's availability at once, which is one
-    # library read rather than one call per card.
+    # library read rather than one call per card. An older copy, up to
+    # MAX_STALE_SECONDS, can still be shown while a new one is read.
     LIBRARY_TTL_SECONDS: int = 300
     # The floor between two forced library reads. The availability poll asks
     # for a fresh snapshot rather than a cached one, and this is what stops

@@ -177,7 +177,8 @@ class RadarrClient:
 
     def get_queue(self) -> list[dict[str, Any]]:
         """Return raw Radarr queue entries (active/recent downloads)."""
-        data = self._request("GET", "/queue", params={"pageSize": 250})
+        # All of it: a title past the end would look like it is still searching.
+        data = self._request("GET", "/queue", params={"pageSize": 10000})
         return data.get("records") or []
 
     def _download_status_by_movie_id(self) -> dict[int, DownloadStatus]:
