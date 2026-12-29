@@ -194,7 +194,7 @@ def language_name(tag: str | None) -> str:
 # of these has to be tone-mapped on the way to a browser, not merely converted
 # to 8-bit: dropping the bit depth without remapping the curve is what makes
 # an HDR film play back grey and flat.
-HDR_TRANSFERS = frozenset({"smpte2084", "arib-std-b67", "smpte428", "bt2020-10", "bt2020-12"})
+HDR_TRANSFERS = frozenset({"smpte2084", "arib-std-b67", "smpte428"})
 
 
 @dataclass
@@ -532,7 +532,8 @@ def external_subtitles(media_path: str) -> list[dict[str, Any]]:
         if not sibling.is_file() or sibling.suffix.casefold() not in EXTERNAL_SUBTITLE_SUFFIXES:
             continue
         name = sibling.name
-        if not name.startswith(stem):
+        # With the dot, or "Show - 1" would take "Show - 10"'s subtitles.
+        if not name.startswith(f"{stem}."):
             continue
 
         # Everything between the media file's stem and the extension: for

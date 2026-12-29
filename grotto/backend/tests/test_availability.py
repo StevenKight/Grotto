@@ -96,17 +96,12 @@ class TestMovieRules:
         assert snapshot.audio_languages == ["English", "Spanish"]
         assert snapshot.subtitle_languages == ["English"]
 
-    def test_queue_entry_beats_has_file(self):
-        """
-        An upgrade downloading over an existing file reads as downloading.
-
-        The rules are ordered, and downloading sits above ready: a user
-        watching the progress bar cares more than one being told it's there.
-        """
+    def test_upgrade_over_a_file_is_ready_and_shows_progress(self):
+        """The old file still plays, so it is ready; the progress says one is coming."""
         movie = movie_result()
         movie.download_status = download_status(size=1000, left=250)
         snapshot = resolve_movie(movie)
-        assert snapshot.status is AvailabilityStatus.DOWNLOADING
+        assert snapshot.status is AvailabilityStatus.READY
         assert snapshot.progress_pct == 75
 
     def test_importing_entry_over_a_file_is_ready(self):

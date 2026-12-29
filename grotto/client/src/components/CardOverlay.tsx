@@ -3,7 +3,7 @@ import type { Availability, TitleCard } from '@/api'
 import { usePlayer } from '@/context/PlayerContext'
 import { useTitleModal } from '@/context/TitleModalContext'
 import { useTitleState } from '@/context/TitleStateContext'
-import { isPlayable } from '@/lib/availability'
+import { isPlayable, isUpgrading } from '@/lib/availability'
 import { playLabel } from '@/lib/playback'
 import { formatScore } from '@/lib/format'
 import { cn } from '@/lib/utils'
@@ -148,6 +148,7 @@ function metaLine(item: TitleCard): string {
 /** The sentence under the meta line, when the status needs explaining. */
 function overlayNote(availability: Availability): string | null {
   const { status, episodes_have, episodes_total, progress_pct } = availability
+  if (isUpgrading(availability)) return `Upgrading · ${progress_pct}%`
   switch (status) {
     case 'downloading':
       return episodes_total !== null && episodes_total !== undefined
