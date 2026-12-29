@@ -26,6 +26,21 @@ test('a show keeps Play while another episode downloads', async (t) => {
   assert.equal(isPlayable({ status: 'missing', episodes_have: 0 }), false)
 })
 
+test('an upgrading film reads as ready and says how far the upgrade is', async (t) => {
+  const { isPlayable, isUpgrading, badgeLabel, availabilityLine } = await loadAvailability(t)
+  const film = { status: 'ready', progress_pct: 0, quality: 'WEBDL-1080p' }
+
+  assert.equal(isPlayable(film), true)
+  assert.equal(isUpgrading(film), true)
+  assert.equal(badgeLabel(film), 'Ready · 0%')
+  assert.equal(availabilityLine(film, false), 'On your server · WEBDL-1080p · upgrading 0%')
+
+  const settled = { status: 'ready', progress_pct: null }
+  assert.equal(isUpgrading(settled), false)
+  assert.equal(badgeLabel(settled), 'Ready')
+  assert.equal(isUpgrading({ status: 'downloading', progress_pct: 40 }), false)
+})
+
 test('the indexers only speak for titles the server has not got', async (t) => {
   const { indexerBadge, needsCheck, indexerState } = await loadAvailability(t)
 

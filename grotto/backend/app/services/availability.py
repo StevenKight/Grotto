@@ -256,22 +256,18 @@ def resolve_movie(movie: MovieResult | None) -> AvailabilitySnapshot:
 
     In order:
         1. Not in Radarr -> missing.
-        2. A queue entry, unless it has already handed its file over ->
-           downloading, with a percentage.
-        3. Has the file -> ready.
+        2. Has the file -> ready. A queue entry over it is an upgrade: the old
+           file still plays, so the status stays and a percentage is added.
+        3. A queue entry -> downloading, with a percentage.
         4. Monitored, no file, nothing queued -> searching.
         5. Otherwise -> missing.
 
     An open Grotto request is laid over a missing result afterwards; see
     app/services/library.py's with_request.
 
-    Rule 2's exception is the reason a finished download used to sit at
-    "Downloading 100%" for a while after it was watchable: Radarr keeps the
-    queue entry while it imports the file and for a spell afterwards, and the
-    rules read the queue before the file. An entry that has all its bytes
-    *and* a file on disk to show for it is history rather than progress. An
-    upgrade still downloading over an existing file is not, and still reads as
-    downloading - which is the point of the order.
+    An entry that has all its bytes and a file on disk is history rather than
+    progress - Radarr keeps it while it imports and for a spell afterwards - so
+    it adds no percentage (see has_handed_over).
 
     Args:
         movie: The Radarr library record, or None when Radarr doesn't have it.
@@ -292,15 +288,15 @@ def resolve_movie(movie: MovieResult | None) -> AvailabilitySnapshot:
         available_at=parse_timestamp((file_record or {}).get("dateAdded")),
     )
 
-    if movie.download_status is not None and not (
-        has_file and has_handed_over(movie.download_status)
-    ):
-        snapshot.status = AvailabilityStatus.DOWNLOADING
-        snapshot.progress_pct = download_percent(movie.download_status)
-        return snapshot
-
     if has_file:
         snapshot.status = AvailabilityStatus.READY
+        if movie.download_status is not None and not has_handed_over(movie.download_status):
+            snapshot.progress_pct = download_percent(movie.download_status)
+        return snapshot
+
+    if movie.download_status is not None:
+        snapshot.status = AvailabilityStatus.DOWNLOADING
+        snapshot.progress_pct = download_percent(movie.download_status)
         return snapshot
 
     if movie.monitored:
@@ -401,7 +397,7 @@ def resolve_series(
         and series.download_status is not None
         # A queue entry that has handed its file over, for a series Sonarr
         # already counts as complete, describes a download that is over. See
-        # has_handed_over, and resolve_movie's rule 3.
+        # has_handed_over.
         and not (complete and has_handed_over(series.download_status))
     ):
         # Cards are built from the library read alone, without the

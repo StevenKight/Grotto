@@ -36,13 +36,21 @@ export function isPlayable({ status, episodes_have }: Availability): boolean {
 }
 
 /**
+ * Whether what is on disk is being replaced by a better copy. Only a film is
+ * ever ready and part way through a download at once.
+ */
+export function isUpgrading({ status, progress_pct }: Availability): boolean {
+  return status === 'ready' && progress_pct !== null && progress_pct !== undefined
+}
+
+/**
  * The short label on a card badge, where there's room for two or three words.
  */
 export function badgeLabel(availability: Availability): string {
   const { status, episodes_have, episodes_total, progress_pct } = availability
   switch (status) {
     case 'ready':
-      return 'Ready'
+      return isUpgrading(availability) ? `Ready · ${progress_pct}%` : 'Ready'
     case 'partial':
       return `${episodes_have ?? 0} / ${episodes_total ?? 0} eps`
     case 'downloading':
@@ -119,7 +127,8 @@ export function availabilityLine(
     case 'ready':
     case 'partial': {
       if (!isSeries) {
-        return quality ? `On your server · ${quality}` : 'On your server'
+        const line = quality ? `On your server · ${quality}` : 'On your server'
+        return isUpgrading(availability) ? `${line} · upgrading ${progress_pct}%` : line
       }
       const have = episodes_have ?? 0
       const total = episodes_total ?? 0

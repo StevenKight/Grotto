@@ -28,11 +28,8 @@ export default function AvailabilityLine({
     )
   }
 
-  const showBar =
-    availability.status === 'downloading' &&
-    availability.progress_pct !== null &&
-    availability.progress_pct !== undefined &&
-    availability.episodes_total === null
+  // A film downloading or upgrading. A show counts episodes instead.
+  const showBar = availability.progress_pct != null && availability.episodes_total == null
 
   return (
     <div className="mb-2.5 flex items-center gap-2.5 text-[13px] font-medium text-fg-2">

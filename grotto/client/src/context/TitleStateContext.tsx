@@ -20,7 +20,7 @@ import {
 import type { Availability, AvailabilityStatus, IndexerState, TitleCard } from '@/api'
 import ConfirmRequest from '@/components/ConfirmRequest'
 import { useToast } from '@/context/ToastContext'
-import { indexerState, needsCheck } from '@/lib/availability'
+import { indexerState, isUpgrading, needsCheck } from '@/lib/availability'
 
 /**
  * What the viewer has done to a title, for every copy of it on screen.
@@ -542,7 +542,7 @@ function useAvailabilityPoll(merge: (key: TitleKey, override: TitleOverride) => 
  * Keeps one title's availability current for as long as it isn't settled.
  *
  * Call it from anything that draws availability. It is a no-op for a title
- * that is on the server or can't be requested - which is almost all of them -
+ * that is settled on the server or can't be requested - which is almost all of them -
  * so the cost is one effect per card rather than any traffic.
  */
 export function useAvailabilityWatch(
@@ -550,7 +550,8 @@ export function useAvailabilityWatch(
 ): void {
   const { resolve, watch } = useTitleState()
   const { title_id } = item
-  const transient = TRANSIENT_STATUSES.includes(resolve(item).status)
+  const { status, availability } = resolve(item)
+  const transient = TRANSIENT_STATUSES.includes(status) || isUpgrading(availability)
 
   useEffect(() => {
     if (!transient) return

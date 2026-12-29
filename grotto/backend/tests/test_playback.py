@@ -334,6 +334,18 @@ class TestExternalSubtitles:
         [track] = external_subtitles(str(media_root.path / "movies/Heat/heat.mkv"))
         assert (track["language"], track["label"]) == (language, label)
 
+    def test_another_episodes_subtitles_are_not_picked_up(self, media_root):
+        media_root.write("tv/Show/Show - 1.mkv")
+        media_root.write_text("tv/Show/Show - 1.en.srt", "1\n")
+        media_root.write_text("tv/Show/Show - 10.en.srt", "1\n")
+
+        [track] = external_subtitles(str(media_root.path / "tv/Show/Show - 1.mkv"))
+        assert track["path"].endswith("Show - 1.en.srt")
+
+    @pytest.mark.parametrize("transfer", ["bt2020-10", "bt2020-12"])
+    def test_wide_gamut_sdr_is_not_hdr(self, transfer):
+        assert not ProbeResult(color_transfer=transfer).is_hdr
+
     def test_unrelated_files_in_the_folder_are_ignored(self, media_root):
         media_root.write("movies/Heat/heat.mkv")
         media_root.write_text("movies/Heat/other-movie.en.srt", "1\n")
