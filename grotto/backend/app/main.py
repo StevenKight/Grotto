@@ -4,7 +4,6 @@ from contextlib import asynccontextmanager, suppress
 
 import yaml
 from fastapi import FastAPI, Request
-from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
 from app.config import IS_TESTING, get_settings
@@ -45,8 +44,7 @@ async def _run_forever(
 
     Plain asyncio tasks rather than a scheduler: each of these is a query and
     a timer, and a dependency that owns the process lifecycle is a lot to take
-    on for that. If the full job list in docs/backend-plan.md lands, this is
-    the thing to replace.
+    on for that. If there come to be many more jobs, this is the thing to replace.
 
     Nothing a pass does is allowed to kill the loop. A failure is logged and
     the next pass happens on schedule, because a silently dead background loop
@@ -158,21 +156,11 @@ app = FastAPI(
     version=settings.APP_VERSION,
     description=settings.APP_DESCRIPTION,
     lifespan=lifespan,
-    # Temporary: Disable docs in production for security hardening
+    # The API docs are served everywhere, production included.
     docs_url="/api/docs",
     redoc_url="/api/redoc",
     openapi_url="/api/openapi.json",
 )
-
-# Configure CORS
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=settings.CORS_ORIGINS,
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
-
 
 
 @app.exception_handler(TitleNotFoundError)

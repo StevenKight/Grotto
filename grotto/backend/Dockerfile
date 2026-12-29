@@ -23,9 +23,6 @@ RUN pip install --no-cache-dir -r requirements.txt
 # Copy the application
 COPY . .
 
-# Create necessary directories
-RUN mkdir -p /app/logs/dev /app/logs/prod
-
 # Expose the port
 EXPOSE 8000
 

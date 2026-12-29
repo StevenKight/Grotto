@@ -6,10 +6,8 @@ import { clearToken, expireSession, getToken, setToken } from './session'
 /**
  * The API lives behind /api on this same origin: Vite proxies it in dev and
  * nginx proxies it in the container. Same origin is what lets the refresh
- * token sit in a plain SameSite=Lax cookie. VITE_API_URL is an escape hatch
- * for pointing a local client at a remote API.
+ * token sit in a plain SameSite=Lax cookie.
  */
-const BASE_URL = import.meta.env.VITE_API_URL ?? ''
 
 const REFRESH_PATH = '/api/auth/refresh'
 
@@ -28,10 +26,7 @@ function isAuthRequest(url: string): boolean {
 let inFlightRefresh: Promise<string | null> | null = null
 
 async function requestNewAccessToken(): Promise<string | null> {
-  const response = await fetch(`${BASE_URL}${REFRESH_PATH}`, {
-    method: 'POST',
-    credentials: 'include',
-  })
+  const response = await fetch(REFRESH_PATH, { method: 'POST' })
 
   if (response.status === 401) return null
   if (!response.ok) throw new Error(`Token refresh failed: ${response.status}`)
@@ -88,9 +83,6 @@ async function fetchWithRefresh(
 }
 
 client.setConfig({
-  baseUrl: BASE_URL,
-  // Send the refresh cookie even when VITE_API_URL points at another origin.
-  credentials: 'include',
   fetch: fetchWithRefresh,
 })
 
