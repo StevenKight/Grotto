@@ -35,4 +35,6 @@ HEALTHCHECK --interval=30s --timeout=30s --start-period=5s --retries=3 \
 
 # Apply migrations, then run the application. Alembic owns the schema, so this
 # is the only thing that creates or alters tables.
-CMD ["sh", "-c", "alembic upgrade head && uvicorn app.main:app --host 0.0.0.0 --port 8000"]
+# exec lets Docker's stop signal reach uvicorn. The timeout stops an open video
+# stream holding shutdown past Docker's 10 seconds.
+CMD ["sh", "-c", "alembic upgrade head && exec uvicorn app.main:app --host 0.0.0.0 --port 8000 --timeout-graceful-shutdown 5"]
