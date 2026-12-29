@@ -23,6 +23,7 @@ Example:
 from __future__ import annotations
 
 import asyncio
+import math
 import time
 from dataclasses import dataclass, field, replace
 from datetime import datetime
@@ -76,6 +77,8 @@ BACKEND_ERRORS = (SonarrError, RadarrError, RequestException, ValueError)
 # How long a snapshot missing one library is kept. Short, so titles come back
 # soon after Sonarr or Radarr does.
 PARTIAL_TTL_SECONDS = 30
+# The oldest copy a page is shown while a new one is read. Past this it waits.
+MAX_STALE_SECONDS = 1800
 
 # How long a failed episode read is kept, so everyone waiting for it doesn't try
 # again one after another.
@@ -302,13 +305,17 @@ class _SnapshotCache:
 
     The lock matters more than the expiry: a page load fires several browse
     requests at once, and without it each would start its own library read.
-    The first one through does the work and the rest wait for it.
+    The first one through does the work and the rest wait for it, or make do
+    with an expired copy under MAX_STALE_SECONDS old.
     """
 
     def __init__(self) -> None:
-        self._expires_at = 0.0
+        self._expires_at = -math.inf
         self._value: LibrarySnapshot | None = None
         self._lock = asyncio.Lock()
+        self._refresh: asyncio.Task | None = None
+        # How many times expire() was called.
+        self._changes = 0
 
     async def get(
         self, build, ttl_seconds: float, max_age_seconds: float | None = None
@@ -316,26 +323,55 @@ class _SnapshotCache:
         """
         The cached snapshot, or a new one if it has expired.
 
+        One that has expired, but is under MAX_STALE_SECONDS old, is still
+        returned, and replaced in the background, so a slow Sonarr doesn't hold up every page.
+
         ``max_age_seconds`` is for a caller that needs something newer than
-        the TTL allows. It is never zero, so several open tabs can't each
-        trigger their own library read seconds apart.
+        the TTL allows, and would rather wait for it. It is never zero, so
+        several open tabs can't each trigger their own library read seconds
+        apart.
         """
         # Before the lock, so a poll's read doesn't hold up a page that can use
         # the copy already here.
         if (value := self._usable(max_age_seconds)) is not None:
             return value
+        if (
+            max_age_seconds is None
+            and self._value is not None
+            and self._expires_at > -math.inf
+            and self._value.age_seconds < MAX_STALE_SECONDS
+        ):
+            if self._refresh is None or self._refresh.done():
+                self._refresh = asyncio.create_task(
+                    self._read_in_background(build, ttl_seconds)
+                )
+            return self._value
+        return await self._read(build, ttl_seconds, max_age_seconds)
+
+    async def _read(
+        self, build, ttl_seconds: float, max_age_seconds: float | None = None
+    ) -> LibrarySnapshot:
         async with self._lock:
             if (value := self._usable(max_age_seconds)) is not None:
                 return value
 
+            changes = self._changes
             value = await build()
             if self._value is not None:
                 value.keep_unread_half(self._value)
             if not (value.radarr_read and value.sonarr_read):
                 ttl_seconds = min(ttl_seconds, PARTIAL_TTL_SECONDS)
             self._value = value
-            self._expires_at = time.monotonic() + ttl_seconds
+            # A change made during the read may be missing from it.
+            if changes == self._changes:
+                self._expires_at = time.monotonic() + ttl_seconds
             return value
+
+    async def _read_in_background(self, build, ttl_seconds: float) -> None:
+        try:
+            await self._read(build, ttl_seconds)
+        except Exception:
+            logger.exception("The library couldn't be refreshed")
 
     def _usable(self, max_age_seconds: float | None) -> LibrarySnapshot | None:
         value = self._value
@@ -346,12 +382,16 @@ class _SnapshotCache:
         return value
 
     def expire(self) -> None:
-        """Read again next time, keeping the copy in case that read fails."""
-        self._expires_at = 0.0
+        """Make the next caller wait for a new read, keeping the copy in case it fails."""
+        self._expires_at = -math.inf
+        self._changes += 1
 
     def clear(self) -> None:
+        if self._refresh is not None:
+            self._refresh.cancel()
+            self._refresh = None
         self._value = None
-        self._expires_at = 0.0
+        self._expires_at = -math.inf
         # A lock stays with the event loop that first waited for it.
         self._lock = asyncio.Lock()
 
@@ -416,7 +456,10 @@ class ServerLibrary:
     # ------------------------------------------------------------------
 
     async def snapshot(self) -> LibrarySnapshot:
-        """The library, up to LIBRARY_TTL_SECONDS old. For grids and rows."""
+        """
+        The library, for grids and rows. Read again after LIBRARY_TTL_SECONDS,
+        without waiting for it unless the copy is over MAX_STALE_SECONDS old.
+        """
         return await snapshot_cache.get(self._build, self.ttl_seconds)
 
     async def recent_snapshot(self) -> LibrarySnapshot:
@@ -680,21 +723,21 @@ class ServerLibrary:
         An entry's availability with its episodes read, which is also what
         gives a series its quality, languages and arrival date.
 
-        One Sonarr read per series, kept for AVAILABILITY_TTL_SECONDS. Falls
-        back to the library record alone if Sonarr doesn't answer. A film is
-        returned as it is.
+        One Sonarr read per series, kept for AVAILABILITY_TTL_SECONDS or until
+        the library is read again. Falls back to the library record alone if
+        Sonarr doesn't answer. A film is returned as it is.
         """
         if entry.series is None:
             return entry.snapshot
 
         key = entry.title.key
-        snapshot = episode_cache.get(key)
+        snapshot = self._cached_episodes(entry)
         if snapshot is not None:
             return snapshot
 
         async with lock_for(f"episodes {key}"), _reading:
             # Another page may have read them while this one waited.
-            snapshot = episode_cache.get(key)
+            snapshot = self._cached_episodes(entry)
             if snapshot is not None:
                 return snapshot
             ttl_seconds = self.title_ttl_seconds
@@ -703,8 +746,14 @@ class ServerLibrary:
             except BACKEND_ERRORS as e:
                 logger.warning(f"Episodes of '{entry.title.title}' couldn't be read: {e}")
                 snapshot, ttl_seconds = entry.snapshot, FAILED_READ_TTL_SECONDS
-            episode_cache.set(key, snapshot, ttl_seconds)
+            episode_cache.set(key, (entry.series, snapshot), ttl_seconds)
         return snapshot
+
+    @staticmethod
+    def _cached_episodes(entry: LibraryEntry) -> AvailabilitySnapshot | None:
+        """What was read for this very library record. The counts come from it."""
+        series, snapshot = episode_cache.get(entry.title.key) or (None, None)
+        return snapshot if series is entry.series else None
 
     async def with_all_episodes(
         self, entries: list[LibraryEntry]

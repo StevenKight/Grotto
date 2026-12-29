@@ -205,7 +205,8 @@ class SonarrClient:
         Return raw Sonarr queue entries (active/recent downloads), optionally
         filtered to specific series ids.
         """
-        params: dict[str, Any] = {"pageSize": 250}
+        # All of it: a title past the end would look like it is still searching.
+        params: dict[str, Any] = {"pageSize": 10000}
         if series_ids is not None:
             params["seriesIds"] = series_ids
         data = self._request("GET", "/queue", params=params)
