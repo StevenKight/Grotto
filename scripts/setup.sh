@@ -54,24 +54,6 @@ make_dir() {
     fi
 }
 
-wait_for() {
-    local name="$1"
-    local url="$2"
-    local attempts=0
-    local max=30
-
-    info "Waiting for $name..."
-    # No -f: curl suppresses the body and exits non-zero on 4xx, so with -f the
-    # 401/403 cases below could never match even though they mean "up".
-    until curl -s -o /dev/null -w "%{http_code}" "$url" 2>/dev/null \
-          | grep -qE '^(200|401|403)$'; do
-        attempts=$((attempts + 1))
-        [ "$attempts" -ge "$max" ] && error "$name did not respond. Check: docker logs ${name,,}"
-        sleep 3
-    done
-    success "$name is ready"
-}
-
 # ------------------------------------------------------------------------------
 #  Preflight
 # ------------------------------------------------------------------------------
@@ -168,18 +150,6 @@ echo ""
 docker compose up -d --build
 
 # ------------------------------------------------------------------------------
-#  Wait for all services
-# ------------------------------------------------------------------------------
-
-echo ""
-info "Waiting for all services to be ready..."
-wait_for "Prowlarr"    "http://${SERVER_IP}:${PROWLARR_PORT}/login"
-wait_for "Sonarr"      "http://${SERVER_IP}:${SONARR_PORT}/login"
-wait_for "Radarr"      "http://${SERVER_IP}:${RADARR_PORT}/login"
-wait_for "qBittorrent" "http://${SERVER_IP}:${QBIT_PORT}"
-wait_for "Bazarr"      "http://${SERVER_IP}:${BAZARR_PORT}"
-
-# ------------------------------------------------------------------------------
 #  Done
 # ------------------------------------------------------------------------------
 
@@ -205,7 +175,7 @@ echo "    ${QBIT_CONFIG}"
 echo "    ${BAZARR_CONFIG}"
 echo ""
 echo "======================================"
-echo "  Containers Ready"
+echo "  Containers Started"
 echo "======================================"
 echo ""
 echo "  Shoko:       http://${SERVER_IP}:${SHOKO_PORT}"
@@ -214,12 +184,6 @@ echo "  Sonarr:      http://${SERVER_IP}:${SONARR_PORT}"
 echo "  Radarr:      http://${SERVER_IP}:${RADARR_PORT}"
 echo "  Prowlarr:    http://${SERVER_IP}:${PROWLARR_PORT}"
 echo "  qBittorrent: http://${SERVER_IP}:${QBIT_PORT}"
-echo ""
-echo "======================================"
-echo "  Next Steps"
-echo "======================================"
-echo ""
-echo "    1. ./config.sh"
 echo ""
 echo "======================================"
 echo ""
