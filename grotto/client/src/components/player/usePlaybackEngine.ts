@@ -204,12 +204,13 @@ export function usePlaybackEngine(
         hlsRef.current = hls
         let lastFailed: number | null = null
         hls.on(Hls.Events.ERROR, (_event, data) => {
-          if (!data.fatal) return
+          // hls.js reloads by itself for this one, fatal or not, so it has to be
+          // counted here too or the same spot can fail for ever.
+          const reset = data.details === Hls.ErrorDetails.MEDIA_SOURCE_REQUIRES_RESET
+          if (!data.fatal && !reset) return
           // A fatal media error is often recoverable by re-attaching, which
           // is cheaper than making the viewer press Play again.
           if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
-            // A player still reloading reports 0, which must not be saved.
-            positionRef.current ||= resumeRef.current
             const at = recoveryPoint(positionRef.current, lastFailed)
             if (at !== null) {
               // Re-attaching loads the metadata again, which seeks to this.
@@ -219,6 +220,10 @@ export function usePlaybackEngine(
               hls.recoverMediaError()
               return
             }
+            // Stopped first: a reload still under way would clear the message.
+            // Other errors leave what is already buffered playing.
+            hls.destroy()
+            hlsRef.current = null
           }
           fail("This stream stopped working. Try again in a moment.")
         })
@@ -290,6 +295,8 @@ export function usePlaybackEngine(
     }
 
     const onTimeUpdate = () => {
+      // An element being reloaded reports 0, which must not be kept or saved.
+      if (video.readyState === 0) return
       positionRef.current = video.currentTime
       setState((current) => ({ ...current, position: video.currentTime }))
     }
@@ -303,7 +310,7 @@ export function usePlaybackEngine(
     const onPlay = () => setState((current) => ({ ...current, playing: true, loading: false }))
     const onPause = () => {
       setState((current) => ({ ...current, playing: false }))
-      write(video.currentTime, durationRef.current)
+      write(positionRef.current, durationRef.current)
     }
     const onWaiting = () => setState((current) => ({ ...current, loading: true }))
     const onPlaying = () => setState((current) => ({ ...current, loading: false }))
