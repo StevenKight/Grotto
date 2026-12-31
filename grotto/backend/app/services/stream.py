@@ -896,45 +896,62 @@ class HlsService:
         # OpenCL device - so an all-SDR library never pays for it.
         needs_tonemap = file.probe.is_hdr
         tonemap = await tonemap_probe.mode() if needs_tonemap else TONEMAP_SOFTWARE
-        command = self._command(
-            file, output, quality, start, length, audio_index, encoder, tonemap
-        )
-
         output.parent.mkdir(parents=True, exist_ok=True)
         # Written aside and renamed, so a killed ffmpeg can't leave a
         # half-written segment in the cache for the next request to serve.
         partial = output.with_suffix(f"{SEGMENT_SUFFIX}.part")
 
-        def _run() -> subprocess.CompletedProcess[str]:
-            return subprocess.run(
-                command,
-                capture_output=True,
-                text=True,
-                timeout=SEGMENT_TIMEOUT_SECONDS,
-                check=False,
+        async def _convert(encoder: str, tonemap: str) -> None:
+            command = self._command(
+                file, output, quality, start, length, audio_index, encoder, tonemap
             )
 
-        try:
-            async with converting:
-                completed = await asyncio.to_thread(_run)
-        except FileNotFoundError as e:
-            raise StreamError(f"ffmpeg isn't installed or isn't on PATH: {e}") from e
-        except subprocess.TimeoutExpired as e:
-            partial.unlink(missing_ok=True)
-            raise StreamError("ffmpeg timed out producing a segment") from e
+            def _run() -> subprocess.CompletedProcess[str]:
+                return subprocess.run(
+                    command,
+                    capture_output=True,
+                    text=True,
+                    timeout=SEGMENT_TIMEOUT_SECONDS,
+                    check=False,
+                )
 
-        # An empty output counts as a failure even when ffmpeg claims success.
-        # It can and does exit 0 having written nothing - a bad seek, a
-        # duration limit it considers already met - and serving a 200 with no
-        # bytes leaves the player stalled on a segment it will never get.
-        if (
-            completed.returncode != 0
-            or not partial.exists()
-            or partial.stat().st_size == 0
-        ):
-            detail = (completed.stderr or "").strip()[:400] or "it produced no output"
-            partial.unlink(missing_ok=True)
-            raise StreamError(f"ffmpeg failed: {detail}")
+            try:
+                async with converting:
+                    completed = await asyncio.to_thread(_run)
+            except FileNotFoundError as e:
+                raise StreamError(
+                    f"ffmpeg isn't installed or isn't on PATH: {e}"
+                ) from e
+            except subprocess.TimeoutExpired as e:
+                partial.unlink(missing_ok=True)
+                raise StreamError("ffmpeg timed out producing a segment") from e
+
+            # An empty output counts as a failure even when ffmpeg claims
+            # success. It can and does exit 0 having written nothing - a bad
+            # seek, a duration limit it considers already met - and serving a
+            # 200 with no bytes leaves the player stalled on a segment it will
+            # never get.
+            if (
+                completed.returncode != 0
+                or not partial.exists()
+                or partial.stat().st_size == 0
+            ):
+                detail = (completed.stderr or "").strip()[:400]
+                partial.unlink(missing_ok=True)
+                raise StreamError(f"ffmpeg failed: {detail or 'it produced no output'}")
+
+        try:
+            await _convert(encoder, tonemap)
+        except StreamError as e:
+            software = (SOFTWARE_ENCODER, TONEMAP_SOFTWARE)
+            # A missing ffmpeg would be missing the second time too.
+            if (encoder, tonemap) == software or isinstance(
+                e.__cause__, FileNotFoundError
+            ):
+                raise
+            # The probes only asked once, and a card can be lost since.
+            logger.warning(f"Hardware conversion failed, retrying in software: {e}")
+            await _convert(*software)
 
         partial.replace(output)
 

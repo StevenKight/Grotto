@@ -54,6 +54,7 @@ from app.services.stream import (
     resolve_media_path,
     segment_plan,
     sign_for,
+    tonemap_probe,
     translate_path,
     verify,
     within_media_root,
@@ -714,6 +715,71 @@ class TestSegmentsMadeTogether:
         await self.make(range(24))
         assert ffmpeg["runs"] == 24
         assert 1 < ffmpeg["most"] <= 8
+
+
+class TestHardwareFallback:
+    """The card can stop working after the probes have said it works."""
+
+    @pytest.fixture
+    def ffmpeg(self, monkeypatch, tmp_path):
+        """A fake with a lost graphics card: only all-software runs succeed."""
+        monkeypatch.setattr(get_settings(), "HLS_CACHE_DIR", str(tmp_path))
+        monkeypatch.setattr(encoder_probe, "_checked", True)
+        monkeypatch.setattr(encoder_probe, "_encoder", "h264_nvenc")
+        monkeypatch.setattr(tonemap_probe, "_mode", TONEMAP_OPENCL)
+        runs = []
+
+        def run(command, **_):
+            runs.append(command)
+            if "h264_nvenc" in command or "-init_hw_device" in command:
+                return subprocess.CompletedProcess(command, 1, "", "no device")
+            Path(command[-1]).write_bytes(b"segment")
+            return subprocess.CompletedProcess(command, 0, "", "")
+
+        monkeypatch.setattr(subprocess, "run", run)
+        return runs
+
+    @staticmethod
+    async def make(transfer=None):
+        probe = ProbeResult(
+            container="mp4",
+            video_codec="hevc",
+            color_transfer=transfer,
+            duration_s=600.0,
+        )
+        file = MediaFile(FileId("movie", 1, 0, 0, 1), "/media/x.mp4", probe)
+        return await HlsService().segment(file, "720p", 0, None)
+
+    @pytest.mark.parametrize("transfer", [None, "smpte2084"])
+    async def test_the_segment_is_made_in_software(self, ffmpeg, transfer):
+        assert (await self.make(transfer)).read_bytes() == b"segment"
+        assert len(ffmpeg) == 2
+        assert "libx264" in ffmpeg[1]
+        assert "tonemap_opencl" not in " ".join(ffmpeg[1])
+
+    async def test_a_hang_is_retried_too(self, ffmpeg, monkeypatch):
+        working = subprocess.run
+
+        def hang(command, **kwargs):
+            if "h264_nvenc" in command:
+                raise subprocess.TimeoutExpired(command, 1)
+            return working(command, **kwargs)
+
+        monkeypatch.setattr(subprocess, "run", hang)
+        assert (await self.make()).read_bytes() == b"segment"
+
+    async def test_a_software_failure_is_not_retried(self, ffmpeg, monkeypatch):
+        monkeypatch.setattr(encoder_probe, "_encoder", "libx264")
+        runs = []
+
+        def fail(command, **_):
+            runs.append(command)
+            return subprocess.CompletedProcess(command, 1, "", "bad file")
+
+        monkeypatch.setattr(subprocess, "run", fail)
+        with pytest.raises(StreamError, match="bad file"):
+            await self.make()
+        assert len(runs) == 1
 
 
 class TestSweep:
