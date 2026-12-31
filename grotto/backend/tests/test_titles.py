@@ -482,14 +482,14 @@ class TestShowDetail:
         assert [s["season_number"] for s in seasons] == [1, 2]
         assert seasons[0]["episode_count"] == 2
 
-    async def test_availability_counts_come_from_sonarr(self, client, user_headers):
+    async def test_availability_counts_come_from_the_episode_records(self, client, user_headers):
         response = await client.get(
             "/api/titles/tv-81189", headers=user_headers
         )
         availability = response.json()["availability"]
         assert availability["status"] == "ready"
-        assert availability["episodes_have"] == 62
-        assert availability["episodes_total"] == 62
+        assert availability["episodes_have"] == 3
+        assert availability["episodes_total"] == 3
 
     async def test_partial_show_reports_both_counts(
         self, client, user_headers, fake_sonarr, mock_requests
