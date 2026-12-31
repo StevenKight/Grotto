@@ -363,6 +363,7 @@ def fake_sonarr(mock_requests):
         mock_requests.add(
             responses_lib.PUT, f"{SONARR_URL}/episode/monitor", body="", status=202
         )
+        mock_requests.add(responses_lib.POST, f"{SONARR_URL}/seasonpass", json={}, status=202)
         mock_requests.add(
             responses_lib.POST, f"{SONARR_URL}/command", json={"id": 1}, status=201
         )

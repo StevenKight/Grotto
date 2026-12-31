@@ -386,20 +386,20 @@ class TestStoppedTitles:
         assert self.sent(mock, "PUT", "/movie/editor") == {"movieIds": [5], "monitored": True}
         assert self.sent(mock, "POST", "/command") == {"name": "MoviesSearch", "movieIds": [5]}
 
+    @pytest.mark.parametrize("monitored", [True, False])
     async def test_a_show_is_looked_for_again(
-        self, client, user_headers, fake_sonarr, fake_radarr
+        self, client, user_headers, fake_sonarr, fake_radarr, monitored
     ):
         fake_radarr()
         mock = fake_sonarr(
-            library=[sonarr_series(12, 81189, "Show", monitored=False, have=0, total=9)]
+            library=[sonarr_series(12, 81189, "Show", monitored=monitored, have=0, total=9)]
         )
-        mock.add("POST", f"{SONARR_URL}/seasonpass", json={}, status=202)
         await client.post(
             "/api/requests", json={"title_id": "tv-81189"}, headers=user_headers
         )
         assert self.sent(mock, "POST", "/seasonpass") == {
             "series": [{"id": 12, "monitored": True}],
-            "monitoringOptions": {"monitor": "missing"},
+            "monitoringOptions": {"monitor": "all"},
         }
         assert self.sent(mock, "POST", "/command") == {
             "name": "MissingEpisodeSearch",
@@ -744,7 +744,7 @@ class TestNamesakes:
         mock.add("PUT", f"{SONARR_URL}/series/editor", json=[], status=202)
         writes = await self.writes(client, user_headers, mock, CARTOON)
         assert [path for path, _ in writes] == [
-            "/tag", "/releaseprofile", "/series/editor", "/command",
+            "/tag", "/releaseprofile", "/series/editor", "/seasonpass", "/command",
         ]
         assert writes[2][1] == {"seriesIds": [5], "tags": [4], "applyTags": "add"}
 
@@ -755,8 +755,8 @@ class TestNamesakes:
             tags=[{"id": 9, "label": "grotto-74852"}],
             profiles=[PACK_PROFILE, self.rule(namesake_patterns(CARTOON, [LIVE_ACTION]))],
         )
-        [search] = await self.writes(client, user_headers, mock, CARTOON)
-        assert search[0] == "/command"
+        writes = await self.writes(client, user_headers, mock, CARTOON)
+        assert [path for path, _ in writes] == ["/seasonpass", "/command"]
 
     @staticmethod
     def rule(ignored: list[str]) -> dict:
@@ -773,7 +773,7 @@ class TestNamesakes:
             profiles=[PACK_PROFILE, self.rule(["old"])],
         )
         mock.add("PUT", f"{SONARR_URL}/releaseprofile/7", json={}, status=202)
-        update, _ = await self.writes(client, user_headers, mock, CARTOON)
+        update, *_ = await self.writes(client, user_headers, mock, CARTOON)
         assert update == (
             "/releaseprofile/7",
             self.rule(namesake_patterns(CARTOON, [LIVE_ACTION])),

@@ -410,18 +410,18 @@ class SonarrClient:
 
     def _search_missing(self, series: SeriesResult) -> None:
         """
-        Search for what a show is missing, monitoring that first if Sonarr had
-        stopped looking for the show. Files already here are never replaced.
+        Search for what a show is missing, monitoring every episode first,
+        because Sonarr only searches for monitored ones. Specials stay out.
         """
-        if not series.monitored:
-            self._request(
-                "POST",
-                "/seasonpass",
-                json={
-                    "series": [{"id": series.id, "monitored": True}],
-                    "monitoringOptions": {"monitor": "missing"},
-                },
-            )
+        # "missing" would unmonitor every episode that has a file, ending upgrades.
+        self._request(
+            "POST",
+            "/seasonpass",
+            json={
+                "series": [{"id": series.id, "monitored": True}],
+                "monitoringOptions": {"monitor": "all"},
+            },
+        )
         # Sent even if monitored: an earlier try may have got no further.
         self._request(
             "POST",

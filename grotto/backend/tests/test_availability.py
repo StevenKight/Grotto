@@ -172,6 +172,44 @@ class TestSeriesRules:
         assert snapshot.status is AvailabilityStatus.PARTIAL
         assert (snapshot.episodes_have, snapshot.episodes_total) == (3, 8)
 
+    def test_aired_unmonitored_episodes_without_a_file_are_missing(self):
+        """Sonarr's counts leave them out, so they read 3 of 3."""
+        series = series_result(statistics={"episodeFileCount": 3, "episodeCount": 3})
+        episodes = [
+            sonarr_episode(n, has_file=n <= 3, monitored=n <= 3) for n in range(1, 11)
+        ]
+        episodes += [
+            sonarr_episode(1, season=0, has_file=False),
+            sonarr_episode(11, has_file=False, air_date=NEXT_WEEK),
+        ]
+        snapshot = resolve_series(series, episodes, {})
+        assert snapshot.status is AvailabilityStatus.PARTIAL
+        assert (snapshot.episodes_have, snapshot.episodes_total) == (3, 10)
+
+    def test_a_card_counts_all_of_an_unmonitored_season(self):
+        def season(number, monitored, files, counted, total):
+            return {
+                "seasonNumber": number,
+                "monitored": monitored,
+                "statistics": {
+                    "episodeFileCount": files,
+                    "episodeCount": counted,
+                    "totalEpisodeCount": total,
+                },
+            }
+
+        series = series_result(
+            statistics={"episodeFileCount": 3, "episodeCount": 3},
+            seasons=[
+                season(0, False, 0, 0, 4),
+                season(1, True, 3, 3, 5),
+                season(2, False, 0, 0, 7),
+            ],
+        )
+        snapshot = resolve_series(series)
+        assert snapshot.status is AvailabilityStatus.PARTIAL
+        assert (snapshot.episodes_have, snapshot.episodes_total) == (3, 10)
+
     def test_downloading_reports_the_furthest_along_episode(self):
         series = series_result(statistics={"episodeFileCount": 1, "episodeCount": 3})
         episodes = [
@@ -254,16 +292,6 @@ class TestSeriesRules:
         episode = {**sonarr_episode(2, has_file=False), "airDate": None}
         snapshot = resolve_series(series_result(statistics=None), [episode], {})
         assert snapshot.episodes[0].status is EpisodeStatus.UPCOMING
-
-    def test_sonarr_statistics_win_over_counting_episodes(self):
-        """
-        Sonarr's counts already exclude specials and unaired episodes, which
-        is what "3 / 8" means to someone reading a card.
-        """
-        series = series_result(statistics={"episodeFileCount": 3, "episodeCount": 8})
-        episodes = [sonarr_episode(n, has_file=n <= 3) for n in range(1, 21)]
-        snapshot = resolve_series(series, episodes, {})
-        assert (snapshot.episodes_have, snapshot.episodes_total) == (3, 8)
 
     def test_episodes_come_back_in_season_order(self):
         series = series_result(statistics=None)
