@@ -199,9 +199,10 @@ class TestSeriesRules:
             }
 
         series = series_result(
-            statistics={"episodeFileCount": 3, "episodeCount": 3},
+            # The show's own totals include its specials: one here, one not.
+            statistics={"episodeFileCount": 4, "episodeCount": 5},
             seasons=[
-                season(0, False, 0, 0, 4),
+                season(0, True, 1, 2, 4),
                 season(1, True, 3, 3, 5),
                 season(2, False, 0, 0, 7),
             ],

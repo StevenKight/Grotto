@@ -339,7 +339,6 @@ def resolve_series(
         return AvailabilitySnapshot(status=AvailabilityStatus.MISSING)
 
     episodes = _resolve_episodes(episode_records, queue_by_episode_id)
-    statistics = series.raw.get("statistics") or {}
 
     # Specials and unaired episodes don't count towards "3 / 8 eps". Sonarr's
     # own counts also drop an unmonitored episode with no file, so the records
@@ -353,11 +352,10 @@ def resolve_series(
         have = sum(1 for e in counted if e.has_file)
         total = len(counted)
     else:
-        have = statistics.get("episodeFileCount") or 0
+        have, total = _card_counts(series.raw)
         # shortcut: a card misses single unmonitored episodes in a monitored
         # season, and counts unaired ones in an unmonitored season. Sonarr's
         # season counts can't tell; reading every show's episodes would.
-        total = (statistics.get("episodeCount") or 0) + _left_out(series.raw)
 
     audio: list[str] = []
     subtitles: list[str] = []
@@ -429,14 +427,28 @@ def resolve_series(
     return snapshot
 
 
-def _left_out(series: dict[str, Any]) -> int:
-    """How many episodes of unmonitored seasons Sonarr's episodeCount skips."""
-    left_out = 0
-    for season in series.get("seasons") or []:
-        if season.get("seasonNumber") and not season.get("monitored"):
-            counts = season.get("statistics") or {}
-            left_out += counts.get("totalEpisodeCount", 0) - counts.get("episodeCount", 0)
-    return left_out
+def _card_counts(series: dict[str, Any]) -> tuple[int, int]:
+    """
+    A show's episodes on disk and in all, specials aside, from the library read.
+
+    Sonarr's totals for the show include specials and its episodeCount skips
+    unmonitored episodes, so the seasons are added up where it reports them.
+    """
+    seasons = [
+        (s.get("monitored"), s["statistics"])
+        for s in series.get("seasons") or []
+        if s.get("seasonNumber") and s.get("statistics")
+    ]
+    if not seasons:
+        counts = series.get("statistics") or {}
+        return counts.get("episodeFileCount") or 0, counts.get("episodeCount") or 0
+    return (
+        sum(counts.get("episodeFileCount", 0) for _, counts in seasons),
+        sum(
+            counts.get("episodeCount" if monitored else "totalEpisodeCount", 0)
+            for monitored, counts in seasons
+        ),
+    )
 
 
 def _odd_length_seasons(

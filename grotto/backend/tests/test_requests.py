@@ -417,6 +417,28 @@ class TestStoppedTitles:
         await client.post("/api/requests", json={"title_id": title_id}, headers=user_headers)
         assert len(calls_to(mock, "POST", "/command")) == 1
 
+    async def test_a_whole_show_request_leaves_specials_watched(
+        self, client, user_headers, fake_sonarr, fake_radarr
+    ):
+        fake_radarr()
+        mock = fake_sonarr(
+            library=[sonarr_series(12, 81189, "Show", have=0, total=9)],
+            episodes=[
+                sonarr_episode(1, season=0, has_file=False, episode_id=900),
+                sonarr_episode(2, season=0, has_file=False, episode_id=901, monitored=False),
+                sonarr_episode(1, has_file=False, episode_id=1001),
+            ],
+        )
+        await client.post("/api/requests", json={"title_id": "tv-81189"}, headers=user_headers)
+        assert self.sent(mock, "PUT", "/episode/monitor") == {
+            "episodeIds": [900],
+            "monitored": True,
+        }
+        writes = [c.request.url for c in mock.calls if c.request.method != "GET"]
+        assert writes.index(f"{SONARR_URL}/seasonpass") < writes.index(
+            f"{SONARR_URL}/episode/monitor"
+        )
+
     async def test_part_of_a_show_is_looked_for_without_the_rest(
         self, client, user_headers, fake_sonarr, fake_radarr
     ):
