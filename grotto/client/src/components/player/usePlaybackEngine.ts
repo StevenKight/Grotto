@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import Hls from 'hls.js'
 import { saveProgressApiMeProgressPut as saveProgress } from '@/api'
 import type { PlayStart } from '@/api'
+import { recoveryPoint } from '@/lib/mediaRecovery'
 
 /**
  * Attaches a stream to a `<video>` element and keeps the server posted.
@@ -201,15 +202,23 @@ export function usePlaybackEngine(
           startPosition: resumeRef.current,
         })
         hlsRef.current = hls
+        let lastFailed: number | null = null
         hls.on(Hls.Events.ERROR, (_event, data) => {
           if (!data.fatal) return
           // A fatal media error is often recoverable by re-attaching, which
           // is cheaper than making the viewer press Play again.
           if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
-            // Re-attaching loads the metadata again, which seeks to this.
-            resumeRef.current = positionRef.current
-            hls.recoverMediaError()
-            return
+            // A player still reloading reports 0, which must not be saved.
+            positionRef.current ||= resumeRef.current
+            const at = recoveryPoint(positionRef.current, lastFailed)
+            if (at !== null) {
+              // Re-attaching loads the metadata again, which seeks to this.
+              lastFailed = resumeRef.current = at
+              // At 0, hls.js restarts from this rather than from the video.
+              hls.config.startPosition = at
+              hls.recoverMediaError()
+              return
+            }
           }
           fail("This stream stopped working. Try again in a moment.")
         })
@@ -358,7 +367,8 @@ export function usePlaybackEngine(
     const duration = durationRef.current || video.duration || 0
     const target = Math.min(Math.max(seconds, 0), duration ? duration - 0.25 : seconds)
     video.currentTime = target
-    positionRef.current = target
+    // A reload goes back to the last place chosen, even the start.
+    positionRef.current = resumeRef.current = target
     setState((current) => ({ ...current, position: target }))
   }, [])
 
