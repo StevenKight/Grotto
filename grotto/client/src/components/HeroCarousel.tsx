@@ -19,8 +19,7 @@ import { cn } from '@/lib/utils'
  * nothing becomes unreachable.
  *
  * Slides cross-fade by stacking and toggling opacity, with the inactive ones
- * made invisible to both the pointer and the accessibility tree so only the
- * slide on screen can be interacted with.
+ * made inert so only the slide on screen can be interacted with.
  */
 
 const ADVANCE_MS = 9000
@@ -34,7 +33,11 @@ export default function HeroCarousel({
    *  first row sits at the same place on screen as Home's. */
   underCategoryBar?: boolean
 }) {
-  const [paused, setPaused] = useState(false)
+  const [attended, setAttended] = useState(false)
+  // Focus returns to the slide when a title opened from it closes, so that
+  // slide has to still be the one showing.
+  const { target } = useTitleModal()
+  const paused = attended || target !== null
   const reduceMotion = usePrefersReducedMotion()
 
   // Which slide is showing, tagged with the slides it belongs to. A new
@@ -66,10 +69,14 @@ export default function HeroCarousel({
     <section
       aria-roledescription="carousel"
       aria-label="Featured"
-      onMouseEnter={() => setPaused(true)}
-      onMouseLeave={() => setPaused(false)}
-      onFocus={() => setPaused(true)}
-      onBlur={() => setPaused(false)}
+      onMouseEnter={() => setAttended(true)}
+      // Keyboard focus still inside keeps it paused: the next slide would make
+      // the focused button inert.
+      onMouseLeave={(event) =>
+        setAttended(event.currentTarget.querySelector(':focus-visible') !== null)
+      }
+      onFocus={() => setAttended(true)}
+      onBlur={() => setAttended(false)}
       className={cn(
         // Pulled up under the fixed nav, which is a gradient over the
         // backdrop rather than a bar above it. The app shell pads for the
@@ -142,10 +149,10 @@ function Slide({
       role="group"
       aria-roledescription="slide"
       aria-label={`${position + 1} of ${total}: ${slide.title}`}
-      aria-hidden={!active}
+      inert={!active}
       className={cn(
         'absolute inset-0 flex items-end px-[var(--gutter)] pb-[clamp(84px,13vh,132px)] transition-opacity duration-900',
-        active ? 'opacity-100' : 'pointer-events-none opacity-0',
+        active ? 'opacity-100' : 'opacity-0',
       )}
     >
       {backdrop && (
