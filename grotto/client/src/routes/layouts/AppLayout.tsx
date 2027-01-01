@@ -3,7 +3,7 @@ import { useEffect } from 'react'
 import { Navigate, Outlet, useLocation, useNavigate } from 'react-router'
 import { useAuth } from '@/context/AuthContext'
 import { PlayerProvider } from '@/context/PlayerContext'
-import { TitleModalProvider } from '@/context/TitleModalContext'
+import { TitleModalProvider, useTitleModal } from '@/context/TitleModalContext'
 import { TitleStateProvider } from '@/context/TitleStateContext'
 import TitleModal from '@/components/detail/TitleModal'
 import Player from '@/components/player/Player'
@@ -57,18 +57,26 @@ export default function AppLayout() {
     <TitleStateProvider>
       <TitleModalProvider>
         <PlayerProvider>
-          <div className="flex min-h-svh flex-col">
-            <TopNav />
-            <main className="flex-1 pt-[var(--nav-h)]">
-              <Outlet />
-            </main>
-            <SiteFooter />
-            <TabBar />
-          </div>
+          <Page />
           <TitleModal />
           <Player />
         </PlayerProvider>
       </TitleModalProvider>
     </TitleStateProvider>
+  )
+}
+
+/** Everything a title window covers, and so out of reach while one is open. */
+function Page() {
+  const { target } = useTitleModal()
+  return (
+    <div inert={target !== null} className="flex min-h-svh flex-col">
+      <TopNav />
+      <main className="flex-1 pt-[var(--nav-h)]">
+        <Outlet />
+      </main>
+      <SiteFooter />
+      <TabBar />
+    </div>
   )
 }

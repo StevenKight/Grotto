@@ -86,14 +86,30 @@ export function TitleModalProvider({ children }: { children: ReactNode }) {
     leaving.current = false
   }, [target])
 
+  // Remembered on the way in, because the page goes inert as the modal opens
+  // and drops its focus. Only the first title of a chain is opened from it.
+  const opener = useRef<Element | null>(null)
+  const isOpen = depth > 0
+  useEffect(() => {
+    if (!isOpen) return
+    return () => {
+      if (opener.current instanceof HTMLElement) {
+        opener.current.focus({ preventScroll: true })
+      }
+      opener.current = null
+    }
+  }, [isOpen])
+
   const open = useCallback(
-    (titleId: string) =>
+    (titleId: string) => {
+      if (depth === 0) opener.current = document.activeElement
       navigate(here, {
         state: { ...state, [STATE_KEY]: { titleId, depth: depth + 1 } },
         // The page underneath keeps its scroll position, because it is still
         // the page: only the entry it is shown under has changed.
         preventScrollReset: true,
-      }),
+      })
+    },
     [navigate, here, state, depth],
   )
 

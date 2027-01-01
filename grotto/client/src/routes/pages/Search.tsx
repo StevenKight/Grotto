@@ -17,6 +17,7 @@ import PosterCard from '@/components/PosterCard'
 import SearchStart from '@/components/search/SearchStart'
 import TopResult from '@/components/search/TopResult'
 import { useAuth } from '@/context/AuthContext'
+import { useTitleModal } from '@/context/TitleModalContext'
 import { useIndexerCheck } from '@/context/TitleStateContext'
 import { browseAllPath } from '@/lib/categoryPath'
 import { KIND_PAGE_LABEL } from '@/lib/kindLabel'
@@ -213,18 +214,32 @@ export default function Search() {
   }, [setParams])
 
   // "/" focuses the box from anywhere on this page. The shell handles it from
-  // the other pages by bringing you here.
+  // the other pages by bringing you here. An open title is closed first, and
+  // the box can't take focus until it has gone.
+  const { target: openTitle, close: closeTitle } = useTitleModal()
+  const focusOnceClosed = useRef(false)
+  useEffect(() => {
+    if (openTitle || !focusOnceClosed.current) return
+    focusOnceClosed.current = false
+    fieldRef.current?.focus()
+  }, [openTitle])
+
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== '/') return
+      if (event.key !== '/' || event.metaKey || event.ctrlKey || event.altKey) return
       const target = event.target as HTMLElement | null
       if (target?.closest('input, textarea, select, [contenteditable]')) return
       event.preventDefault()
+      if (openTitle) {
+        focusOnceClosed.current = true
+        closeTitle()
+        return
+      }
       fieldRef.current?.focus()
     }
     document.addEventListener('keydown', onKeyDown)
     return () => document.removeEventListener('keydown', onKeyDown)
-  }, [])
+  }, [openTitle, closeTitle])
 
   // Opening the page with nothing in it: the box is where you were headed.
   useEffect(() => {

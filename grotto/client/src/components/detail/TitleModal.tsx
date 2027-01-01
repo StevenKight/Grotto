@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { ArrowLeft, LoaderCircle, UserRound, X } from 'lucide-react'
 import {
   getRecommendedTitlesApiTitlesTitleIdRecommendedGet as getRecommended,
@@ -123,6 +123,13 @@ function Panel({ titleId }: { titleId: string }) {
     }
   }, [close])
 
+  // The spinner takes focus first, then the window that replaces it, so the
+  // title is read out once there is one.
+  const focusRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    focusRef.current?.focus({ preventScroll: true })
+  }, [loading])
+
   const backdrop = artUrl(title?.backdrop_path, 'w1280')
   // Kind can't answer this: an anime film and an anime series share one.
   const isSeries = titleId.startsWith('tv-')
@@ -136,18 +143,22 @@ function Panel({ titleId }: { titleId: string }) {
     >
       {loading ? (
         <div
+          ref={focusRef}
+          tabIndex={-1}
           role="status"
-          className="pointer-events-none fixed inset-0 grid place-items-center text-fg"
+          className="pointer-events-none fixed inset-0 grid outline-none place-items-center text-fg"
         >
           <LoaderCircle className="size-9 animate-spin" aria-hidden="true" />
           <span className="sr-only">Loading…</span>
         </div>
       ) : (
         <div
+          ref={focusRef}
+          tabIndex={-1}
           role="dialog"
           aria-modal="true"
           aria-labelledby="detail-title"
-          className="relative mx-auto max-w-[940px] overflow-hidden rounded-xl bg-surface shadow-[0_30px_80px_rgba(0,0,0,0.8),0_0_0_1px_rgba(255,255,255,0.06)] max-nav:min-h-full max-nav:rounded-none"
+          className="relative mx-auto max-w-[940px] overflow-hidden rounded-xl bg-surface outline-none shadow-[0_30px_80px_rgba(0,0,0,0.8),0_0_0_1px_rgba(255,255,255,0.06)] max-nav:min-h-full max-nav:rounded-none"
         >
           <div className="absolute right-3.5 top-3.5 z-10 flex items-center gap-2">
             {/* Only when this title was opened from another one, because that is
