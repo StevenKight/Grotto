@@ -371,6 +371,12 @@ function Stage({ target }: { target: PlayerTarget }) {
       const node = event.target as HTMLElement | null
       if (node?.closest('input, textarea, select, [contenteditable]')) return
 
+      // Ctrl+F is the browser's, but still not for the page underneath.
+      if (event.ctrlKey || event.altKey || event.metaKey) {
+        event.stopImmediatePropagation()
+        return
+      }
+
       poke()
       const key = event.key.length === 1 ? event.key.toLowerCase() : event.key
 
